@@ -2,6 +2,7 @@ name: CodeQL
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: codeql-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -65,7 +66,9 @@ jobs:
   cxx:
     name: Analyze C++
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.cxx == 'true'
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.changes.outputs.cxx == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
