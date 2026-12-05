@@ -40,9 +40,12 @@ endfunction()
 
 function(lux_disable_exceptions target)
   if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    target_compile_options(${target} PRIVATE /EHs-c-)
-    target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=0)
+    target_compile_options(${target} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:/EHs-c->")
+    target_compile_definitions(${target} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:_HAS_EXCEPTIONS=0>")
   else()
-    target_compile_options(${target} PRIVATE -fno-exceptions)
+    target_compile_options(${target} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>")
   endif()
 endfunction()
