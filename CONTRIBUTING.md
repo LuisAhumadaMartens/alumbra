@@ -394,7 +394,9 @@ The presets use the `x64-windows-clang` overlay triplet in `cmake/triplets`, whi
 vcpkg's static libraries and dynamic CRT and builds FFmpeg as DLLs ([ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md)).
 vcpkg builds target dependencies with clang-cl and the MSVC STL. Set `LUX_CLANG_CL`
 to the absolute compiler path and `LUX_VCPKG_ROOT` to the checked-out vcpkg path so
-vcpkg can find both in its isolated build environment.
+vcpkg can find both in its isolated build environment. The triplet disables CMake's
+resource dependency scanner for clean vcpkg builds because it passes resource-compiler
+flags to clang-cl.
 Sanitizers are not available on Windows builds yet.
 CI also installs the `desktop` feature for the triplet to check that every dependency
 builds there; to do so locally, run `vcpkg install --triplet=x64-windows-clang
