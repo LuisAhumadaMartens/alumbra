@@ -557,9 +557,9 @@ class Player::Impl {
       return false;
     }
     if (fast) {
-      static_cast<void>(machine_.FastSeek(FromSeconds(seconds)));
+      static_cast<void>(machine_.FastSeek(FromSeconds(seconds), seconds));
     } else {
-      static_cast<void>(machine_.Seek(FromSeconds(seconds)));
+      static_cast<void>(machine_.Seek(FromSeconds(seconds), seconds));
     }
     UpdateTracks();
     return true;
@@ -567,6 +567,11 @@ class Player::Impl {
 
   double CurrentTime() {
     UpdateTracks();
+    const std::optional<double> default_start_position =
+        machine_.DefaultStartPositionSeconds();
+    if (default_start_position.has_value()) {
+      return *default_start_position;
+    }
     return ToSeconds(machine_.CurrentTime());
   }
 
