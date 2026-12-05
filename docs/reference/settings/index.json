@@ -358,6 +358,21 @@
       "type": "boolean",
       "url": "reference/settings/hls/#hls.parser.strict"
     },
+    "live.catchup.max_rate_percent": {
+      "default": 103,
+      "type": "integer",
+      "url": "reference/settings/live/#live.catchup.max_rate_percent"
+    },
+    "live.catchup.min_rate_percent": {
+      "default": 97,
+      "type": "integer",
+      "url": "reference/settings/live/#live.catchup.min_rate_percent"
+    },
+    "live.low_latency.enabled": {
+      "default": false,
+      "type": "boolean",
+      "url": "reference/settings/live/#live.low_latency.enabled"
+    },
     "network.cmcd.enabled": {
       "default": false,
       "type": "boolean",
@@ -423,6 +438,21 @@
       "type": "duration",
       "url": "reference/settings/network/#network.pathway_exclusion_ms"
     },
+    "network.protocol.clock_recovery": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/network/#network.protocol.clock_recovery"
+    },
+    "network.protocol.reconnect.backoff_ms": {
+      "default": 1000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.protocol.reconnect.backoff_ms"
+    },
+    "network.protocol.reconnect.max_attempts": {
+      "default": 5,
+      "type": "integer",
+      "url": "reference/settings/network/#network.protocol.reconnect.max_attempts"
+    },
     "network.retry.initial_backoff_ms": {
       "default": 500,
       "type": "duration",
@@ -437,6 +467,51 @@
       "default": 8000,
       "type": "duration",
       "url": "reference/settings/network/#network.retry.max_backoff_ms"
+    },
+    "network.rtmp.connect_timeout_ms": {
+      "default": 10000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.rtmp.connect_timeout_ms"
+    },
+    "network.rtsp.transport": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/network/#network.rtsp.transport"
+    },
+    "network.rtsp.udp_fallback_timeout_ms": {
+      "default": 3000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.rtsp.udp_fallback_timeout_ms"
+    },
+    "network.srt.connect_timeout_ms": {
+      "default": 3000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.srt.connect_timeout_ms"
+    },
+    "network.srt.latency_ms": {
+      "default": 120,
+      "type": "duration",
+      "url": "reference/settings/network/#network.srt.latency_ms"
+    },
+    "network.srt.mode": {
+      "default": "caller",
+      "type": "enum",
+      "url": "reference/settings/network/#network.srt.mode"
+    },
+    "network.srt.pbkeylen": {
+      "default": "0",
+      "type": "enum",
+      "url": "reference/settings/network/#network.srt.pbkeylen"
+    },
+    "network.udp.multicast.source_filter": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.udp.multicast.source_filter"
+    },
+    "network.udp.multicast_interface": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.udp.multicast_interface"
     },
     "observability.log.categories": {
       "default": [],
