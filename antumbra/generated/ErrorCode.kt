@@ -1,4 +1,4 @@
-package org.lux
+package cat.lux
 
 enum class ErrorCode(val code: Int) {
   NetworkTimeout(1001),
