@@ -158,9 +158,8 @@ int RunPlayback(umbra::player::Player& player, TaskQueue& queue,
 #ifdef ALUMBRA_CLI_DESKTOP_UI
     if (!options.headless && desktop_window != nullptr) {
       continue;
-    } else {
-      queue.Wait();
     }
+    queue.Wait();
 #else
     queue.Wait();
 #endif

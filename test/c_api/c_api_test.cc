@@ -21,8 +21,8 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
-#include "umbra/player/text_track_routing.h"
 
 extern "C" int RunCConsumerBegin(void);
 extern "C" int RunCConsumerFinish(void);
@@ -115,7 +115,7 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
         dependencies.capabilities = BorrowCapabilities(*port);
         dependencies.resolve_source =
             [](std::string_view, umbra::player::TextTrackList*,
-               umbra::player::internal::TextTrackRoutingOptions,
+               const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&,
                bool) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();

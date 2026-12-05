@@ -12,7 +12,7 @@
 #include "absl/status/statusor.h"
 #include "gtest/gtest.h"
 #include "mp4_builder.h"
-#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "test_support.h"
 #include "umbra/demux/mp4_demuxer.h"
 #include "umbra/demux/mp4_sample_entry.h"

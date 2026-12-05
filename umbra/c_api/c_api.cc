@@ -526,20 +526,30 @@ alumbra_status alumbra_player_can_play_type(alumbra_handle player,
 alumbra_status alumbra_player_get_paused(alumbra_handle player,
                                          uint8_t* paused) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (paused == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (paused == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *paused = context->player->paused() ? 1 : 0;
   return ALUMBRA_STATUS_OK;
 }
 
 alumbra_status alumbra_player_get_ended(alumbra_handle player, uint8_t* ended) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (ended == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (ended == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *ended = context->player->ended() ? 1 : 0;
   return ALUMBRA_STATUS_OK;
 }
@@ -547,10 +557,15 @@ alumbra_status alumbra_player_get_ended(alumbra_handle player, uint8_t* ended) {
 alumbra_status alumbra_player_get_autoplay(alumbra_handle player,
                                            uint8_t* autoplay) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (autoplay == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (autoplay == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *autoplay = context->player->autoplay() ? 1 : 0;
   return ALUMBRA_STATUS_OK;
 }
@@ -558,30 +573,45 @@ alumbra_status alumbra_player_get_autoplay(alumbra_handle player,
 alumbra_status alumbra_player_set_autoplay(alumbra_handle player,
                                            uint8_t autoplay) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (autoplay > 1) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (autoplay > 1) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   context->player->set_autoplay(autoplay != 0);
   return ALUMBRA_STATUS_OK;
 }
 
 alumbra_status alumbra_player_get_loop(alumbra_handle player, uint8_t* loop) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (loop == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (loop == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *loop = context->player->loop() ? 1 : 0;
   return ALUMBRA_STATUS_OK;
 }
 
 alumbra_status alumbra_player_set_loop(alumbra_handle player, uint8_t loop) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (loop > 1) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (loop > 1) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   context->player->set_loop(loop != 0);
   return ALUMBRA_STATUS_OK;
 }
@@ -589,10 +619,15 @@ alumbra_status alumbra_player_set_loop(alumbra_handle player, uint8_t loop) {
 alumbra_status alumbra_player_get_duration(alumbra_handle player,
                                            double* seconds) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (seconds == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (seconds == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *seconds = context->player->duration();
   return ALUMBRA_STATUS_OK;
 }
@@ -600,10 +635,15 @@ alumbra_status alumbra_player_get_duration(alumbra_handle player,
 alumbra_status alumbra_player_get_preload(alumbra_handle player,
                                           uint32_t* preload) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (preload == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (preload == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *preload = static_cast<uint32_t>(context->player->preload());
   return ALUMBRA_STATUS_OK;
 }
@@ -611,10 +651,15 @@ alumbra_status alumbra_player_get_preload(alumbra_handle player,
 alumbra_status alumbra_player_set_preload(alumbra_handle player,
                                           uint32_t preload) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (preload > ALUMBRA_PRELOAD_AUTO) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (preload > ALUMBRA_PRELOAD_AUTO) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   context->player->set_preload(static_cast<umbra::player::Preload>(preload));
   return ALUMBRA_STATUS_OK;
 }
@@ -622,10 +667,15 @@ alumbra_status alumbra_player_set_preload(alumbra_handle player,
 alumbra_status alumbra_player_get_default_playback_rate(alumbra_handle player,
                                                         double* rate) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (rate == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (rate == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *rate = context->player->default_playback_rate();
   return ALUMBRA_STATUS_OK;
 }
@@ -633,10 +683,15 @@ alumbra_status alumbra_player_get_default_playback_rate(alumbra_handle player,
 alumbra_status alumbra_player_set_default_playback_rate(alumbra_handle player,
                                                         double rate) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (!std::isfinite(rate)) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (!std::isfinite(rate)) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   return context->player->set_default_playback_rate(rate)
              ? ALUMBRA_STATUS_OK
              : ALUMBRA_STATUS_INVALID_ARGUMENT;
@@ -645,10 +700,15 @@ alumbra_status alumbra_player_set_default_playback_rate(alumbra_handle player,
 alumbra_status alumbra_player_get_preserves_pitch(alumbra_handle player,
                                                   uint8_t* preserves_pitch) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (preserves_pitch == nullptr) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (preserves_pitch == nullptr) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   *preserves_pitch = context->player->preserves_pitch() ? 1 : 0;
   return ALUMBRA_STATUS_OK;
 }
@@ -656,10 +716,15 @@ alumbra_status alumbra_player_get_preserves_pitch(alumbra_handle player,
 alumbra_status alumbra_player_set_preserves_pitch(alumbra_handle player,
                                                   uint8_t preserves_pitch) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
-  if (preserves_pitch > 1) return ALUMBRA_STATUS_INVALID_ARGUMENT;
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
+  if (preserves_pitch > 1) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   context->player->set_preserves_pitch(preserves_pitch != 0);
   return ALUMBRA_STATUS_OK;
 }
@@ -667,12 +732,15 @@ alumbra_status alumbra_player_set_preserves_pitch(alumbra_handle player,
 alumbra_status alumbra_player_get_time_ranges(alumbra_handle player,
                                               uint32_t kind, size_t* count) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
   if (kind > ALUMBRA_TIME_RANGES_SEEKABLE || count == nullptr) {
     return ALUMBRA_STATUS_INVALID_ARGUMENT;
   }
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   const auto ranges = kind == ALUMBRA_TIME_RANGES_BUFFERED
                           ? context->player->buffered()
                           : context->player->seekable();
@@ -684,17 +752,22 @@ alumbra_status alumbra_player_get_time_range(alumbra_handle player,
                                              uint32_t kind, size_t index,
                                              double* start, double* end) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return ALUMBRA_STATUS_INVALID_HANDLE;
+  if (context == nullptr) {
+    return ALUMBRA_STATUS_INVALID_HANDLE;
+  }
   if (kind > ALUMBRA_TIME_RANGES_SEEKABLE || start == nullptr ||
       end == nullptr) {
     return ALUMBRA_STATUS_INVALID_ARGUMENT;
   }
-  if (const alumbra_status status = CheckOwner(context); status != 0)
+  if (const alumbra_status status = CheckOwner(context); status != 0) {
     return status;
+  }
   const auto ranges = kind == ALUMBRA_TIME_RANGES_BUFFERED
                           ? context->player->buffered()
                           : context->player->seekable();
-  if (index >= ranges.length()) return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  if (index >= ranges.length()) {
+    return ALUMBRA_STATUS_INVALID_ARGUMENT;
+  }
   *start = ranges.start(index);
   *end = ranges.end(index);
   return ALUMBRA_STATUS_OK;

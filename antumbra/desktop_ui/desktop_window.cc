@@ -146,8 +146,8 @@ class DesktopWindow::Impl {
                         .end_us = ToMicros(buffered.end(index))});
     }
     DispatchUi(machine_, umbra::ui::BufferedChanged{std::move(ranges)});
-    DispatchUi(machine_,
-               umbra::ui::VolumeChanged{player_.volume(), player_.muted()});
+    DispatchUi(machine_, umbra::ui::VolumeChanged{.volume = player_.volume(),
+                                                  .muted = player_.muted()});
   }
 
   void AddListeners() {

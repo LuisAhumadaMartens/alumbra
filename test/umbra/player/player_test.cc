@@ -819,7 +819,7 @@ TEST_F(PlayerTest, ObservabilitySinksArePerPlayer) {
       Player::Create(std::move(first_options));
   ASSERT_NE(first, nullptr);
   PlayerOptions second_options;
-  second_options.post_task = [](std::function<void()>,
+  second_options.post_task = [](const std::function<void()>&,
                                 std::chrono::microseconds) {};
   const std::unique_ptr<Player> second =
       Player::Create(std::move(second_options));
