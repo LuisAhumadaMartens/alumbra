@@ -130,17 +130,22 @@ class ClassifyChangesTest(unittest.TestCase):
 
     def test_wasm_classifier_selects_build_and_loader_inputs(self):
         for path in ("CMakePresets.json", "cmake/emsdk-version.txt",
-                     "test/wasm/CMakeLists.txt", "web/wasm-loader.mjs",
-                     "settings/schema/engine.toml"):
+                     "test/wasm/CMakeLists.txt", "web/wasm-loader.mjs", "tools/wasm/size-report.mjs",
+                     "settings/schema/engine.toml", "tools/site/scripts/wasm-loader.test.mjs",
+                     "umbra/base/example.cc",
+                     "penumbra/interface/example.h", "vcpkg.json"):
             with self.subTest(path=path):
                 self.write(path)
                 self.compare(self.commit())
                 self.assertEqual(self.decisions()["wasm"], "true")
 
     def test_wasm_classifier_skips_unrelated_paths(self):
-        self.write("umbra/base/example.cc")
-        self.compare(self.commit())
-        self.assertEqual(self.decisions()["wasm"], "false")
+        for path in ("penumbra/desktop/example.cc", "umbra/README.md",
+                     "penumbra/interface/README.md"):
+            with self.subTest(path=path):
+                self.write(path)
+                self.compare(self.commit())
+                self.assertEqual(self.decisions()["wasm"], "false")
 
     def test_reference_inputs_run_the_reference_job(self):
         reference = [
