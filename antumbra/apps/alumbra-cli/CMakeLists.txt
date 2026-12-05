@@ -7,7 +7,7 @@ target_include_directories(alumbra-cli PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(alumbra-cli PRIVATE
   ALUMBRA_CLI_SETTINGS_INDEX="${CMAKE_CURRENT_BINARY_DIR}/settings-index.json")
-target_link_libraries(alumbra-cli PRIVATE alumbra::player)
+target_link_libraries(alumbra-cli PRIVATE alumbra::player absl::strings)
 if(ALUMBRA_BUILD_UI)
   target_link_libraries(alumbra-cli PRIVATE alumbra::desktop_ui)
   target_compile_definitions(alumbra-cli PRIVATE ALUMBRA_CLI_DESKTOP_UI=1)
