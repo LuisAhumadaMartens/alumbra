@@ -383,16 +383,18 @@ so presets configure `LUX_PORT=none` and the desktop port is not built.
 ```bat
 set CC=clang-cl
 set CXX=clang-cl
+set LUX_CLANG_CL=C:\path\to\LLVM\bin\clang-cl.exe
 cmake --workflow --preset windows-debug
 cmake --workflow --preset windows-release
 ```
 
-The presets use the `x64-windows` overlay triplet in `cmake/triplets`, which keeps
+The presets use the `x64-windows-clang` overlay triplet in `cmake/triplets`, which keeps
 vcpkg's static libraries and dynamic CRT and builds FFmpeg as DLLs ([ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md)).
-vcpkg builds dependency ports with the MSVC toolchain, which shares clang-cl's ABI
-and STL. Sanitizers are not available on Windows builds yet.
+vcpkg builds target dependencies with clang-cl and the MSVC STL. Set `LUX_CLANG_CL`
+to the absolute compiler path so vcpkg can find it in its isolated build environment.
+Sanitizers are not available on Windows builds yet.
 CI also installs the `desktop` feature for the triplet to check that every dependency
-builds there; to do so locally, run `vcpkg install --triplet=x64-windows
+builds there; to do so locally, run `vcpkg install --triplet=x64-windows-clang
 --x-feature=desktop --x-feature=tests --x-no-default-features`.
 
 ### Design tokens

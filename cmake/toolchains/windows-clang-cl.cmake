@@ -1,0 +1,6 @@
+if(NOT DEFINED ENV{LUX_CLANG_CL} OR "$ENV{LUX_CLANG_CL}" STREQUAL "")
+  message(FATAL_ERROR "LUX_CLANG_CL must be the absolute path to clang-cl.exe")
+endif()
+set(CMAKE_C_COMPILER "$ENV{LUX_CLANG_CL}" CACHE FILEPATH "")
+set(CMAKE_CXX_COMPILER "$ENV{LUX_CLANG_CL}" CACHE FILEPATH "")
+include("$ENV{VCPKG_ROOT}/scripts/toolchains/windows.cmake")
