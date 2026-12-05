@@ -518,7 +518,7 @@ playback behaviour is implemented yet.
 
 ## Documentation site
 
-The [documentation site](https://luisahumadamartens.github.io/lux/) is built with Starlight
+The [documentation site](https://lux.cat/) is built with Starlight
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)) from `docs/`, which `tools/site/` reads in
 place. Keep writing plain GitHub Markdown: start each page with a single `#` heading, which becomes the page title,
 and link to other files with relative paths. Links to pages in `docs/` become site links; links to other
@@ -528,7 +528,7 @@ live only in `tools/site/src/site.mjs`.
 
 You need the Node version in `tools/site/.nvmrc` and pnpm; pnpm switches to the version pinned in
 `tools/site/package.json`. Install the dependencies and the headless Chromium that renders Mermaid, then preview
-(at `http://localhost:4321/lux/`) or build:
+(at `http://localhost:4321/`) or build:
 
 ```sh
 cd tools/site
@@ -581,7 +581,7 @@ vale README.md docs/vision.md
 
 ## C++ API reference
 
-The [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) covers exactly the installed
+The [C++ API reference](https://lux.cat/api/cpp/) covers exactly the installed
 headers. Doxygen 1.18.0 builds it from those headers and from Markdown sidecars in
 [`docs/api/cpp/`](docs/api/cpp/); sources never carry documentation comments
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)). Each installed header has a sidecar at the
