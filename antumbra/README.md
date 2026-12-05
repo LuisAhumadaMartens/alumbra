@@ -9,7 +9,7 @@
 - `generated/` — committed generated sources: the error codes and the CSS, TypeScript, Swift and Kotlin design
   tokens ([generated outputs](../design/README.md#generated-outputs)). Edit their sources, not these files.
 
-Each ecosystem gets its own modular packages (CMake/vcpkg, npm as `lux`, Maven, SwiftPM, Homebrew), all
+Each ecosystem gets its own modular packages (CMake/vcpkg, npm as `@lux.cat/player`, Maven, SwiftPM, Homebrew), all
 released together under one version, with ads and UI as optional modules. See
 [ADR-0012](../docs/adr/0012-repository-topology-and-packaging.md).
 
