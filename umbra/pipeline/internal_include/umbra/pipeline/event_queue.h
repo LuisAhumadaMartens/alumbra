@@ -21,6 +21,7 @@ class EventQueue {
   ~EventQueue() = default;
 
   void SetNotifyHook(NotifyHook hook);
+  void SetDeliveryPaused(bool paused);
   void Push(QueueEntry entry);
   [[nodiscard]] std::vector<QueueEntry> Drain();
   void DropEvents();
@@ -30,6 +31,8 @@ class EventQueue {
  private:
   mutable base::Lock lock_;
   std::deque<QueueEntry> entries_ ABSL_GUARDED_BY(lock_);
+  bool delivery_paused_ ABSL_GUARDED_BY(lock_) = false;
+  bool notify_owed_ ABSL_GUARDED_BY(lock_) = false;
   NotifyHook hook_ ABSL_GUARDED_BY(lock_);
 };
 

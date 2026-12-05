@@ -29,6 +29,7 @@ int main() {
   const bool unavailable_selections = !player->SelectAudioTrack("audio") &&
                                       !player->SelectVideoTrack("video") &&
                                       !player->ClearVideoTrackSelection();
+  const bool starts_paused = player->paused();
 
   umbra::player::PlayResult result;
   bool completed = false;
@@ -37,11 +38,18 @@ int main() {
     result = std::move(done);
     completed = true;
   });
+  const bool selection_pending =
+      player->network_state() == umbra::player::NetworkState::kNoSource &&
+      !player->error().has_value();
+  for (auto& task : std::exchange(tasks, {})) {
+    task();
+  }
   player->DispatchEvents();
 
   const auto error = player->error();
-  if (!maybe || !empty_track_lists || !unavailable_selections || !completed ||
-      !error.has_value() || !player->paused() ||
+  if (!maybe || !empty_track_lists || !unavailable_selections ||
+      !starts_paused || !selection_pending || !completed ||
+      !error.has_value() ||
       result.code != umbra::player::PlayResultCode::kNotSupported ||
       error->code() != umbra::player::MediaErrorCode::kSrcNotSupported ||
       error->message().rfind("ALUMBRA-", 0) != 0) {

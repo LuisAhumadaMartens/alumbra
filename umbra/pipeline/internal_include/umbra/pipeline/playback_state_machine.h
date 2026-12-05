@@ -77,7 +77,9 @@ class PlaybackStateMachine {
   PlaybackStateMachine& operator=(const PlaybackStateMachine&) = delete;
   ~PlaybackStateMachine();
 
-  void Load(std::unique_ptr<SampleSource> source);
+  using SourceFactory = std::function<std::unique_ptr<SampleSource>()>;
+
+  void Load(SourceFactory resolve_source);
   [[nodiscard]] bool SelectAudioTrack(std::string_view id);
   [[nodiscard]] bool SelectVideoTrack(std::string_view id);
   [[nodiscard]] bool ClearVideoTrackSelection();
@@ -170,7 +172,7 @@ class PlaybackStateMachine {
                             const std::optional<base::ErrorDetail>& detail);
 
   void AbortAndReset();
-  void SelectResource(std::unique_ptr<SampleSource> source);
+  void SelectResource(const SourceFactory& resolve_source);
   void InternalPlay();
   void InternalPause();
   void RunSeek(penumbra::MediaTime target, SeekMode mode = SeekMode::kAccurate);

@@ -301,6 +301,7 @@ void PlaybackStateMachine::Shutdown() {
     static_cast<void>(port_->SetMemoryPressureObserver(nullptr));
     pressure_receiver_.reset();
   }
+  events_.SetNotifyHook(nullptr);
   TearDownPipeline();
   anchor_->machine = nullptr;
   pending_plays_.clear();
@@ -534,7 +535,7 @@ bool PlaybackStateMachine::PlaybackAllowed() const {
   return !config_.allow_playback || config_.allow_playback();
 }
 
-void PlaybackStateMachine::Load(std::unique_ptr<SampleSource> source) {
+void PlaybackStateMachine::Load(SourceFactory resolve_source) {
   assert(sequence_.CalledOnValidSequence());
   if (shut_down_) {
     return;
@@ -542,8 +543,23 @@ void PlaybackStateMachine::Load(std::unique_ptr<SampleSource> source) {
   AbortAndReset();
   can_autoplay_ = true;
   recreate_attempts_ = 0;
-  if (source != nullptr) {
-    SelectResource(std::move(source));
+  if (!resolve_source) {
+    return;
+  }
+  network_ = NetworkState::kNoSource;
+  UpdateState();
+  events_.SetDeliveryPaused(true);
+  const absl::Status status = control_->PostTask(
+      [anchor = anchor_, generation = source_generation_,
+       resolve = std::move(resolve_source)] {
+        auto* machine = anchor->machine;
+        if (machine != nullptr && machine->source_generation_ == generation) {
+          machine->SelectResource(resolve);
+        }
+      },
+      absl::ZeroDuration());
+  if (!status.ok()) {
+    FailFatal(DetailForStatus(status, base::ErrorCode::kPlayerInternal));
   }
 }
 
@@ -620,13 +636,17 @@ void PlaybackStateMachine::AbortAndReset() {
   }
 }
 
-void PlaybackStateMachine::SelectResource(
-    std::unique_ptr<SampleSource> source) {
+void PlaybackStateMachine::SelectResource(const SourceFactory& resolve_source) {
+  events_.SetDeliveryPaused(false);
   network_ = NetworkState::kLoading;
   Fire(MediaEventType::kLoadStart);
-  source_ = std::move(source);
-  ++source_generation_;
-  if (preload_ == player::Preload::kNone && !autoplay_) {
+  source_ = resolve_source();
+  if (source_ == nullptr) {
+    FailFatal(MakeDetail(base::ErrorCode::kCodecUnsupported,
+                         {{"reason", "no source handles this resource"}}));
+    return;
+  }
+  if (preload_ == player::Preload::kNone && !autoplay_ && paused_) {
     deferred_open_ = true;
     network_ = NetworkState::kIdle;
     Fire(MediaEventType::kSuspend);
@@ -1207,6 +1227,7 @@ void PlaybackStateMachine::StopPort() {
 void PlaybackStateMachine::TearDownPipeline() {
   ++source_generation_;
   ++port_generation_;
+  events_.SetDeliveryPaused(false);
   if (source_ != nullptr) {
     source_->Close();
     control_

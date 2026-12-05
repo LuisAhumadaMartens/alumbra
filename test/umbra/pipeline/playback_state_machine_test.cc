@@ -34,6 +34,7 @@
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/media_state.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -77,6 +78,32 @@ base::ErrorDetail Detail(base::ErrorCode code) {
           {},   nullptr};
 }
 
+class GatedRunner final : public penumbra::ControlTaskRunner {
+ public:
+  explicit GatedRunner(std::shared_ptr<penumbra::ControlTaskRunner> inner)
+      : inner_(std::move(inner)) {}
+
+  absl::Status PostTask(Task task, absl::Duration delay) override {
+    if (refuse) {
+      return absl::UnavailableError("the sequence is stopped");
+    }
+    return inner_->PostTask(std::move(task), delay);
+  }
+
+  [[nodiscard]] bool RunsTasksInCurrentSequence() const override {
+    return inner_->RunsTasksInCurrentSequence();
+  }
+
+  bool refuse = false;
+
+ private:
+  std::shared_ptr<penumbra::ControlTaskRunner> inner_;
+};
+
+PlaybackStateMachine::SourceFactory NoSource() {
+  return []() -> std::unique_ptr<SampleSource> { return nullptr; };
+}
+
 class MachineTest : public ::testing::Test {
  protected:
   MachineTest()
@@ -116,7 +143,8 @@ class MachineTest : public ::testing::Test {
     source_->description.streams = {VideoStream(), AudioStream()};
     source_->description.duration = MediaTime::FromMilliseconds(duration_ms);
     Do([this] {
-      machine_->Load(std::make_unique<test::FakeSampleSource>(source_));
+      machine_->Load(
+          [this] { return std::make_unique<test::FakeSampleSource>(source_); });
     });
   }
 
@@ -337,6 +365,237 @@ TEST_F(MachineTest, LoadStartsResourceSelection) {
   EXPECT_TRUE(source_->opened);
   EXPECT_TRUE(machine_->IsPaused());
   EXPECT_TRUE(machine_->GetDuration().is_unknown());
+}
+
+TEST_F(MachineTest, LoadDefersResourceSelectionToTheNextControlTask) {
+  Create();
+  int resolved = 0;
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this, &resolved] {
+    machine_->Load([this, &resolved] {
+      ++resolved;
+      return std::make_unique<test::FakeSampleSource>(source_);
+    });
+    EXPECT_EQ(resolved, 0);
+    EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kNoSource);
+    EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveNothing);
+    EXPECT_EQ(machine_->GetState(), S::kLoading);
+    EXPECT_FALSE(source_->opened);
+    EXPECT_TRUE(Pull().empty());
+  });
+  EXPECT_EQ(resolved, 1);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
+  EXPECT_TRUE(source_->opened);
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  EXPECT_EQ(PulledEvent("loadstart").state.network, NetworkState::kLoading);
+}
+
+TEST_F(MachineTest, EventsQueuedByTheLoadingTaskPrecedeLoadstart) {
+  Create();
+  Do([this] {
+    machine_->Load(NoSource());
+    EXPECT_FALSE(machine_->GetError().has_value());
+    EXPECT_TRUE(machine_->SetVolume(0.0).ok());
+    EXPECT_TRUE(Pull().empty());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kSrcNotSupported);
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kCodecUnsupported);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kNoSource);
+  EXPECT_EQ(machine_->GetState(), S::kError);
+  EXPECT_EQ(Pull(), (Names{"volumechange", "loadstart", "error"}));
+  EXPECT_EQ(PulledEvent("volumechange").state.network, NetworkState::kNoSource);
+  EXPECT_EQ(PulledEvent("volumechange").state.error, MediaErrorCode::kNone);
+  EXPECT_EQ(PulledEvent("loadstart").state.network, NetworkState::kLoading);
+  EXPECT_EQ(PulledEvent("error").state.error, MediaErrorCode::kSrcNotSupported);
+}
+
+TEST_F(MachineTest, DeliveryIsHeldUntilSelectionRunsThenNotifiedOnce) {
+  Create();
+  int notifications = 0;
+  machine_->Events().SetNotifyHook([&notifications] { ++notifications; });
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this, &notifications] {
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+    EXPECT_TRUE(machine_->SetVolume(0.5).ok());
+    EXPECT_EQ(notifications, 0);
+    EXPECT_TRUE(Pull().empty());
+  });
+  EXPECT_EQ(notifications, 1);
+  EXPECT_EQ(Pull(), (Names{"volumechange", "loadstart"}));
+}
+
+TEST_F(MachineTest, ALaterLoadSupersedesAPendingSelection) {
+  Create();
+  Names resolved;
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this, &resolved] {
+    machine_->Load([this, &resolved] {
+      resolved.emplace_back("first");
+      return std::make_unique<test::FakeSampleSource>(source_);
+    });
+    machine_->Load([this, &resolved] {
+      resolved.emplace_back("second");
+      return std::make_unique<test::FakeSampleSource>(source_);
+    });
+    EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kNoSource);
+    EXPECT_TRUE(Pull().empty());
+  });
+  EXPECT_EQ(resolved, (Names{"second"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart"}));
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
+  EXPECT_TRUE(source_->opened);
+}
+
+TEST_F(MachineTest, LoadingNothingCancelsAPendingSelection) {
+  Create();
+  int resolved = 0;
+  Do([this, &resolved] {
+    machine_->Load([&resolved]() -> std::unique_ptr<SampleSource> {
+      ++resolved;
+      return nullptr;
+    });
+    machine_->Load(nullptr);
+    EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kEmpty);
+    EXPECT_EQ(Pull(), (Names{"emptied"}));
+  });
+  EXPECT_EQ(resolved, 0);
+  EXPECT_EQ(machine_->GetState(), S::kIdle);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(MachineTest, ShutdownCancelsAPendingSelection) {
+  Create();
+  int resolved = 0;
+  int notifications = 0;
+  machine_->Events().SetNotifyHook([&notifications] { ++notifications; });
+  Do([this, &resolved] {
+    machine_->Load([&resolved]() -> std::unique_ptr<SampleSource> {
+      ++resolved;
+      return nullptr;
+    });
+    EXPECT_TRUE(machine_->SetVolume(0.5).ok());
+    EXPECT_TRUE(Pull().empty());
+    machine_->Shutdown();
+  });
+  EXPECT_EQ(resolved, 0);
+  EXPECT_EQ(notifications, 0);
+  EXPECT_TRUE(machine_->Events().empty());
+}
+
+TEST_F(MachineTest, DestroyingTheMachineCancelsAPendingSelection) {
+  Create();
+  int resolved = 0;
+  Do([this, &resolved] {
+    machine_->Load([&resolved]() -> std::unique_ptr<SampleSource> {
+      ++resolved;
+      return nullptr;
+    });
+    machine_.reset();
+  });
+  EXPECT_EQ(resolved, 0);
+}
+
+TEST_F(MachineTest, UnresolvedResourceFailsEvenWithPreloadNone) {
+  Create();
+  Do([this] {
+    machine_->SetPreload(player::Preload::kNone);
+    machine_->Load(NoSource());
+  });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "error"}));
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kSrcNotSupported);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kNoSource);
+  EXPECT_EQ(machine_->GetState(), S::kError);
+}
+
+TEST_F(MachineTest, PlayBeforeSelectionIsRejectedAfterLoadstartAndError) {
+  Create();
+  Do([this] {
+    machine_->Load(NoSource());
+    machine_->Play([this](const PlayResult& result) {
+      play_results_.push_back(result.code);
+    });
+    EXPECT_FALSE(machine_->IsPaused());
+  });
+  EXPECT_EQ(Pull(), (Names{"play", "waiting", "loadstart", "error",
+                           "play:not-supported"}));
+  EXPECT_EQ(play_results_,
+            (std::vector<PlayResultCode>{PlayResultCode::kNotSupported}));
+}
+
+TEST_F(MachineTest, PlayBeforeSelectionOpensTheSourceDespitePreloadNone) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this] {
+    machine_->SetPreload(player::Preload::kNone);
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+    machine_->Play([](const PlayResult&) {});
+    EXPECT_FALSE(source_->opened);
+  });
+  EXPECT_TRUE(source_->opened);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
+  EXPECT_EQ(Pull(), (Names{"play", "waiting", "loadstart"}));
+}
+
+TEST_F(MachineTest, PreloadNoneStillDefersTheOpenAfterSelection) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this] {
+    machine_->SetPreload(player::Preload::kNone);
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+  });
+  EXPECT_FALSE(source_->opened);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+  EXPECT_EQ(Pull(), (Names{"loadstart", "suspend"}));
+  StartPlayback();
+  EXPECT_TRUE(source_->opened);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
+}
+
+TEST_F(MachineTest, SeekBeforeSelectionBecomesTheDefaultStartPosition) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  source_->description.streams = {VideoStream(), AudioStream()};
+  source_->description.duration = MediaTime::FromMilliseconds(3000);
+  Do([this] {
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+    EXPECT_TRUE(machine_->Seek(MediaTime::FromMilliseconds(1200)).ok());
+    EXPECT_EQ(machine_->CurrentTime(), MediaTime::FromMilliseconds(1200));
+  });
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  Open();
+  EXPECT_EQ(Fake()->Seeks(),
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(1200)}));
+}
+
+TEST_F(MachineTest, LoadFailsWhenSelectionCannotBePosted) {
+  const auto gated = std::make_shared<GatedRunner>(control_);
+  Do([this, gated] {
+    machine_ = std::make_unique<PlaybackStateMachine>(port_, gated, config_);
+  });
+  int resolved = 0;
+  Do([this, gated, &resolved] {
+    gated->refuse = true;
+    machine_->Load([&resolved]() -> std::unique_ptr<SampleSource> {
+      ++resolved;
+      return nullptr;
+    });
+    gated->refuse = false;
+    EXPECT_EQ(Pull(), (Names{"error"}));
+  });
+  EXPECT_EQ(resolved, 0);
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kSrcNotSupported);
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kNoSource);
 }
 
 TEST_F(MachineTest, MetadataFiresDurationChangeThenLoadedMetadata) {

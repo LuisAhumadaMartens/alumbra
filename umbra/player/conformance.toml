@@ -13,9 +13,8 @@ tests = [
   "WptResourceSelectionInvoke.SettingSrcInvokesTheLoadAlgorithm",
   "WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
-]
-deviations = [
-  "WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart: loadstart is queued synchronously instead of at a stable state (#408)",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart",
 ]
 
 [[row]]
@@ -380,7 +379,8 @@ tests = [
   "WptErrorCodesError.InitialValueIsNull",
   "WptErrorCodesError.NullAfterSuccessfulLoad",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
-  "WptErrorSequence.EmptySrcQueuesLoadstartThenErrorThenLaterEvents",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
 ]
@@ -501,9 +501,8 @@ tests = [
   "WptEventLoadstart.FiresAfterSettingSrcWithAndWithoutAutoplay",
   "WptEventOrder.LoadstartIsFirstAndProgressFollowsTheData",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart: loadstart is queued synchronously instead of at a stable state (#408)",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.EventsAreHeldUntilResourceSelectionHasRun",
 ]
 
 [[row]]

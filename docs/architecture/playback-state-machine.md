@@ -52,7 +52,7 @@ state maps onto `networkState`, `readyState` and `paused`.
 | State | `networkState` | `readyState` | Meaning |
 |-------|----------------|--------------|---------|
 | `idle` | `NETWORK_EMPTY` | `HAVE_NOTHING` | No resource selected. Initial state, and the state after `Load(nullptr)` or a reset |
-| `loading` | `NETWORK_LOADING` | `HAVE_NOTHING` | Resource selected, the source has not reported its streams yet |
+| `loading` | `NO_SOURCE` or `LOADING` | `HAVE_NOTHING` | Waiting for resource selection or for the source to report its streams |
 | `prerolling` | `LOADING` or `IDLE` | 1 to 3 | Metadata known and the port player exists. Waiting for the first fill to `HAVE_FUTURE_DATA` |
 | `ready` | `LOADING` or `IDLE` | 3 or 4 | First preroll finished and `paused` is true. Playback has not been started since |
 | `playing` | `LOADING` or `IDLE` | 3 or 4 | `paused` is false and the element is potentially playing |
@@ -72,9 +72,9 @@ Self transitions never happen. The other legal transitions, and what causes them
 
 | From | To | Cause |
 |------|----|-------|
-| `idle` | `loading` | `Load()` with a source (resource selection, `loadstart`) |
+| `idle` | `loading` | `Load()` with a source, before resource selection queues `loadstart` |
 | `loading` | `prerolling` | The source reports its streams and the port player is created |
-| `loading` | `error` | The source fails to open, or no stream is playable, or the port cannot create the player |
+| `loading` | `error` | Resource selection finds no source, the source fails to open, no stream is playable, or the port cannot create the player |
 | `prerolling` | `ready` | `readyState` reaches `HAVE_FUTURE_DATA` while `paused` |
 | `prerolling` | `playing` | `readyState` reaches `HAVE_FUTURE_DATA` while not `paused` (`play()` before data, or autoplay) |
 | `prerolling` | `seeking` | A seek, or the default start position applied at metadata |
@@ -170,13 +170,31 @@ machine's own accounting: the end of the media written to the port per track, an
 
 ## Events
 
+`Load()` takes a factory for the source, not the source. It resets the element at once, as the load algorithm
+does, and with a factory it sets `networkState` to `NETWORK_NO_SOURCE` and posts resource selection to the control
+sequence. That task is the machine's form of HTML's "await a stable state": it sets `NETWORK_LOADING`, queues
+`loadstart`, calls the factory and opens the source. Events queued by the task that called `Load()` therefore come
+before `loadstart` (web-platform-tests `error-sequence.html`). A factory that returns no source fails the load with
+`CodecUnsupported`, whatever the `preload` hint.
+
+A browser runs the stable-state steps before it runs any other task, so no listener sees the element between the
+reset and the selection. The machine keeps that guarantee by holding delivery: from `Load()` until the selection
+task has run, `EventQueue::Drain()` returns nothing and the queue keeps its entries. When delivery resumes, the
+notify hook is called if an entry arrived in an empty queue, or a drain was refused, in the meantime. The hold ends
+with the selection task, with a later `Load()` (which supersedes the pending selection and starts its own), with a
+fatal error and with `Shutdown()`, so a queue can never stay held.
+
+`Play()` before the selection task sets `paused` to false and queues `play` and `waiting` first. The source is then
+opened even with `preload` `none`, and a failed selection rejects the pending play with `kNotSupported` after
+`error`.
+
 Events are queued as they are fired, each with the attribute values at that moment (`MediaElementState`), and a play
 callback is queued as a `PlayCompletion` between them. The order below is what the tests assert and what HTML's
 algorithms give.
 
 | Operation | Queue order |
 |-----------|-------------|
-| `Load(source)` from a loaded element | `play` rejections (`kAbort`) at once, then `abort` (if `LOADING` or `IDLE`), `emptied`, `timeupdate` (if the position was not 0), `ratechange` (if the rate changed to the default), `loadstart`. Events that were queued and not yet pulled are removed, play completions stay |
+| `Load(source)` from a loaded element | `play` rejections (`kAbort`) at once, then `abort` (if `LOADING` or `IDLE`), `emptied`, `timeupdate` (if the position was not 0), `ratechange` (if the rate changed to the default). Events that were queued and not yet pulled are removed, play completions stay. `loadstart` follows from the selection task, after anything the calling task queued |
 | Metadata | `durationchange` (if known), `loadedmetadata` |
 | `readyState` rises | `loadedmetadata`, `loadeddata` (first time since load), `canplay` and `playing` with the resolved promises (when it passes `HAVE_FUTURE_DATA` and `paused` is false), `canplaythrough`, then autoplay `play` and `playing` |
 | `readyState` drops from `HAVE_FUTURE_DATA` or more | `timeupdate`, `waiting`, only if the element was potentially playing |
