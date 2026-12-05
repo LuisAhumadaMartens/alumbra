@@ -192,6 +192,44 @@ TEST_F(StoreTest, RestartKeysCannotBeOverriddenPerSource) {
                   .ok());
 }
 
+TEST_F(StoreTest, LiveSettingsValidatePerSourceAndRestoreLowerLayers) {
+  ASSERT_TRUE(store_.Set(Layer::kUser, kLiveCatchupMinRatePercent, 95).ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 98).ok());
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 49)));
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMaxRatePercent, 105).ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveLowLatencyEnabled, true).ok());
+  store_.Reset(Layer::kSource);
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 95);
+  EXPECT_EQ(store_.Get(kLiveCatchupMaxRatePercent), 103);
+  EXPECT_FALSE(store_.Get(kLiveLowLatencyEnabled));
+}
+
+TEST_F(StoreTest, ProtocolSettingsValidateAndRespectPlatformSupport) {
+  EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(120));
+  ASSERT_TRUE(
+      store_.Set(Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(20))
+          .ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(8001))));
+  EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(20));
+  ASSERT_TRUE(
+      store_.SetFromString(Layer::kSource, "network.rtsp.transport", "udp")
+          .ok());
+  EXPECT_EQ(store_.Get(kNetworkRtspTransport), NetworkRtspTransport::kUdp);
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.SetFromString(
+      Layer::kSource, "network.rtsp.transport", "udp_multicast")));
+  ASSERT_TRUE(
+      store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "32").ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "17")));
+  const Store web(GetRegistry(), Platform::kWeb);
+  EXPECT_FALSE(web.IsSupported(kNetworkSrtLatencyMs));
+  EXPECT_TRUE(web.IsSupported(kLiveCatchupMinRatePercent));
+}
+
 TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
   EXPECT_FALSE(store_.IsSupported(kEngineThreadsYieldBudgetMs));
   EXPECT_TRUE(store_.IsSupported(kNetworkRetryMaxAttempts));
