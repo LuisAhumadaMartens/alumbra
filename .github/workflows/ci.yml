@@ -831,6 +831,8 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build debug
         run: cmake --build --preset debug
+      - name: Report C ABI changes
+        run: ctest --preset debug -R '^lux_c_abi_stability$' -V --no-tests=error
       - name: Test debug
         run: ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
       - name: Check test labels and list quarantined tests

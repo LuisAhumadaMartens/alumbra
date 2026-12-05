@@ -1,5 +1,13 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+  lux_add_test(NAME lux_c_abi_stability
+    COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tools/ci/check_c_abi.py"
+      --library "$<TARGET_FILE:umbra_c_api>" --version "${PROJECT_VERSION}"
+    LABELS integration)
+endif()
+
 find_program(LUX_NODE_EXECUTABLE NAMES node)
 if(LUX_NODE_EXECUTABLE)
   lux_add_test(NAME web_output_selection_test
