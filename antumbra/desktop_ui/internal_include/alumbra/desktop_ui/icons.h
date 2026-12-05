@@ -1,30 +1,15 @@
 #ifndef ALUMBRA_DESKTOP_UI_ICONS_H_
 #define ALUMBRA_DESKTOP_UI_ICONS_H_
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <vector>
 
+#include "alumbra/desktop_ui/generated/icon_ids.h"
 #include "alumbra/desktop_ui/structure.h"
 
 namespace alumbra::desktop_ui {
-
-enum class IconId : std::uint8_t {
-  kPlay,
-  kPause,
-  kVolumeOn,
-  kVolumeOff,
-  kFullscreen,
-  kFullscreenExit,
-  kSettings,
-  kSkipAd,
-  kError,
-  kDot,
-};
-
-inline constexpr std::size_t kIconCount = 10;
 
 [[nodiscard]] IconId IconFromToken(std::string_view token);
 

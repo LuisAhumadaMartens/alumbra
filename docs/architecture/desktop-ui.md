@@ -57,12 +57,10 @@ the bundled font. All three weight tokens use the one regular file; a variable f
 
 ## Icons
 
-`IconSdfAtlas` builds a signed distance field for each icon on the CPU at start-up from polygons, capsules, circles and
-rings on a 24-unit grid, into a 256 by 256 `R8` texture of 64 pixel cells. The fragment shader anti-aliases the edge
-from the field's screen-space derivative, so an icon is sharp at any size and pixel density. `IconFromToken` maps the
-ViewModel's `icon_token` strings (`icon.play`, `icon.pause`, `icon.volume_on`, `icon.volume_off`,
-`icon.fullscreen_enter`, `icon.fullscreen_exit`, `icon.settings`, `icon.skip_ad`) and falls back to a dot. This is a
-minimal stand-in for the shared icon set (#336).
+`IconSdfAtlas` loads the generated shared icon atlas into a 512 by 512 `R8` texture of 64 pixel cells. The fragment
+shader anti-aliases the edge from the field's screen-space derivative. `IconFromToken` maps the ViewModel's
+`icon_token` strings to atlas cells and falls back to a dot. The source paths, generated platform assets and
+verification are described in [shared icons](shared-icons.md).
 
 ## Shaders
 
@@ -173,7 +171,7 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 
 ## Stubs and follow-ups
 
-- The shared icon set (#336) and the string catalogue (#335) are the minimal stand-ins above.
+- The string catalogue (#335) is the minimal stand-in above.
 - The settings menu (#160), captions (#140), ad chrome (#164) and image primitives are not drawn.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.

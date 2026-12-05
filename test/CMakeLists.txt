@@ -1,5 +1,12 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+add_test(NAME shared_icons_codegen
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/generate.py" --check)
+add_test(NAME shared_icons_golden
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/test_icons.py")
+add_test(NAME shared_icons_literal_lint
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/check_literals.py")
+
 find_program(ALUMBRA_NODE_EXECUTABLE NAMES node)
 if(ALUMBRA_NODE_EXECUTABLE)
   alumbra_add_test(NAME web_output_selection_test
