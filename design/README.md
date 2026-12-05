@@ -72,7 +72,7 @@ reference table, with deterministic ordering and formatting:
 | CSS | [`antumbra/generated/design-tokens.css`](../antumbra/generated/design-tokens.css) | Every token as a `--lux-…` custom property, with one rule per context |
 | TypeScript | [`antumbra/generated/DesignTokens.ts`](../antumbra/generated/DesignTokens.ts) | `Context`, `Tokens`, `Overrides`, `resolveTokens()`, and the names, CSS properties, types and aliases |
 | Swift | [`antumbra/generated/DesignTokens.swift`](../antumbra/generated/DesignTokens.swift) | `DesignTokens.Context`, `.Tokens`, `.Overrides` and SwiftUI colours |
-| Kotlin | [`antumbra/generated/DesignTokens.kt`](../antumbra/generated/DesignTokens.kt) | Package `org.lux.designtokens`: `Context`, `Tokens`, `Overrides` |
+| Kotlin | [`antumbra/generated/DesignTokens.kt`](../antumbra/generated/DesignTokens.kt) | Package `cat.lux.designtokens`: `Context`, `Tokens`, `Overrides` |
 | C++ | [`lux/design_tokens/design_tokens.h`](../antumbra/design_tokens/include/lux/design_tokens/design_tokens.h) | `constexpr` `Resolve()`, `Tokens`, `Overrides` and `VisitTokens()`; CMake target `lux::design_tokens` |
 | Reference | [`docs/reference/design-tokens.md`](../docs/reference/design-tokens.md) | Every token's tier, type, names, alias, varying modifiers and default |
 
