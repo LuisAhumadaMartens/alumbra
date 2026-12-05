@@ -1,3 +1,4 @@
+import fractions
 import json
 import pathlib
 import subprocess
@@ -50,6 +51,33 @@ class AvSyncTest(unittest.TestCase):
                          "sample_rate": "48000"},
                     ],
                 }, container, "25", 48000)
+
+    def test_fractional_frame_rate_tolerance(self):
+        info = {
+            "format": {"format_name": "matroska,webm"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "vp9",
+                 "r_frame_rate": "19001/317", "avg_frame_rate": "19001/317"},
+                {"codec_type": "audio", "codec_name": "vorbis",
+                 "sample_rate": "48000"},
+            ],
+        }
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        video = info["streams"][0]
+        video["r_frame_rate"] = "5994/100"
+        video["avg_frame_rate"] = "0/0"
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        boundary_rate = fractions.Fraction("60000/1001") * fractions.Fraction(
+            "1000001/1000000")
+        video["r_frame_rate"] = (
+            f"{boundary_rate.numerator}/{boundary_rate.denominator}")
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        for rate in ("60/1", "599399/10000", "0/0"):
+            with self.subTest(rate=rate):
+                video["r_frame_rate"] = rate
+                video["avg_frame_rate"] = rate
+                with self.assertRaises(verify_clip.ClipError):
+                    verify_clip.verify(info, "webm", "59.94", 48000)
 
     def test_positive_offset_is_measured_within_quarter_of_target(self):
         document = capture(40)
