@@ -468,6 +468,11 @@
       "type": "enum",
       "url": "reference/settings/playback/#playback.display.rate_match"
     },
+    "playback.path": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/playback/#playback.path"
+    },
     "playback.preserves_pitch": {
       "default": true,
       "type": "boolean",

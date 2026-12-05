@@ -133,41 +133,46 @@ constexpr std::string_view kAllowed92 =
     "seamless\n"
     "always\n";
 
-constexpr std::string_view kAllowed96 =
+constexpr std::string_view kAllowed93 =
+    "auto\n"
+    "pipeline\n"
+    "avplayer\n";
+
+constexpr std::string_view kAllowed97 =
     "accurate\n"
     "fast\n";
 
-constexpr std::string_view kAllowed97 =
+constexpr std::string_view kAllowed98 =
     "previous\n"
     "nearest\n";
 
-constexpr std::string_view kAllowed101 =
+constexpr std::string_view kAllowed102 =
     "audio\n"
     "display_resample\n";
 
-constexpr std::string_view kAllowed106 =
+constexpr std::string_view kAllowed107 =
     "linear\n"
     "nearest\n";
 
-constexpr std::string_view kAllowed113 =
+constexpr std::string_view kAllowed114 =
     "none\n"
     "forced\n"
     "preferred_language\n";
 
-constexpr std::string_view kAllowed116 =
+constexpr std::string_view kAllowed117 =
     "cc1\n"
     "cc2\n"
     "cc3\n"
     "cc4\n";
 
-constexpr std::string_view kAllowed120 =
+constexpr std::string_view kAllowed121 =
     "none\n"
     "raised\n"
     "depressed\n"
     "uniform\n"
     "drop_shadow\n";
 
-constexpr std::string_view kAllowed122 =
+constexpr std::string_view kAllowed123 =
     "default\n"
     "monospace_serif\n"
     "proportional_serif\n"
@@ -177,21 +182,21 @@ constexpr std::string_view kAllowed122 =
     "cursive\n"
     "small_caps\n";
 
-constexpr std::string_view kAllowed128 =
+constexpr std::string_view kAllowed129 =
     "settings\n"
     "platform\n";
 
-constexpr std::string_view kAllowed144 =
+constexpr std::string_view kAllowed145 =
     "none\n"
     "landscape\n";
 
-constexpr std::string_view kAllowed145 =
+constexpr std::string_view kAllowed146 =
     "auto\n"
     "element\n"
     "pseudo\n"
     "native_video\n";
 
-constexpr std::array<SettingInfo, 150> kSettings{
+constexpr std::array<SettingInfo, 151> kSettings{
     {
         SettingInfo{
             .name = "abr.bandwidth.min_sample_bytes",
@@ -3203,6 +3208,35 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .default_list = "",
         },
         SettingInfo{
+            .name = "playback.path",
+            .type = ValueType::kEnum,
+            .apply = ApplyMode::kNextLoad,
+            .audience = Audience::kIntegrator,
+            .stability = Stability::kExperimental,
+            .platforms =
+                PlatformSet{
+                    Platform::kMacos,
+                    Platform::kIos,
+                    Platform::kIpados,
+                    Platform::kTvos,
+                },
+            .deprecated = false,
+            .explicitly_set = false,
+            .default_is_unset = false,
+            .replacement = "",
+            .auto_policy = "",
+            .min_integer = 0,
+            .max_integer = 0,
+            .min_double = 0.0,
+            .max_double = 0.0,
+            .allowed = kAllowed93,
+            .default_boolean = false,
+            .default_integer = 0,
+            .default_double = 0.0,
+            .default_string = "auto",
+            .default_list = "",
+        },
+        SettingInfo{
             .name = "playback.preserves_pitch",
             .type = ValueType::kBoolean,
             .apply = ApplyMode::kLive,
@@ -3331,7 +3365,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed96,
+            .allowed = kAllowed97,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -3365,7 +3399,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed97,
+            .allowed = kAllowed98,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -3495,7 +3529,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed101,
+            .allowed = kAllowed102,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -3652,7 +3686,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed106,
+            .allowed = kAllowed107,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -3890,7 +3924,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed113,
+            .allowed = kAllowed114,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -3992,7 +4026,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed116,
+            .allowed = kAllowed117,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -4128,7 +4162,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed120,
+            .allowed = kAllowed121,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -4196,7 +4230,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed122,
+            .allowed = kAllowed123,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -4400,7 +4434,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed128,
+            .allowed = kAllowed129,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -4930,7 +4964,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed144,
+            .allowed = kAllowed145,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
@@ -4956,7 +4990,7 @@ constexpr std::array<SettingInfo, 150> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed145,
+            .allowed = kAllowed146,
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,
