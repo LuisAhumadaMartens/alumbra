@@ -7,9 +7,9 @@ SUFFIXES = {'.cc', '.h', '.cpp', '.hpp', '.m', '.mm', '.js', '.jsx', '.mjs', '.t
 EXCLUDED = {'build', 'node_modules', 'third_party', '.git', 'fixtures'}
 GENERATED = (
     'antumbra/desktop_ui/generated/',
-    'antumbra/desktop_ui/internal_include/alumbra/desktop_ui/generated/',
+    'antumbra/desktop_ui/internal_include/lux/desktop_ui/generated/',
     'antumbra/generated/android/icons/',
-    'antumbra/generated/apple/AlumbraIcons.xcassets/',
+    'antumbra/generated/apple/LuxIcons.xcassets/',
     'web/generated/icons/',
 )
 PATTERNS = (

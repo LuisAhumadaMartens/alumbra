@@ -1,15 +1,15 @@
-#include "alumbra/desktop_ui/icons.h"
+#include "lux/desktop_ui/icons.h"
 
 #include <array>
 #include <cstddef>
 #include <string_view>
 
-#include "alumbra/desktop_ui/embedded_icons.h"
-#include "alumbra/desktop_ui/generated/icon_atlas_config.h"
-#include "alumbra/desktop_ui/generated/icon_ids.h"
-#include "alumbra/desktop_ui/structure.h"
+#include "lux/desktop_ui/embedded_icons.h"
+#include "lux/desktop_ui/generated/icon_atlas_config.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
+#include "lux/desktop_ui/structure.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 
 static_assert(kIconAtlasSize == kGeneratedAtlasSize);
 static_assert(kIconCellSize == kGeneratedCellSize);

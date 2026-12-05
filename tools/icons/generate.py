@@ -8,10 +8,10 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = pathlib.Path('design/icons/icons.json')
 DESKTOP = pathlib.Path('antumbra/desktop_ui/generated')
-HEADERS = pathlib.Path('antumbra/desktop_ui/internal_include/alumbra/desktop_ui/generated')
+HEADERS = pathlib.Path('antumbra/desktop_ui/internal_include/lux/desktop_ui/generated')
 WEB = pathlib.Path('web/generated/icons')
 ANDROID = pathlib.Path('antumbra/generated/android/icons')
-APPLE = pathlib.Path('antumbra/generated/apple/AlumbraIcons.xcassets')
+APPLE = pathlib.Path('antumbra/generated/apple/LuxIcons.xcassets')
 GRID = 24
 CELL = 64
 GLYPH = 48
@@ -100,8 +100,8 @@ def atlas(icons):
 def outputs(icons):
     files = {}
     entries = ',\n'.join('  k' + icon['id'] for icon in icons)
-    files[HEADERS / 'icon_ids.h'] = ('#ifndef ALUMBRA_DESKTOP_UI_GENERATED_ICON_IDS_H_\n#define ALUMBRA_DESKTOP_UI_GENERATED_ICON_IDS_H_\n\n#include <cstddef>\n#include <cstdint>\n\nnamespace alumbra::desktop_ui {\n\nenum class IconId : std::uint8_t {\n' + entries + '\n};\n\ninline constexpr std::size_t kIconCount = ' + str(len(icons)) + ';\n\n}\n\n#endif\n').encode()
-    files[HEADERS / 'icon_atlas_config.h'] = (f'#ifndef ALUMBRA_DESKTOP_UI_GENERATED_ICON_ATLAS_CONFIG_H_\n#define ALUMBRA_DESKTOP_UI_GENERATED_ICON_ATLAS_CONFIG_H_\n\nnamespace alumbra::desktop_ui {{\n\ninline constexpr int kGeneratedAtlasSize = {ATLAS};\ninline constexpr int kGeneratedCellSize = {CELL};\ninline constexpr int kGeneratedCellsPerRow = {COLUMNS};\ninline constexpr int kGeneratedGlyphSize = {GLYPH};\ninline constexpr float kGeneratedSdfSpread = {SPREAD}.0F;\ninline constexpr float kGeneratedGridUnits = {GRID}.0F;\n\n}}\n\n#endif\n').encode()
+    files[HEADERS / 'icon_ids.h'] = ('#ifndef LUX_DESKTOP_UI_GENERATED_ICON_IDS_H_\n#define LUX_DESKTOP_UI_GENERATED_ICON_IDS_H_\n\n#include <cstddef>\n#include <cstdint>\n\nnamespace lux::desktop_ui {\n\nenum class IconId : std::uint8_t {\n' + entries + '\n};\n\ninline constexpr std::size_t kIconCount = ' + str(len(icons)) + ';\n\n}\n\n#endif\n').encode()
+    files[HEADERS / 'icon_atlas_config.h'] = (f'#ifndef LUX_DESKTOP_UI_GENERATED_ICON_ATLAS_CONFIG_H_\n#define LUX_DESKTOP_UI_GENERATED_ICON_ATLAS_CONFIG_H_\n\nnamespace lux::desktop_ui {{\n\ninline constexpr int kGeneratedAtlasSize = {ATLAS};\ninline constexpr int kGeneratedCellSize = {CELL};\ninline constexpr int kGeneratedCellsPerRow = {COLUMNS};\ninline constexpr int kGeneratedGlyphSize = {GLYPH};\ninline constexpr float kGeneratedSdfSpread = {SPREAD}.0F;\ninline constexpr float kGeneratedGridUnits = {GRID}.0F;\n\n}}\n\n#endif\n').encode()
     pairs = [(name, icon['id']) for icon in icons for name in [icon['name'], *icon.get('aliases', [])]]
     files[DESKTOP / 'icon_tokens.inc'] = (''.join('    {.token = "icon.' + name + '", .icon = IconId::k' + ident + '},\n' for name, ident in pairs)).encode()
     files[DESKTOP / 'icon_atlas.bin'] = atlas(icons)
