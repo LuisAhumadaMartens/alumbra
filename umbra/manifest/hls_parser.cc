@@ -19,6 +19,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
@@ -32,6 +33,7 @@
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/manifest/validate.h"
+#include "umbra/observability/log.h"
 
 namespace umbra::manifest {
 namespace {
@@ -54,6 +56,23 @@ std::int64_t MicrosecondsFromSeconds(double seconds) {
 }
 
 using AttributeMap = std::map<std::string, std::string, std::less<>>;
+
+KeySystem KeySystemForKeyFormat(std::string_view key_format) {
+  if (key_format == "identity") {
+    return KeySystem::kIdentity;
+  }
+  if (absl::EqualsIgnoreCase(key_format,
+                             "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")) {
+    return KeySystem::kWidevine;
+  }
+  if (key_format == "com.apple.streamingkeydelivery") {
+    return KeySystem::kFairPlay;
+  }
+  if (key_format == "com.microsoft.playready") {
+    return KeySystem::kPlayReady;
+  }
+  return KeySystem::kUnknown;
+}
 
 enum class Tag {
   kUnknown,
@@ -739,6 +758,18 @@ class HlsParser {
     }
     key.uri = Resolve(options_.base_uri, *expanded);
     key.key_format = Get(attributes, "KEYFORMAT").value_or("identity");
+    key.key_format_versions =
+        Get(attributes, "KEYFORMATVERSIONS").value_or("1");
+    key.key_system = KeySystemForKeyFormat(key.key_format);
+    if (key.key_system == KeySystem::kUnknown) {
+      constexpr std::string_view warning =
+          "HLS KEYFORMAT has an unknown key system; protection metadata is "
+          "retained";
+      LUX_LOG(kManifest, kWarning) << warning;
+      if (options_.warning_sink) {
+        options_.warning_sink(warning);
+      }
+    }
     const auto iv = Get(attributes, "IV");
     if (iv) {
       absl::Status status = ParseIv(*iv, key.iv, tag);
