@@ -363,6 +363,22 @@ class ValidatorTest(unittest.TestCase):
         self.assertNotIn("playback.stall.timeout_ms", records)
         self.assertNotIn("playback.gap_jump.max_gap_ms", records)
 
+    def test_ima_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, type_, default in (
+                ("ads.ima.locale", "string", ""),
+                ("ads.ima.ppid", "string", ""),
+                ("ads.ima.debug.enabled", "boolean", False)):
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual((record["type"], record["default"]), (type_, default))
+                self.assertEqual(record["unit"], "")
+                self.assertEqual(record["audience"], "integrator")
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(set(record["platforms"]),
+                                 {"android", "google_tv", "ios", "ipados", "tvos", "web"})
+
     def test_cli_reports_success_failure_and_history_errors(self):
         script = pathlib.Path(validate.__file__)
         for directory, code in ((FIXTURES / "valid", 0),
