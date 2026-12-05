@@ -1049,8 +1049,99 @@ TEST_F(MachineTest, RepeatedRecreationBecomesFatal) {
   EXPECT_FALSE(machine_->GetError().has_value());
   Do([this] { ReportRecreate(Fake()); });
   ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
   EXPECT_EQ(machine_->GetState(), S::kError);
   EXPECT_EQ(port_.ActivePlayers(), 0);
+}
+
+TEST_F(MachineTest, CapabilityRecreateExhaustionReportsCapabilityChanged) {
+  config_.max_recreate_attempts = 1;
+  ToPlaying();
+  auto report = [this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("route lost"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kRecreate})
+            .ok());
+  };
+  Do(report);
+  EXPECT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Do(report);
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kCapabilityChanged);
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kDecode);
+  EXPECT_EQ(machine_->GetState(), S::kError);
+  EXPECT_EQ(port_.ActivePlayers(), 0);
+}
+
+TEST_F(MachineTest, CapabilityFatalStillReportsCodecUnsupported) {
+  ToReady();
+  Do([this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("capability"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kFatal})
+            .ok());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kCodecUnsupported);
+}
+
+TEST_F(MachineTest, CapabilityTransientRemainsTelemetryOnly) {
+  ToPlaying();
+  Do([this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("capability"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kTransient})
+            .ok());
+  });
+  EXPECT_TRUE(Pull().empty());
+  EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+}
+
+TEST_F(MachineTest, CapabilityRecreateExhaustionKeepsAttachedDetail) {
+  config_.max_recreate_attempts = 0;
+  ToReady();
+  const base::UrlRedactor redactor;
+  const auto status = base::AttachErrorDetail(
+      absl::PermissionDeniedError("license"),
+      Detail(base::ErrorCode::kDrmLicenseDenied), redactor);
+  Do([this, &status] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = status,
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kRecreate})
+            .ok());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kDrmLicenseDenied);
+}
+
+TEST_F(MachineTest, CapabilityRecreateCreateFailureUsesCreateFailureDetail) {
+  ToPlaying();
+  port_.FailNextCreate(absl::UnavailableError("no decoder"));
+  Do([this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("route lost"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kRecreate})
+            .ok());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kDecoderInitializationFailed);
 }
 
 TEST_F(MachineTest, PresentingResetsTheRecreationBudget) {
