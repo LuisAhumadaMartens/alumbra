@@ -190,7 +190,7 @@ reopens when it still exists and the machine is not in an ad break. Focus return
 made while an ad provider owns input, becomes `Held{automatic}` and nothing is emitted. When the break ends, the
 machine emits one `RequestPresentation{picture_in_picture}` if the request is still wanted. It is dropped when the
 user cancels it, when an automatic request meets `AppForegrounded`, when playback becomes unavailable and when the
-platform enters PiP on its own. The modes section exposes `pip.held`. [Erratum #326](https://github.com/LuisAhumadaMartens/alumbra/issues/326)
+platform enters PiP on its own. The modes section exposes `pip.held`. The [ADR-0040 erratum](adr-0040-erratum.md)
 records that ADR-0040's "no PiP entry during breaks" means held and then entered, not dropped. If the platform enters
 PiP itself during a break, the machine records the fact and emits nothing.
 
