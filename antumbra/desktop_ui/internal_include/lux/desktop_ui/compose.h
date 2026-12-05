@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/draw_list.h"
@@ -35,6 +36,9 @@ struct FrameInput {
 };
 
 [[nodiscard]] DrawList Compose(const FrameInput& input);
+
+[[nodiscard]] std::vector<umbra::player::TextCue> ShowingCaptionCues(
+    const umbra::player::TextTrackList& tracks);
 
 [[nodiscard]] std::int64_t ExtrapolatedPosition(
     const umbra::ui::SeekBarSection& seek_bar, std::int64_t now_us);

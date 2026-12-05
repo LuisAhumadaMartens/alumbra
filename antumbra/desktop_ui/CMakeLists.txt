@@ -41,6 +41,7 @@ target_link_libraries(antumbra_desktop_ui
     absl::status
     absl::statusor
   PRIVATE
+    umbra::caption_layout
     Freetype::Freetype
     harfbuzz::harfbuzz
     absl::strings)

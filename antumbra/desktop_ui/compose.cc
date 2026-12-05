@@ -4,11 +4,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <ratio>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/draw_list.h"
@@ -19,6 +22,7 @@
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "umbra/player/text_track.h"
+#include "umbra/text/caption_layout.h"
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
@@ -35,62 +39,241 @@ struct Window {
   Micros end = 0;
 };
 
+struct CaptionRun {
+  ShapedText shaped;
+  float size = 0;
+  Rgba color;
+};
+
+struct CaptionLine {
+  std::vector<CaptionRun> runs;
+  float width = 0;
+  float height = 0;
+};
+
+struct CaptionPaint {
+  const umbra::player::TextCue* cue = nullptr;
+  std::vector<CaptionLine> lines;
+  float opacity = 1;
+};
+
+umbra::text::CaptionAlignment CaptionAlignmentOf(std::string_view value) {
+  if (value == "left" || value == "start" || value == "line-left") {
+    return umbra::text::CaptionAlignment::kStart;
+  }
+  if (value == "right" || value == "end" || value == "line-right") {
+    return umbra::text::CaptionAlignment::kEnd;
+  }
+  return umbra::text::CaptionAlignment::kCentre;
+}
+
+float CaptionOpacity(const umbra::player::TextCue& cue, double media_time) {
+  double opacity = 1.0;
+  if (cue.fade_in_seconds > 0) {
+    opacity =
+        std::min(opacity, (media_time - cue.start_time) / cue.fade_in_seconds);
+  }
+  if (cue.fade_out_seconds > 0) {
+    opacity =
+        std::min(opacity, (cue.end_time - media_time) / cue.fade_out_seconds);
+  }
+  return static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+}
+
+Rgba CaptionColor(const umbra::player::StyledTextRun& run, const Style& style) {
+  if (!run.has_foreground_color) {
+    return style.text_primary;
+  }
+  constexpr std::uint32_t kChannelScale =
+      std::numeric_limits<std::uint8_t>::max();
+  constexpr std::uint32_t kChannelBase = kChannelScale + 1;
+  const std::uint32_t argb = run.foreground_argb;
+  return Rgba{
+      static_cast<float>((argb / (kChannelBase * kChannelBase)) %
+                         kChannelBase) /
+          kChannelScale,
+      static_cast<float>((argb / kChannelBase) % kChannelBase) / kChannelScale,
+      static_cast<float>(argb % kChannelBase) / kChannelScale,
+      static_cast<float>(argb >>
+                         (std::numeric_limits<std::uint8_t>::digits * 3)) /
+          kChannelScale};
+}
+
+void PaintLegacyCaption(DrawList* list, const FrameInput& input,
+                        const Style& style, const umbra::player::TextCue& cue) {
+  const float width =
+      input.viewport.width *
+      static_cast<float>(
+          std::clamp(cue.size * std::centi::num / std::centi::den, 0.0, 1.0));
+  const float height = style.large + style.medium;
+  const Rect box{
+      (input.viewport.width - width) / 2.0F,
+      (input.viewport.height *
+       static_cast<float>(std::clamp(
+           cue.position * std::centi::num / std::centi::den, 0.0, 1.0))) -
+          height,
+      width, height};
+  list->FillRoundedRect(box, style.radius_small, style.scrim);
+  float glyph_x = box.x + style.small;
+  const float baseline = box.Bottom() - style.small;
+  for (const auto& run : cue.runs) {
+    const ShapedText shaped = input.shaper->Shape(
+        run.text, cue.right_to_left ? TextDirection::kRightToLeft
+                                    : TextDirection::kLeftToRight);
+    const float size = run.font_size > 0 ? static_cast<float>(run.font_size)
+                                         : style.font_caption;
+    constexpr std::uint32_t kChannelScale =
+        std::numeric_limits<std::uint8_t>::max();
+    constexpr std::uint32_t kChannelBase = kChannelScale + 1;
+    const std::uint32_t argb = run.foreground_argb;
+    const Rgba colour =
+        run.has_foreground_color
+            ? Rgba{static_cast<float>((argb / (kChannelBase * kChannelBase)) %
+                                      kChannelBase) /
+                       kChannelScale,
+                   static_cast<float>((argb / kChannelBase) % kChannelBase) /
+                       kChannelScale,
+                   static_cast<float>(argb % kChannelBase) / kChannelScale,
+                   static_cast<float>(argb) /
+                       (static_cast<float>(kChannelBase) * kChannelBase *
+                        kChannelBase * kChannelScale)}
+            : style.text_primary;
+    for (const ShapedGlyph& glyph : shaped.glyphs) {
+      list->DrawGlyph(glyph.glyph,
+                      Point{glyph_x + (glyph.x_offset * size),
+                            baseline - (glyph.y_offset * size)},
+                      size, colour);
+      glyph_x += glyph.x_advance * size;
+    }
+  }
+}
+
+CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
+                          const FrameInput& input, const Style& style,
+                          double media_time) {
+  CaptionPaint paint;
+  paint.cue = &cue;
+  paint.opacity = CaptionOpacity(cue, media_time);
+  paint.lines.emplace_back();
+  for (const umbra::player::StyledTextRun& run : cue.runs) {
+    const float size = run.font_size > 0 ? static_cast<float>(run.font_size)
+                                         : style.font_caption;
+    std::string_view remaining = run.text;
+    while (true) {
+      const std::size_t end = remaining.find('\n');
+      CaptionLine& line = paint.lines.back();
+      ShapedText shaped =
+          input.shaper->Shape(remaining.substr(0, end),
+                              cue.right_to_left ? TextDirection::kRightToLeft
+                                                : TextDirection::kLeftToRight);
+      line.width += shaped.advance * size;
+      line.height = std::max(line.height, size);
+      line.runs.push_back({std::move(shaped), size, CaptionColor(run, style)});
+      if (end == std::string_view::npos) {
+        break;
+      }
+      remaining.remove_prefix(end + 1);
+      paint.lines.emplace_back();
+    }
+  }
+  for (CaptionLine& line : paint.lines) {
+    line.height = std::max(line.height, style.font_caption);
+  }
+  return paint;
+}
+
+umbra::text::CaptionCueLayout CaptionLayoutOf(const CaptionPaint& paint,
+                                              const Style& style) {
+  float width = 0;
+  float height = 0;
+  for (const CaptionLine& line : paint.lines) {
+    width = std::max(width, line.width);
+    height += line.height;
+  }
+  const auto& cue = *paint.cue;
+  umbra::text::CaptionCueLayout layout;
+  layout.width = width + (2 * style.small);
+  layout.height = height + (2 * style.small);
+  layout.line_height = style.font_caption;
+  layout.position_percent = static_cast<float>(cue.position);
+  layout.size_percent = static_cast<float>(cue.size);
+  layout.alignment = CaptionAlignmentOf(cue.position_alignment == "auto"
+                                            ? cue.alignment
+                                            : cue.position_alignment);
+  layout.line_percent = static_cast<float>(cue.line);
+  layout.line_alignment = CaptionAlignmentOf(cue.line_alignment);
+  layout.fixed_position =
+      cue.ass_placement == umbra::player::AssCuePlacement::kPositioned;
+  if (!layout.fixed_position) {
+    layout.shift_toward_start = cue.line_alignment != "start";
+  }
+  return layout;
+}
+
+void PaintPositionedCaption(DrawList* list, const FrameInput& input,
+                            const Style& style, const CaptionPaint& paint,
+                            const umbra::text::CaptionRect& rect) {
+  const Rect box{rect.x, rect.y, rect.width, rect.height};
+  list->FillRoundedRect(box, style.radius_small,
+                        Scaled(style.scrim, paint.opacity));
+  float line_y = box.y + style.small;
+  for (const CaptionLine& line : paint.lines) {
+    float glyph_x = box.x + style.small;
+    const float available = std::max(0.0F, box.width - (2 * style.small));
+    const auto alignment = CaptionAlignmentOf(paint.cue->alignment);
+    if (alignment == umbra::text::CaptionAlignment::kCentre) {
+      glyph_x += std::max(0.0F, (available - line.width) / 2);
+    } else if (alignment == umbra::text::CaptionAlignment::kEnd) {
+      glyph_x += std::max(0.0F, available - line.width);
+    }
+    const float baseline =
+        line_y + (line.height * input.shaper->Metrics().ascent);
+    for (const CaptionRun& run : line.runs) {
+      for (const ShapedGlyph& glyph : run.shaped.glyphs) {
+        list->DrawGlyph(glyph.glyph,
+                        Point{glyph_x + (glyph.x_offset * run.size),
+                              baseline - (glyph.y_offset * run.size)},
+                        run.size, Scaled(run.color, paint.opacity));
+        glyph_x += glyph.x_advance * run.size;
+      }
+    }
+    line_y += line.height;
+  }
+}
+
 void PaintCaptions(DrawList* list, const FrameInput& input,
                    const Style& style) {
   if (input.captions == nullptr || input.captions->empty()) {
     return;
   }
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
+  std::vector<CaptionPaint> captions;
+  std::vector<umbra::text::CaptionCueLayout> layouts;
+  for (const umbra::player::TextCue& cue : *input.captions) {
+    if (media_time < cue.start_time || media_time >= cue.end_time ||
+        cue.ass_placement == umbra::player::AssCuePlacement::kNotAss) {
+      continue;
+    }
+    captions.push_back(ShapeCaption(cue, input, style, media_time));
+    layouts.push_back(CaptionLayoutOf(captions.back(), style));
+  }
+  umbra::text::CaptionLayoutInput layout_input;
+  layout_input.viewport_width = input.viewport.width;
+  layout_input.viewport_height = input.viewport.height;
+  layout_input.cues = layouts;
+  const auto positioned_captions = umbra::text::LayoutCaptions(layout_input);
+  std::size_t caption_index = 0;
   for (const umbra::player::TextCue& cue : *input.captions) {
     if (media_time < cue.start_time || media_time >= cue.end_time) {
       continue;
     }
-    const float width =
-        input.viewport.width *
-        static_cast<float>(
-            std::clamp(cue.size * std::centi::num / std::centi::den, 0.0, 1.0));
-    const float height = style.large + style.medium;
-    const float x = (input.viewport.width - width) / 2.0F;
-    const float y =
-        (input.viewport.height *
-         static_cast<float>(std::clamp(
-             cue.position * std::centi::num / std::centi::den, 0.0, 1.0))) -
-        height;
-    const Rect box{x, y, width, height};
-    list->FillRoundedRect(box, style.radius_small, style.scrim);
-    float glyph_x = box.x + style.small;
-    const float baseline = box.Bottom() - style.small;
-    for (const umbra::player::StyledTextRun& run : cue.runs) {
-      const ShapedText shaped = input.shaper->Shape(
-          run.text, cue.right_to_left ? TextDirection::kRightToLeft
-                                      : TextDirection::kLeftToRight);
-      const float size = run.font_size > 0 ? static_cast<float>(run.font_size)
-                                           : style.font_caption;
-      const std::uint32_t channel_base =
-          std::numeric_limits<std::uint8_t>::max() + 1;
-      const std::uint32_t channel_scale =
-          std::numeric_limits<std::uint8_t>::max();
-      const std::uint32_t argb = run.foreground_argb;
-      const Rgba colour =
-          run.has_foreground_color
-              ? Rgba{static_cast<float>((argb / (channel_base * channel_base)) %
-                                        channel_base) /
-                         channel_scale,
-                     static_cast<float>((argb / channel_base) % channel_base) /
-                         channel_scale,
-                     static_cast<float>(argb % channel_base) / channel_scale,
-                     static_cast<float>(argb) /
-                         (static_cast<float>(channel_base) * channel_base *
-                          channel_base * channel_scale)}
-              : style.text_primary;
-      for (const ShapedGlyph& glyph : shaped.glyphs) {
-        list->DrawGlyph(glyph.glyph,
-                        Point{glyph_x + (glyph.x_offset * size),
-                              baseline - (glyph.y_offset * size)},
-                        size, colour);
-        glyph_x += (glyph.x_advance * size);
-      }
+    if (cue.ass_placement == umbra::player::AssCuePlacement::kNotAss) {
+      PaintLegacyCaption(list, input, style, cue);
+      continue;
     }
+    const auto& positioned = positioned_captions[caption_index++];
+    PaintPositionedCaption(list, input, style, captions[positioned.cue_index],
+                           positioned.rect);
   }
 }
 
@@ -371,5 +554,21 @@ double PlayheadFraction(const umbra::ui::SeekBarSection& seek_bar,
 }
 
 DrawList Compose(const FrameInput& input) { return Painter(input).Run(); }
+
+std::vector<umbra::player::TextCue> ShowingCaptionCues(
+    const umbra::player::TextTrackList& tracks) {
+  std::vector<umbra::player::TextCue> result;
+  for (std::size_t index = 0; index < tracks.length(); ++index) {
+    const auto track = tracks.item(index);
+    if (track == nullptr ||
+        track->mode() != umbra::player::TextTrackMode::kShowing) {
+      continue;
+    }
+    auto active = track->active_cues();
+    result.insert(result.end(), std::make_move_iterator(active.begin()),
+                  std::make_move_iterator(active.end()));
+  }
+  return result;
+}
 
 }

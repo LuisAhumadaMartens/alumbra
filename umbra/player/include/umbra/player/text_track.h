@@ -26,6 +26,8 @@ enum class TextTrackListEventType : uint8_t {
   kChange
 };
 
+enum class AssCuePlacement : uint8_t { kNotAss, kAligned, kPositioned };
+
 struct StyledTextRun {
   std::string text;
   std::string voice;
@@ -61,6 +63,7 @@ struct TextCue {
   bool vertical = false;
   bool right_to_left = false;
   std::string ruby_annotation;
+  AssCuePlacement ass_placement = AssCuePlacement::kNotAss;
 };
 
 struct BitmapCue {

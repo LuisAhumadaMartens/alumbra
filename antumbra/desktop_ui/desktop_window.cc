@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/desktop_ui.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
@@ -89,7 +90,15 @@ class DesktopWindow::Impl {
     return true;
   }
 
-  bool RenderFrame() { return ui_ != nullptr && ui_->Frame(); }
+  bool RenderFrame() {
+    if (ui_ == nullptr) {
+      return false;
+    }
+    const double media_time = player_.current_time();
+    ui_->SetCaptionCues(ShowingCaptionCues(player_.text_tracks()),
+                        ToMicros(media_time));
+    return ui_->Frame();
+  }
 
  private:
   void InitialiseUi() {
