@@ -81,6 +81,11 @@ TEST_F(CanPlayTypeTest, UnknownParametersAreNotSupported) {
   EXPECT_EQ(Ask("video/mp4; profiles=isom"), CanPlayTypeResult::kNone);
   EXPECT_EQ(Ask("video/mp4; codecs=avc1.64001f; codecs=avc1.64001f"),
             CanPlayTypeResult::kNone);
+  for (const char* type : {"video/mp4; codecs=; codecs=avc1.64001f",
+                           "video/mp4; codecs; codecs=avc1.64001f",
+                           "video/mp4; codecs=avc1.64001f; codecs="}) {
+    EXPECT_EQ(Ask(type), CanPlayTypeResult::kNone) << type;
+  }
 }
 
 TEST_F(CanPlayTypeTest, AnUnparsableCodecStringIsNotSupported) {

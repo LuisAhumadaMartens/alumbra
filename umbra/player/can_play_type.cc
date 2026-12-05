@@ -79,6 +79,7 @@ std::optional<ParsedType> ParseType(std::string_view type) {
       parsed.essence.find('/', slash + 1) != std::string::npos) {
     return std::nullopt;
   }
+  bool saw_codecs = false;
   for (size_t index = 1; index < parts.size(); ++index) {
     const std::string_view parameter = absl::StripAsciiWhitespace(parts[index]);
     if (parameter.empty()) {
@@ -87,14 +88,12 @@ std::optional<ParsedType> ParseType(std::string_view type) {
     const size_t equals = parameter.find('=');
     const std::string name = absl::AsciiStrToLower(
         absl::StripAsciiWhitespace(parameter.substr(0, equals)));
-    if (equals == std::string_view::npos) {
-      if (name == "codecs" && !parsed.codecs.has_value()) {
-        continue;
-      }
+    if (name != "codecs" || saw_codecs) {
       return std::nullopt;
     }
-    if (name != "codecs" || parsed.codecs.has_value()) {
-      return std::nullopt;
+    saw_codecs = true;
+    if (equals == std::string_view::npos) {
+      continue;
     }
     std::string_view value =
         absl::StripAsciiWhitespace(parameter.substr(equals + 1));

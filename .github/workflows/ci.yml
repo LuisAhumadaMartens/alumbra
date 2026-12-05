@@ -2,17 +2,19 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
+  schedule:
+    - cron: "13 2 * * 4"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -21,6 +23,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
+      full_ci: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
       cxx: ${{ steps.classify.outputs.cxx }}
       site: ${{ steps.classify.outputs.site }}
       tokens: ${{ steps.classify.outputs.tokens }}
@@ -75,7 +78,7 @@ jobs:
   tidy:
     name: Check C++ lint and feature policy
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
@@ -159,7 +162,7 @@ jobs:
   cpp-reference:
     name: Build the C++ API reference
     needs: changes
-    if: needs.changes.outputs.cpp_reference == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cpp_reference == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -185,7 +188,7 @@ jobs:
   wasm:
     name: WebAssembly builds and loader smoke
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
@@ -270,6 +273,9 @@ jobs:
       - name: Test media bindings in headless Chromium
         working-directory: src/tools/site
         run: node scripts/bindings.browser.test.mjs
+      - name: Test fetch transport in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/fetch-transport.browser.test.mjs
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
@@ -361,7 +367,7 @@ jobs:
   av_sync:
     name: A/V synchronisation smoke check
     needs: changes
-    if: needs.changes.outputs.av_sync == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.av_sync == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -428,9 +434,10 @@ jobs:
 
   conformance-remote:
     name: Probe remote conformance vectors
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -449,6 +456,8 @@ jobs:
 
   licence:
     name: Licence inventory (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -579,7 +588,7 @@ jobs:
         with:
           node-version: 24.22.2
       - name: Set up the pinned JDK
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 21.0.13+9
@@ -721,11 +730,13 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/pages.yml
+    with:
+      include-cpp-reference: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cpp_reference == 'true' }}
 
   build:
     name: ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -884,7 +895,7 @@ jobs:
   sanitizers:
     name: ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -1034,7 +1045,7 @@ jobs:
   fuzz:
     name: Linux x64 Clang ${{ needs.changes.outputs.llvm_major }} libFuzzer smoke
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -1104,14 +1115,14 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build fuzz targets and corpus replays
         run: cmake --build --preset fuzz
-      - name: Replay corpora and run every registered target with the fixed budget
+      - name: Replay corpora and run every registered target in parallel with the fixed budget
         id: fuzz-smoke
         env:
           LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
           LLVM_PROFILE_FILE: ${{ runner.temp }}/reports/coverage/%p-%m.profraw
         run: |
           mkdir -p "$RUNNER_TEMP/reports/coverage"
-          ctest --preset fuzz --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
+          ctest --preset fuzz --parallel "$(nproc)" --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
       - name: Report demux parser coverage
         if: always() && steps.fuzz-smoke.outcome == 'success'
         run: |
@@ -1156,6 +1167,111 @@ jobs:
           path: ${{ runner.temp }}/reports
           if-no-files-found: warn
 
+  windows:
+    name: Windows x64 clang-cl ${{ needs.changes.outputs.llvm_major }} MSVC STL
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    env:
+      LLVM_VERSION: 21.1.8
+      LLVM_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113
+      TRIPLET: x64-windows
+      PYTHONUTF8: "1"
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DISABLE_METRICS: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - name: Check out Lux
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Read the vcpkg baseline
+        id: baseline
+        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Check out vcpkg at the baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: vcpkg
+          persist-credentials: false
+      - name: Install the pinned LLVM release
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o llvm.exe \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-win64.exe"
+          echo "${LLVM_SHA256}  llvm.exe" | sha256sum --check --strict
+          7z x -y -ollvm llvm.exe > /dev/null
+          cygpath -w "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+          echo "CC=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
+          echo "CXX=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
+      - name: Set up the MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Record the toolchain
+        id: toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports/junit"
+          {
+            "$CXX" --version
+            echo "MSVC toolset ${VCToolsVersion:-unknown}"
+            echo "Windows SDK ${WindowsSDKVersion:-unknown}"
+          } > "$RUNNER_TEMP/reports/compiler.txt"
+          {
+            cat "$RUNNER_TEMP/reports/compiler.txt"
+            cmake --version | head -n 1
+            echo "ninja $(ninja --version)"
+            echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          } | tee "$RUNNER_TEMP/reports/toolchain.txt"
+          echo "hash=$(sha256sum "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Bootstrap vcpkg
+        run: ../vcpkg/bootstrap-vcpkg.bat -disableMetrics
+      - name: Install every manifest feature for the Windows triplet
+        run: |
+          ../vcpkg/vcpkg install --triplet="$TRIPLET" \
+            --overlay-triplets=cmake/triplets \
+            --x-feature=desktop --x-feature=tests --x-no-default-features \
+            --x-install-root=build/vcpkg-all --no-print-usage
+      - name: Configure debug
+        run: cmake --preset windows-debug
+      - name: Build debug
+        run: cmake --build --preset windows-debug
+      - name: Test debug
+        run: ctest --preset windows-debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+      - name: Configure release
+        run: cmake --preset windows-release
+      - name: Build release
+        run: cmake --build --preset windows-release
+      - name: Test release
+        run: ctest --preset windows-release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+      - name: Summarize
+        if: always()
+        env:
+          TITLE: Windows x64 clang-cl MSVC STL
+        run: |
+          for preset in debug release; do
+            result="build/windows-$preset/test/cxx-probe/cxx-probe-results.json"
+            if [ -f "$result" ]; then cp "$result" "$RUNNER_TEMP/reports/cxx-probe-$preset.json"; fi
+          done
+          python tools/ci/summarize.py --title "$TITLE" \
+            --probe "$RUNNER_TEMP/reports/cxx-probe-debug.json" \
+            --junit "debug=$RUNNER_TEMP/reports/junit/debug.xml" \
+            --junit "release=$RUNNER_TEMP/reports/junit/release.xml" \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reports-windows-clang-cl
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: warn
+
   ci-ok:
     name: ci-ok
     if: always()
@@ -1165,6 +1281,7 @@ jobs:
       - settings
       - licence
       - conformance
+      - conformance-remote
       - av_sync
       - compatibility
       - build
@@ -1172,6 +1289,7 @@ jobs:
       - tidy
       - sanitizers
       - fuzz
+      - windows
       - tokens
       - tokens_swift
       - tokens_validate
@@ -1186,26 +1304,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Require every job to succeed or be skipped by the path filter
+      - name: Check job results against the CI policy
         env:
-          FOUNDATION_RESULTS: ${{ needs.changes.result }} ${{ needs.actionlint.result }} ${{ needs.settings.result }} ${{ needs.licence.result }} ${{ needs.conformance.result }} ${{ needs.compatibility.result }}
-          CXX_NEEDED: ${{ needs.changes.outputs.cxx }}
-          BUILD_RESULT: ${{ needs.build.result }}
-          FORMAT_RESULT: ${{ needs.format.result }}
-          TIDY_RESULT: ${{ needs.tidy.result }}
-          SANITIZERS_RESULT: ${{ needs.sanitizers.result }}
-          FUZZ_RESULT: ${{ needs.fuzz.result }}
-          TOKENS_NEEDED: ${{ needs.changes.outputs.tokens }}
-          TOKENS_RESULT: ${{ needs.tokens.result }}
-          TOKENS_SWIFT_RESULT: ${{ needs.tokens_swift.result }}
-          TOKENS_VALIDATE_RESULT: ${{ needs.tokens_validate.result }}
-          CPP_REFERENCE_NEEDED: ${{ needs.changes.outputs.cpp_reference }}
-          CPP_REFERENCE_RESULT: ${{ needs.cpp-reference.result }}
-          SITE_NEEDED: ${{ needs.changes.outputs.site }}
-          PROSE_RESULT: ${{ needs.prose.result }}
-          SITE_RESULT: ${{ needs.site.result }}
-          WASM_NEEDED: ${{ needs.changes.outputs.wasm }}
-          WASM_RESULT: ${{ needs.wasm.result }}
-          AV_SYNC_NEEDED: ${{ needs.changes.outputs.av_sync }}
-          AV_SYNC_RESULT: ${{ needs.av_sync.result }}
+          CI_NEEDS: ${{ toJSON(needs) }}
         run: python3 tools/ci/require_ci_jobs.py
