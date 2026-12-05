@@ -6,6 +6,7 @@ target_include_directories(alumbra_cli_args_test PRIVATE
 target_compile_definitions(alumbra_cli_args_test PRIVATE
   ALUMBRA_CLI_SETTINGS_INDEX="${PROJECT_SOURCE_DIR}/docs/reference/settings/index.json")
 target_link_libraries(alumbra_cli_args_test PRIVATE
+  absl::strings
   GTest::gtest_main)
 alumbra_target_options(alumbra_cli_args_test)
 gtest_discover_tests(alumbra_cli_args_test
