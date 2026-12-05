@@ -22,6 +22,7 @@
 #include "alumbra/cli/args.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/observability.h"
 #include "umbra/player/player.h"
 #include "umbra/player/statistics.h"
 
@@ -157,9 +158,8 @@ int RunPlayback(umbra::player::Player& player, TaskQueue& queue,
 #ifdef ALUMBRA_CLI_DESKTOP_UI
     if (!options.headless && desktop_window != nullptr) {
       continue;
-    } else {
-      queue.Wait();
     }
+    queue.Wait();
 #else
     queue.Wait();
 #endif
