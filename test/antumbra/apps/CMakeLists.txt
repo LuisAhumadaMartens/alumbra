@@ -6,6 +6,7 @@ target_include_directories(lux_cli_args_test PRIVATE
 target_compile_definitions(lux_cli_args_test PRIVATE
   LUX_CLI_SETTINGS_INDEX="${PROJECT_SOURCE_DIR}/docs/reference/settings/index.json")
 target_link_libraries(lux_cli_args_test PRIVATE
+  absl::strings
   GTest::gtest_main)
 lux_target_options(lux_cli_args_test)
 gtest_discover_tests(lux_cli_args_test

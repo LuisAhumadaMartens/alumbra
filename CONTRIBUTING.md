@@ -471,9 +471,10 @@ Ads will receive their own opt-in option when that module arrives.
 their media ([conformance assets](test/conformance/README.md#ctest-labels)).
 `LUX_FUZZING` defaults to `OFF`; it requires tests, `LUX_SANITIZER=address`
 and upstream Clang, and adds the libFuzzer executables and `fuzz_smoke.*` tests.
-`LUX_FUZZ_RUNS`, `LUX_FUZZ_SEED`, `LUX_FUZZ_RSS_LIMIT_MB` and
-`LUX_FUZZ_TIMEOUT` hold the smoke budget, and `LUX_FUZZ_CANARIES`
-(default `OFF`) adds the deliberately failing fuzz canaries CI checks.
+`LUX_FUZZ_RUNS`, `LUX_FUZZ_SEED`, `LUX_FUZZ_RSS_LIMIT_MB`,
+`LUX_FUZZ_TIMEOUT` and `LUX_FUZZ_MAX_TOTAL_TIME` hold the smoke budget,
+and `LUX_FUZZ_CANARIES` (default `OFF`) adds the deliberately failing fuzz
+canaries CI checks.
 These are build switches, not runtime settings.
 
 For a manual build without the presets, Abseil must be findable, because

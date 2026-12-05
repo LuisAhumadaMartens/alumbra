@@ -1104,14 +1104,14 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build fuzz targets and corpus replays
         run: cmake --build --preset fuzz
-      - name: Replay corpora and run every registered target with the fixed budget
+      - name: Replay corpora and run every registered target in parallel with the fixed budget
         id: fuzz-smoke
         env:
           LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
           LLVM_PROFILE_FILE: ${{ runner.temp }}/reports/coverage/%p-%m.profraw
         run: |
           mkdir -p "$RUNNER_TEMP/reports/coverage"
-          ctest --preset fuzz --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
+          ctest --preset fuzz --parallel "$(nproc)" --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
       - name: Report demux parser coverage
         if: always() && steps.fuzz-smoke.outcome == 'success'
         run: |
