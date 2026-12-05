@@ -1,6 +1,8 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 
+#include <cstdint>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,15 +15,13 @@ bool IsExactMultiple(Rational display_rate, Rational content_rate) {
   if (!display_rate.is_positive() || !content_rate.is_positive()) {
     return false;
   }
-  int64_t display_numerator = display_rate.numerator();
-  int64_t content_denominator = content_rate.denominator();
+  const int64_t display_numerator = display_rate.numerator();
+  const int64_t content_denominator = content_rate.denominator();
   int64_t display_denominator = display_rate.denominator();
   int64_t content_numerator = content_rate.numerator();
   const int64_t first = std::gcd(display_numerator, content_numerator);
-  display_numerator /= first;
   content_numerator /= first;
   const int64_t second = std::gcd(content_denominator, display_denominator);
-  content_denominator /= second;
   display_denominator /= second;
   return content_numerator == 1 && display_denominator == 1;
 }

@@ -25,8 +25,7 @@ TEST(PresentationTimingTest, RecognisesAnExistingExactCadence) {
                            Rational::Of(120, 1), {}, false, false);
 
   EXPECT_EQ(plan.status, DisplayRateMatchStatus::kAlreadyMatched);
-  ASSERT_TRUE(plan.requested_rate.has_value());
-  EXPECT_EQ(*plan.requested_rate, Rational::Of(120, 1));
+  EXPECT_EQ(plan.requested_rate, Rational::Of(120, 1));
 }
 
 TEST(PresentationTimingTest, RequestsTheFirstSeamlessExactMultiple) {
@@ -36,8 +35,7 @@ TEST(PresentationTimingTest, RequestsTheFirstSeamlessExactMultiple) {
       false);
 
   EXPECT_EQ(plan.status, DisplayRateMatchStatus::kRequestPending);
-  ASSERT_TRUE(plan.requested_rate.has_value());
-  EXPECT_EQ(*plan.requested_rate, Rational::Of(48, 1));
+  EXPECT_EQ(plan.requested_rate, Rational::Of(48, 1));
 }
 
 TEST(PresentationTimingTest, AllowsModeSwitchingOnlyForAlways) {
@@ -51,8 +49,7 @@ TEST(PresentationTimingTest, AllowsModeSwitchingOnlyForAlways) {
 
   EXPECT_EQ(seamless.status, DisplayRateMatchStatus::kUnsupported);
   EXPECT_EQ(always.status, DisplayRateMatchStatus::kRequestPending);
-  ASSERT_TRUE(always.requested_rate.has_value());
-  EXPECT_EQ(*always.requested_rate, Rational::Of(50, 1));
+  EXPECT_EQ(always.requested_rate, Rational::Of(50, 1));
 }
 
 TEST(PresentationTimingTest, PreservesFractionalFrameRateCadence) {
@@ -61,8 +58,7 @@ TEST(PresentationTimingTest, PreservesFractionalFrameRateCadence) {
       Rational::Of(60, 1), {Rational::Of(120000, 1001)}, true, false);
 
   EXPECT_EQ(plan.status, DisplayRateMatchStatus::kRequestPending);
-  ASSERT_TRUE(plan.requested_rate.has_value());
-  EXPECT_EQ(*plan.requested_rate, Rational::Of(120000, 1001));
+  EXPECT_EQ(plan.requested_rate, Rational::Of(120000, 1001));
 }
 
 TEST(PresentationTimingTest, ReportsPlatformSpecificFallbacks) {
