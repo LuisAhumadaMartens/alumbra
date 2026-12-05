@@ -2,6 +2,23 @@ schema_version = 1
 release = "0.1.0"
 
 [[settings]]
+key = "playback.path"
+type = "enum"
+default = "auto"
+unit = ""
+values = [
+  { value = "auto", description = "Choose the path for the session." },
+  { value = "pipeline", description = "Use the sample-buffer pipeline." },
+  { value = "avplayer", description = "Use the AVPlayer URL capability." },
+]
+platforms = ["macos", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Playback path preference on ports with a URL-player capability."
+
+[[settings]]
 key = "playback.seek.default_mode"
 type = "enum"
 default = "accurate"
