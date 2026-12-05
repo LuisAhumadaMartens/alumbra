@@ -189,12 +189,10 @@ tests = [
   "PlayerTest.SeekingUpdatesPositionAndSeekingAtOnce",
   "WptOffsetsCurrentTime.InitialValueIsZero",
   "WptOffsetsCurrentTime.SettingItAtHaveNothingKeepsTheValueWithoutSeeking",
+  "WptOffsetsCurrentTime.NumberMaxValueIsKeptAtHaveNothing",
   "WptOffsetsCurrentTime.SettingItAfterMetadataStartsSeeking",
   "WptSeekingSeekToMaxValue.ClampsToTheEndOfTheSeekableRange",
   "WptSeekingSeekToNegativeTime.ClampsToTheStartOfTheSeekableRange",
-]
-deviations = [
-  "WptOffsetsCurrentTime.DISABLED_NumberMaxValueIsKeptAtHaveNothing: a value before metadata is clamped to the MediaTime range (#410)",
 ]
 
 [[row]]

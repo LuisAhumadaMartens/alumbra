@@ -86,7 +86,9 @@ class PlaybackStateMachine {
   void Play(PlayCallback done);
   void Pause();
   absl::Status Seek(penumbra::MediaTime position);
+  absl::Status Seek(penumbra::MediaTime position, double requested_seconds);
   absl::Status FastSeek(penumbra::MediaTime position);
+  absl::Status FastSeek(penumbra::MediaTime position, double requested_seconds);
   absl::Status SetPlaybackRate(double rate);
   absl::Status SetPreservesPitch(bool preserves_pitch);
   absl::Status SetDefaultPlaybackRate(double rate);
@@ -125,6 +127,9 @@ class PlaybackStateMachine {
     return error_;
   }
   [[nodiscard]] penumbra::MediaTime CurrentTime();
+  [[nodiscard]] std::optional<double> DefaultStartPositionSeconds() const {
+    return default_start_position_seconds_;
+  }
   [[nodiscard]] std::optional<BufferedRange> GetBufferedRange() const;
   [[nodiscard]] const SourceDescription& GetSourceDescription() const {
     return description_;
@@ -174,6 +179,9 @@ class PlaybackStateMachine {
   void SetNoSourceForCurrentTask();
   void InternalPlay();
   void InternalPause();
+  absl::Status SeekInternal(penumbra::MediaTime position,
+                            std::optional<double> requested_seconds,
+                            SeekMode mode);
   void RunSeek(penumbra::MediaTime target, SeekMode mode = SeekMode::kAccurate);
   void CompleteSeek();
   void HandleEndOfPlayback();
@@ -272,6 +280,7 @@ class PlaybackStateMachine {
   penumbra::MediaTime buffered_start_ = penumbra::MediaTime::Zero();
   penumbra::MediaTime duration_ = penumbra::MediaTime::Unknown();
   std::optional<penumbra::MediaTime> default_start_position_;
+  std::optional<double> default_start_position_seconds_;
   SeekMode default_start_mode_ = SeekMode::kAccurate;
   std::optional<MediaError> error_;
   std::vector<PlayCallback> pending_plays_;
