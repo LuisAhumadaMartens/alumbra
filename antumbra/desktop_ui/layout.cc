@@ -14,6 +14,7 @@
 #include "alumbra/desktop_ui/structure.h"
 #include "alumbra/desktop_ui/style.h"
 #include "alumbra/desktop_ui/text_shaper.h"
+#include "umbra/base/error_catalogue.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
@@ -99,8 +100,27 @@ std::optional<ErrorLayout> PlaceError(const LayoutInput& input,
       input.catalogue->Resolve(
           "error.message",
           {umbra::ui::TextArg{
-              .name = "code",
-              .value = static_cast<std::int64_t>(modes.error->code)}}),
+               .name = "category",
+               .value =
+                   [&] {
+                     const umbra::base::ErrorCatalogueEntry* entry =
+                         umbra::base::FindError(modes.error->code);
+                     if (entry == nullptr) {
+                       return std::string("other");
+                     }
+                     if (entry->category ==
+                         umbra::base::ErrorCategory::kNetwork) {
+                       return std::string("network");
+                     }
+                     if (entry->category ==
+                         umbra::base::ErrorCategory::kDecode) {
+                       return std::string("decode");
+                     }
+                     return std::string("other");
+                   }()},
+           umbra::ui::TextArg{
+               .name = "code",
+               .value = static_cast<std::int64_t>(modes.error->code)}}),
       style.font_body);
   const float title_width = error.title.shaped.advance * style.font_title;
   const float message_width = error.message.shaped.advance * style.font_body;
