@@ -12,7 +12,7 @@ Pinned to web-platform-tests `master` as read on 2 November 2026. Files that are
 | not-applicable | Cannot apply to this API. The Reason column says why. |
 | deferred | Applies, but needs decoded media on a real port. The Reason column says what is missing. |
 
-Totals: 3 adopted, 54 adapted, 9 deviation, 91 not-applicable, 3 deferred (160 entries).
+Totals: 3 adopted, 57 adapted, 6 deviation, 91 not-applicable, 3 deferred (160 entries).
 
 The expected event sequences that the suite replays are recorded in `traces/`; see [README.md](README.md) for their provenance.
 
@@ -94,7 +94,7 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `loading-the-media-resource/resource-selection-invoke-insert-source-networkState.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-insert-source-not-in-document.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-insert-source.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
-| `loading-the-media-resource/resource-selection-invoke-load.html` | deviation | `WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds` | Known deviation #412: no transient NETWORK_NO_SOURCE. |
+| `loading-the-media-resource/resource-selection-invoke-load.html` | adapted | `WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds` | Checks `NETWORK_NO_SOURCE` synchronously, then `NETWORK_EMPTY` after the task. |
 | `loading-the-media-resource/resource-selection-invoke-move-source-audio.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-move-source-in-div.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-move-source-in-namespace.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
@@ -102,13 +102,13 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `loading-the-media-resource/resource-selection-invoke-move-source-same-parent.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-move-source.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-pause-networkState.html` | adapted | `WptResourceSelectionInvoke.PauseWhenNetworkStateIsNotEmptyDoesNotReload` | A data: URL becomes an empty src, which fails the same way. |
-| `loading-the-media-resource/resource-selection-invoke-pause.html` | deviation | `WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.DISABLED_PauseWithoutSrcIsNoSourceUntilTheTaskEnds` | Known deviation #412: no transient NETWORK_NO_SOURCE. |
-| `loading-the-media-resource/resource-selection-invoke-play.html` | deviation | `WptResourceSelectionInvoke.PlayWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds` | Known deviation #412: no transient NETWORK_NO_SOURCE. |
+| `loading-the-media-resource/resource-selection-invoke-pause.html` | adapted | `WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds` | Checks `NETWORK_NO_SOURCE` synchronously, then `NETWORK_EMPTY` after the task. |
+| `loading-the-media-resource/resource-selection-invoke-play.html` | adapted | `WptResourceSelectionInvoke.PlayWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds` | Checks `NETWORK_NO_SOURCE` synchronously, then `NETWORK_EMPTY` after the task. |
 | `loading-the-media-resource/resource-selection-invoke-remove-from-document-networkState.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-remove-from-document.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-remove-src.html` | not-applicable | - | Removes the src attribute, which the C++ API cannot do (an empty src is a value, not an absence). |
 | `loading-the-media-resource/resource-selection-invoke-set-src-in-namespace.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
-| `loading-the-media-resource/resource-selection-invoke-set-src-networkState.html` | deviation | `WptResourceSelectionInvoke.DISABLED_SettingSrcAfterPlayLeavesTheElementPaused`<br>`WptResourceSelectionInvoke.DISABLED_SettingAnEmptySrcAfterPlayLeavesTheElementPaused` | Known deviation #415 (paused stays false) and #412 (no transient NO_SOURCE after play()). |
+| `loading-the-media-resource/resource-selection-invoke-set-src-networkState.html` | deviation | `WptResourceSelectionInvoke.DISABLED_SettingSrcAfterPlayLeavesTheElementPaused`<br>`WptResourceSelectionInvoke.DISABLED_SettingAnEmptySrcAfterPlayLeavesTheElementPaused` | Known deviation #415: `paused` stays false when `src` is set after `play()` without a source. |
 | `loading-the-media-resource/resource-selection-invoke-set-src-not-in-document.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `loading-the-media-resource/resource-selection-invoke-set-src.html` | adapted | `WptResourceSelectionInvoke.SettingSrcInvokesTheLoadAlgorithm`<br>`WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads` | Observes loadstart through DispatchEvents instead of the window load event. |
 | `loading-the-media-resource/resource-selection-pointer-control.html` | not-applicable | - | Needs source children, which are outside the v1 subset (the conformance table marks currentSrc absent). |

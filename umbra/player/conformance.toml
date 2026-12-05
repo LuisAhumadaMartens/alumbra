@@ -34,10 +34,10 @@ tests = [
   "WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied",
   "WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied",
   "WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty",
+  "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
 ]
 deviations = [
   "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove drained events (#409)",
-  "WptResourceSelectionInvoke.DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
 [[row]]
@@ -72,11 +72,11 @@ tests = [
   "PlayerTest.InitialStateMatchesTheHtmlDefaults",
   "WptNetworkState.InitialValueIsEmpty",
   "WptNetworkState.IsLoadingDuringLoadstartAndProgress",
+  "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
+  "WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds",
+  "WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds",
   "WptResourceSelectionInvoke.PlayWithoutSrcSettlesAtNetworkEmpty",
   "WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty",
-]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
 [[row]]
@@ -95,10 +95,10 @@ tests = [
   "WptReplay.PlayingAgainAfterTheEndReachesTheEndAgain",
   "WptErrorSequence.ADecodeErrorDoesNotRejectAPendingPlay",
   "WptReadyStatesAutoplay.AutoplayAndPlayFiresPlayBeforeCanplay",
+  "WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds",
   "TraceReplayTest.ReplaysWithoutDifference",
 ]
 deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
   "WptResourceSelectionInvoke.DISABLED_SettingSrcAfterPlayLeavesTheElementPaused: paused stays false when src is set after play() without a source (#415)",
 ]
 
@@ -114,12 +114,10 @@ tests = [
   "WptEventPause.FiresWhenPlaybackIsPaused",
   "WptPausedDuringEvents.IsFalseDuringPlayAndTrueDuringPause",
   "WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty",
+  "WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds",
   "WptResourceSelectionInvoke.PauseWhenNetworkStateIsNotEmptyDoesNotReload",
   "WptReadyStatesAutoplay.AutoplayAndPauseDoNotStartPlayback",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PauseWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
 [[row]]
