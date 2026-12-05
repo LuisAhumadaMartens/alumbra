@@ -66,6 +66,7 @@ _lux_layering_fixture(links umbra_reaches_libavformat fail
   "umbra: edge umbra::helper -> avformat is not allowed; path: umbra::engine -> umbra::helper -> avformat")
 _lux_layering_fixture(links port_links_libavformat pass "")
 _lux_layering_fixture(links cli_clean pass "")
+_lux_layering_fixture(links cli_cross_directory pass "")
 _lux_layering_fixture(links cli_links_internal_target fail
   "lux-cli: edge lux-cli -> umbra::player is not allowed")
 _lux_layering_fixture(links cli_links_other_abseil fail

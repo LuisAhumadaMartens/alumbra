@@ -105,6 +105,7 @@ is part of the production build.
 | `links/umbra_reaches_platform_library` | `umbra::engine -> umbra::helper -> SDL3::SDL3` |
 | `links/port_links_port` | `penumbra::desktop -> penumbra::web` |
 | `links/cli_clean` | `lux-cli` links the public player and desktop UI targets and `absl::strings`; the public targets link Umbra and desktop-port implementation targets |
+| `links/cli_cross_directory` | `lux-cli` links a public target from another CMake directory |
 | `links/cli_links_internal_target` | `lux-cli` directly links `umbra::player` |
 | `links/cli_links_other_abseil` | `lux-cli` directly links an Abseil target other than `absl::strings` |
 | `links/cli_system_link` | `lux-cli` directly links the otherwise permitted `-pthread` system link |

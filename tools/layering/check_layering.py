@@ -155,7 +155,8 @@ def read_graph(path):
                 if item and not item.startswith("::@"))
         elif fields[0] == "direct_link" and len(fields) == 3:
             direct_links.setdefault(fields[1], []).extend(
-                item for item in fields[2].split(";") if item)
+                item for item in fields[2].split(";")
+                if item and not item.startswith("::@"))
         elif fields[0] == "alias" and len(fields) == 3:
             aliases[fields[1]] = fields[2]
         elif line:
