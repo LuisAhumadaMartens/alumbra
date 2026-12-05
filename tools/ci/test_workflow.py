@@ -417,6 +417,10 @@ class WorkflowTest(unittest.TestCase):
                             "ctest --preset fuzz -L fuzz_canary "))
         self.assertLess(configure, build)
         self.assertLess(build, smoke)
+        self.assertIn(
+            'ctest --preset fuzz --parallel "$(nproc)" --output-junit ',
+            commands[smoke])
+        self.assertLessEqual(int(fuzz["timeout-minutes"]), 90)
         coverage = next(index for index, step in enumerate(steps)
                         if step.get("name") == "Report demux parser coverage")
         self.assertLess(smoke, coverage)

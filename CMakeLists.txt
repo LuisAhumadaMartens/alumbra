@@ -61,6 +61,8 @@ set(ALUMBRA_FUZZ_RSS_LIMIT_MB 2048 CACHE STRING
   "libFuzzer -rss_limit_mb of each fuzz smoke test")
 set(ALUMBRA_FUZZ_TIMEOUT 10 CACHE STRING
   "libFuzzer -timeout in seconds of each fuzz smoke test")
+set(ALUMBRA_FUZZ_MAX_TOTAL_TIME 300 CACHE STRING
+  "libFuzzer -max_total_time in seconds of each fuzz smoke test")
 
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux|iOS|tvOS|Emscripten)$")
   message(FATAL_ERROR "Unsupported CMake system: ${CMAKE_SYSTEM_NAME}.")
