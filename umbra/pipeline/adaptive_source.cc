@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,7 +39,9 @@
 #include "umbra/codec/codec_string.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_demuxer.h"
+#include "umbra/demux/packed_audio_demuxer.h"
 #include "umbra/demux/ts_demuxer.h"
+#include "umbra/demux/ts_framing.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/content_steering.h"
 #include "umbra/fetch/fetch_types.h"
@@ -1279,7 +1282,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (demuxers_.at(index) != nullptr) {
       return demuxers_.at(index).get();
     }
-    if (extension == "ts" || IsTransportStream(bytes)) {
+    if (ExtensionIs(extension, "ts") || IsTransportStream(bytes)) {
       outputs_.at(index) = std::make_unique<OutputAdapter>(this, kind);
       demuxers_.at(index) = std::make_unique<demux::TsDemuxer>(
           *outputs_.at(index),
@@ -1288,8 +1291,45 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                                   .probe_duration = false});
       return demuxers_.at(index).get();
     }
-    if (extension == "mp4" || extension == "m4s" || extension == "m4v" ||
-        extension == "m4a" || extension == "cmfv" || extension == "cmfa" ||
+    std::optional<demux::PackedAudioKind> packed_audio_kind;
+    if (ExtensionIs(extension, "aac") || ExtensionIs(extension, "adts")) {
+      packed_audio_kind = demux::PackedAudioKind::kAdts;
+    } else if (ExtensionIs(extension, "mp3")) {
+      packed_audio_kind = demux::PackedAudioKind::kMp3;
+    } else if (ExtensionIs(extension, "ac3")) {
+      packed_audio_kind = demux::PackedAudioKind::kAc3;
+    } else if (ExtensionIs(extension, "ec3") ||
+               ExtensionIs(extension, "eac3")) {
+      packed_audio_kind = demux::PackedAudioKind::kEac3;
+    }
+    if (!packed_audio_kind.has_value()) {
+      packed_audio_kind = ProbePackedAudio(bytes);
+    }
+    if (packed_audio_kind.has_value()) {
+      outputs_.at(index) = std::make_unique<OutputAdapter>(this, kind);
+      switch (*packed_audio_kind) {
+        case demux::PackedAudioKind::kAdts:
+          demuxers_.at(index) =
+              std::make_unique<demux::AdtsDemuxer>(*outputs_.at(index));
+          break;
+        case demux::PackedAudioKind::kMp3:
+          demuxers_.at(index) =
+              std::make_unique<demux::Mp3Demuxer>(*outputs_.at(index));
+          break;
+        case demux::PackedAudioKind::kAc3:
+          demuxers_.at(index) =
+              std::make_unique<demux::Ac3Demuxer>(*outputs_.at(index));
+          break;
+        case demux::PackedAudioKind::kEac3:
+          demuxers_.at(index) =
+              std::make_unique<demux::Eac3Demuxer>(*outputs_.at(index));
+          break;
+      }
+      return demuxers_.at(index).get();
+    }
+    if (ExtensionIs(extension, "mp4") || ExtensionIs(extension, "m4s") ||
+        ExtensionIs(extension, "m4v") || ExtensionIs(extension, "m4a") ||
+        ExtensionIs(extension, "cmfv") || ExtensionIs(extension, "cmfa") ||
         extension.empty()) {
       outputs_.at(index) = std::make_unique<OutputAdapter>(this, kind);
       demuxers_.at(index) =
@@ -1303,9 +1343,58 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const size_t query = uri.find_first_of("?#");
     const size_t end = query == std::string::npos ? uri.size() : query;
     const size_t dot = uri.rfind('.', end);
-    return dot == std::string::npos
+    const size_t slash = uri.rfind('/', end);
+    return dot == std::string::npos ||
+                   (slash != std::string::npos && dot < slash)
                ? std::string_view{}
                : std::string_view(uri).substr(dot + 1, end - dot - 1);
+  }
+
+  static bool ExtensionIs(std::string_view extension,
+                          std::string_view expected) {
+    if (extension.size() != expected.size()) {
+      return false;
+    }
+    return std::equal(extension.begin(), extension.end(), expected.begin(),
+                      [](char left, char right) {
+                        if (left >= 'A' && left <= 'Z') {
+                          left = static_cast<char>(left - 'A' + 'a');
+                        }
+                        return left == right;
+                      });
+  }
+
+  static std::optional<demux::PackedAudioKind> ProbePackedAudio(
+      const penumbra::SharedBytes& bytes) {
+    std::span<const uint8_t> data = bytes.span();
+    while (data.size() >= 10 && data[0] == 'I' && data[1] == 'D' &&
+           data[2] == '3') {
+      if ((data[6] & 0x80U) != 0 || (data[7] & 0x80U) != 0 ||
+          (data[8] & 0x80U) != 0 || (data[9] & 0x80U) != 0) {
+        return std::nullopt;
+      }
+      const size_t tag_size = 10U + (static_cast<size_t>(data[6]) << 21) +
+                              (static_cast<size_t>(data[7]) << 14) +
+                              (static_cast<size_t>(data[8]) << 7) + data[9] +
+                              (((data[5] & 0x10U) != 0) ? 10U : 0U);
+      if (tag_size > data.size()) {
+        return std::nullopt;
+      }
+      data = data.subspan(tag_size);
+    }
+    constexpr std::array<demux::PackedAudioKind, 4> kinds = {
+        demux::PackedAudioKind::kAdts, demux::PackedAudioKind::kMp3,
+        demux::PackedAudioKind::kAc3, demux::PackedAudioKind::kEac3};
+    constexpr std::array<demux::ts::EsKind, 4> stream_kinds = {
+        demux::ts::EsKind::kAdts, demux::ts::EsKind::kMpegAudio,
+        demux::ts::EsKind::kAc3, demux::ts::EsKind::kEac3};
+    for (size_t index = 0; index < kinds.size(); ++index) {
+      if (demux::ts::ParseAudioFrame(stream_kinds.at(index), data)
+              .has_value()) {
+        return kinds.at(index);
+      }
+    }
+    return std::nullopt;
   }
 
   static bool IsTransportStream(const penumbra::SharedBytes& bytes) {

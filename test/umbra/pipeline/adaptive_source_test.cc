@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -149,6 +150,24 @@ std::shared_ptr<const manifest::Track> MakeAudioTrack(std::string id) {
   return manifest::Freeze(std::move(track));
 }
 
+std::shared_ptr<const manifest::Track> MakeHlsAudioTrack(std::string uri) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  manifest::Segment segment;
+  segment.sequence_number = 0;
+  segment.start = penumbra::MediaTime::Zero();
+  segment.duration = penumbra::TimeDelta::FromSeconds(4);
+  segment.uri = std::move(uri);
+  parameters.segments.push_back(std::move(segment));
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  EXPECT_TRUE(index.ok());
+  manifest::Track track = *MakeAudioTrack("packed-audio");
+  track.segments = manifest::SegmentIndexProvider::Resolved(*index);
+  manifest::HlsTrackExtension extension;
+  extension.pathway_id = "primary";
+  track.extension = std::move(extension);
+  return manifest::Freeze(std::move(track));
+}
+
 std::shared_ptr<const manifest::Track> MakeHlsTrack(std::string id,
                                                     std::string uri,
                                                     std::string pathway) {
@@ -203,6 +222,80 @@ std::vector<uint8_t> ReadFixture(const std::string& name) {
                       std::ios::binary);
   return {std::istreambuf_iterator<char>(input),
           std::istreambuf_iterator<char>()};
+}
+
+std::vector<uint8_t> AdtsFrame() {
+  return {0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc, 0x00};
+}
+
+std::vector<uint8_t> Mp3Frame() {
+  std::vector<uint8_t> frame(417, 0);
+  frame[0] = 0xff;
+  frame[1] = 0xfb;
+  frame[2] = 0x90;
+  frame[3] = 0x64;
+  return frame;
+}
+
+std::vector<uint8_t> Ac3Frame() {
+  std::vector<uint8_t> frame = {0x0b, 0x77, 0x00, 0x00, 0x0a, 0x40, 0xe1};
+  frame.resize(320, 0);
+  return frame;
+}
+
+std::vector<uint8_t> Eac3Frame() {
+  return {0x0b, 0x77, 0x00, 0x03, 0x00, 0x58, 0x00, 0x00};
+}
+
+std::vector<uint8_t> PackedTimestampTag(uint64_t timestamp) {
+  constexpr std::string_view owner =
+      "com.apple.streaming.transportStreamTimestamp";
+  std::vector<uint8_t> body = {'P', 'R', 'I', 'V'};
+  const size_t frame_size = owner.size() + 9;
+  body.push_back(static_cast<uint8_t>((frame_size >> 21) & 0x7fU));
+  body.push_back(static_cast<uint8_t>((frame_size >> 14) & 0x7fU));
+  body.push_back(static_cast<uint8_t>((frame_size >> 7) & 0x7fU));
+  body.push_back(static_cast<uint8_t>(frame_size & 0x7fU));
+  body.insert(body.end(), {0, 0});
+  body.insert(body.end(), owner.begin(), owner.end());
+  body.push_back(0);
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    body.push_back(static_cast<uint8_t>(timestamp >> shift));
+  }
+  std::vector<uint8_t> tag = {'I', 'D', '3', 4, 0, 0};
+  tag.push_back(static_cast<uint8_t>((body.size() >> 21) & 0x7fU));
+  tag.push_back(static_cast<uint8_t>((body.size() >> 14) & 0x7fU));
+  tag.push_back(static_cast<uint8_t>((body.size() >> 7) & 0x7fU));
+  tag.push_back(static_cast<uint8_t>(body.size() & 0x7fU));
+  tag.insert(tag.end(), body.begin(), body.end());
+  return tag;
+}
+
+AdaptiveSourceConfig MakeHlsAudioConfig(base::TestTaskEnvironment& environment,
+                                        std::string uri) {
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  manifest::Presentation presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.type = manifest::PresentationType::kStatic;
+  presentation.duration = penumbra::TimeDelta::FromSeconds(4);
+  manifest::SwitchingSet set;
+  set.id = manifest::SwitchingSetId("audio");
+  set.type = penumbra::StreamType::kAudio;
+  set.tracks.push_back(MakeHlsAudioTrack(std::move(uri)));
+  manifest::Period period;
+  period.id = manifest::PeriodId("period");
+  period.start = penumbra::MediaTime::Zero();
+  period.duration = presentation.duration;
+  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  return config;
+}
+
+void Append(std::vector<uint8_t>& destination,
+            const std::vector<uint8_t>& source) {
+  destination.insert(destination.end(), source.begin(), source.end());
 }
 
 TEST(AdaptiveSourceTest, HlsLiveSourceExposesFetchedSamplesAndSeekableRange) {
@@ -315,6 +408,123 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   environment.RunUntilIdle();
   EXPECT_FALSE(sink->samples.empty());
   EXPECT_EQ(sink->samples.front().track_id, 1U);
+  EXPECT_FALSE(sink->error.has_value());
+}
+
+TEST(AdaptiveSourceTest, HlsPackedAudioExtensionsDeliverTimestampedSamples) {
+  struct AudioCase {
+    std::string uri;
+    std::vector<uint8_t> frame;
+    penumbra::CodecId codec;
+    int64_t pts;
+    int64_t duration;
+  };
+  const std::vector<AudioCase> cases = {
+      {.uri = "https://cdn.example/segment.AAC?token=1",
+       .frame = AdtsFrame(),
+       .codec = penumbra::CodecId::kAac,
+       .pts = 441000,
+       .duration = 1024},
+      {.uri = "https://cdn.example/segment.mp3",
+       .frame = Mp3Frame(),
+       .codec = penumbra::CodecId::kMp3,
+       .pts = 441000,
+       .duration = 1152},
+      {.uri = "https://cdn.example/segment.ac3",
+       .frame = Ac3Frame(),
+       .codec = penumbra::CodecId::kAc3,
+       .pts = 480000,
+       .duration = 1536},
+      {.uri = "https://cdn.example/segment.ec3",
+       .frame = Eac3Frame(),
+       .codec = penumbra::CodecId::kEac3,
+       .pts = 480000,
+       .duration = 256},
+  };
+  for (const AudioCase& audio_case : cases) {
+    SCOPED_TRACE(audio_case.uri);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config =
+        MakeHlsAudioConfig(environment, audio_case.uri);
+    std::vector<uint8_t> bytes = PackedTimestampTag(900000);
+    Append(bytes, audio_case.frame);
+    Append(bytes, audio_case.frame);
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    penumbra::test::HttpScript script;
+    script.request_start = absl::Milliseconds(0);
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Milliseconds(2);
+    penumbra::HttpChunk chunk;
+    chunk.data = penumbra::SharedBytes::Adopt(std::move(bytes));
+    chunk.arrival_time = absl::Milliseconds(2);
+    script.chunks.push_back(std::move(chunk));
+    ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    const auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&source, sink] { source->Open(sink); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+
+    ASSERT_TRUE(sink->opened);
+    ASSERT_EQ(sink->description.streams.size(), 1U);
+    EXPECT_EQ(sink->description.streams.front().info.codec, audio_case.codec);
+    runner->PostTask([&source] {
+      source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
+    });
+    environment.RunUntilIdle();
+    ASSERT_EQ(sink->samples.size(), 2U);
+    EXPECT_EQ(sink->samples.front().track_id, 2U);
+    EXPECT_EQ(sink->samples.front().pts.value, audio_case.pts);
+    EXPECT_EQ(sink->samples.front().dts.value, audio_case.pts);
+    EXPECT_EQ(sink->samples.front().duration.value, audio_case.duration);
+    EXPECT_EQ(sink->samples.front().data.size(), audio_case.frame.size());
+    EXPECT_FALSE(sink->error.has_value());
+  }
+}
+
+TEST(AdaptiveSourceTest, HlsPackedAudioProbesUnknownExtensionAfterId3) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeHlsAudioConfig(
+      environment, "https://cdn.example/segment.bin?token=1");
+  std::vector<uint8_t> bytes = PackedTimestampTag(900000);
+  Append(bytes, AdtsFrame());
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(std::move(bytes));
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+
+  ASSERT_TRUE(sink->opened);
+  ASSERT_EQ(sink->description.streams.size(), 1U);
+  EXPECT_EQ(sink->description.streams.front().info.codec,
+            penumbra::CodecId::kAac);
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  ASSERT_EQ(sink->samples.size(), 1U);
+  EXPECT_EQ(sink->samples.front().pts.value, 441000);
+  EXPECT_EQ(sink->samples.front().duration.value, 1024);
   EXPECT_FALSE(sink->error.has_value());
 }
 

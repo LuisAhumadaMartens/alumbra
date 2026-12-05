@@ -30,7 +30,8 @@ stops refreshing when an update changes the presentation to static. See the
 [live DASH architecture](dash-live.md) for timing and refresh rules.
 
 The source holds one demuxer per selected stream. MPEG-TS segments use the TS
-demuxer, while ISO-BMFF initialisation and media segments use the MP4 demuxer.
+demuxer, ISO-BMFF initialisation and media segments use the MP4 demuxer, and
+packed AAC, MP3, AC-3 and E-AC-3 segments use the packed-audio demuxers.
 The initialisation segment establishes stream configuration; each media segment
 is reset to offset zero, parsed and converted to encoded samples. Stream ids are
 mapped to the pipeline's video and audio ids. The presentation's timeline
