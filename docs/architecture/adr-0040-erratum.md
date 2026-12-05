@@ -23,10 +23,10 @@ the behaviour.
 The Decision is authoritative: **a PiP request made during an ad break is held and entered when the break ends, if
 the user still wants it.**
 
-- The player never enters PiP while an ad break is active. This is the part that the follow-up entry states.
+- The player does not request PiP entry while an ad break is active. The platform may enter PiP independently.
 - A request made during the break is kept. It is neither rejected nor forgotten.
 - When the break ends, the player enters PiP once, provided that the user still wants it.
-- The request is dropped only when it is no longer wanted, for example because the user cancelled it.
+- The request is dropped if it is no longer wanted or playback becomes unavailable.
 
 The other consequences of ADR-0040 already agree with this reading. One of them is that a deferred PiP during ads
 can surprise a user who tapped the button, which can only happen when the request is held.
