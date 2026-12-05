@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"

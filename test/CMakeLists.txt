@@ -287,6 +287,9 @@ if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
   add_test(NAME settings_codegen_generator
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover
       -s "${PROJECT_SOURCE_DIR}/tools/settings" -p "test_generate.py")
+  add_test(NAME abi_codegen_generator
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${PROJECT_SOURCE_DIR}/tools/settings" -p "test_abi.py")
   add_test(NAME error_catalogue_generator
     COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/errors/generate_test.py")

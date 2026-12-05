@@ -1,4 +1,12 @@
+#include <stddef.h>
+#include <stdint.h>
+
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/c_api.h"
+#include "umbra/c_api/error_codes.h"
+
+_Static_assert(LUX_ERROR_NETWORK_TIMEOUT == 1001U, "C catalogue code");
+_Static_assert(LUX_ERROR_PLAYER_INTERNAL == 8003U, "C catalogue code");
 
 static uint32_t notification_count;
 static lux_handle player_handle;
