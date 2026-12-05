@@ -298,6 +298,16 @@
       "type": "integer",
       "url": "reference/settings/demux/#demux.ts.program_number"
     },
+    "engine.mse.airplay_alternate_source.enabled": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/engine/#engine.mse.airplay_alternate_source.enabled"
+    },
+    "engine.mse.managed_media_source": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/engine/#engine.mse.managed_media_source"
+    },
     "engine.output_path": {
       "default": "auto",
       "type": "enum",
@@ -712,6 +722,31 @@
       "default": true,
       "type": "boolean",
       "url": "reference/settings/ui/#ui.double_tap_seek.enabled"
+    },
+    "ui.fullscreen.lock_orientation": {
+      "default": "none",
+      "type": "enum",
+      "url": "reference/settings/ui/#ui.fullscreen.lock_orientation"
+    },
+    "ui.fullscreen.mode": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/ui/#ui.fullscreen.mode"
+    },
+    "ui.pip.auto_enter": {
+      "default": false,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.pip.auto_enter"
+    },
+    "ui.pip.enabled": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.pip.enabled"
+    },
+    "ui.pip.mirror_captions": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.pip.mirror_captions"
     },
     "ui.spinner.delay_ms": {
       "default": 500,

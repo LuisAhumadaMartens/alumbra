@@ -625,7 +625,7 @@ void PlaybackStateMachine::AbortAndReset() {
   description_ = {};
   default_start_position_.reset();
   default_start_mode_ = SeekMode::kAccurate;
-  if (previous != NetworkState::kEmpty && !paused_) {
+  if (!paused_) {
     paused_ = true;
     CompletePendingPlays(PlayResultCode::kAbort, std::nullopt);
   }
@@ -1498,6 +1498,9 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       break;
     case penumbra::PlayerState::kEndOfStream:
       port_state_ = PortState::kEnded;
+      if (seeking_) {
+        Reevaluate();
+      }
       HandleEndOfPlayback();
       return;
   }
