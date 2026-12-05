@@ -48,8 +48,8 @@ Two systems provide conformance tests.
   `network` label and never gate a merge. See the [asset documentation](../test/conformance/README.md).
 - **Port conformance kit.** The kit of parameterised suites in `test/penumbra_conformance/` is what every Penumbra
   port instantiates with its own factory, as described in the [porting guide](architecture/porting-guide.md). The
-  fake port runs it in `penumbra_fake_port_conformance_test`, and deliberately broken fakes prove that the suites
-  fail when they should.
+  fake port runs it in `penumbra_fake_port_conformance_test`, the desktop port in
+  `penumbra_desktop_conformance_test`, and deliberately broken fakes prove that the suites fail when they should.
 
 The A/V synchronisation analyser consumes captures of presented flashes and audible beeps. Its input timestamps,
 calibration, output fields and synthetic-CI boundary are documented in [`test/av_sync/README.md`](../test/av_sync/README.md).
