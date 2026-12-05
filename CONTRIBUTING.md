@@ -1,5 +1,8 @@
 # Contributing to Lux
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
+
 Thanks for your interest. Lux is designed in the open; contributions to the *design* are as welcome as
 contributions to the code.
 
