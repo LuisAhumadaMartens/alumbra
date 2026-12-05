@@ -1,4 +1,4 @@
-include("${ALUMBRA_SOURCE_DIR}/cmake/AlumbraLayering.cmake")
+include("${LUX_SOURCE_DIR}/cmake/LuxLayering.cmake")
 set(CMAKE_BUILD_TYPE Debug)
 
 function(layering_fixture_library target name)
@@ -14,12 +14,12 @@ target_link_libraries(penumbra_desktop INTERFACE penumbra::interface)
 layering_fixture_library(umbra_player umbra::player)
 target_link_libraries(umbra_player INTERFACE penumbra::interface)
 
-layering_fixture_library(alumbra_player alumbra::player)
-target_link_libraries(alumbra_player INTERFACE umbra::player penumbra::desktop)
+layering_fixture_library(lux_player lux::player)
+target_link_libraries(lux_player INTERFACE umbra::player penumbra::desktop)
 
-layering_fixture_library(alumbra_desktop_ui alumbra::desktop_ui)
-target_link_libraries(alumbra_desktop_ui INTERFACE umbra::player penumbra::desktop)
+layering_fixture_library(lux_desktop_ui lux::desktop_ui)
+target_link_libraries(lux_desktop_ui INTERFACE umbra::player penumbra::desktop)
 
-add_library(alumbra_cli INTERFACE)
-set_target_properties(alumbra_cli PROPERTIES EXPORT_NAME "alumbra-cli")
-target_link_libraries(alumbra_cli INTERFACE alumbra::player alumbra::desktop_ui)
+add_library(lux_cli INTERFACE)
+set_target_properties(lux_cli PROPERTIES EXPORT_NAME "lux-cli")
+target_link_libraries(lux_cli INTERFACE lux::player lux::desktop_ui)

@@ -8,7 +8,7 @@ fails CTest locally and in CI instead of waiting for review.
 | Test | What it inspects | Fails when |
 |------|------------------|------------|
 | `layering_include_test` | `#include`, `#include_next` and `#import` directives in `umbra/`, `penumbra/interface/` and every port under `penumbra/` | Umbra or the interface includes a header outside its allowlist, uses a computed include, or a port includes another port |
-| `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `alumbra-cli` directly links anything other than the public player and desktop UI targets |
+| `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `lux-cli` directly links anything other than the public player and desktop UI targets |
 
 Both are labelled `layering`. Fixture tests named `layering_include_test.<case>` and
 `layering_target_graph_test.<case>` prove that each check passes a clean input and rejects each kind of
@@ -29,8 +29,8 @@ a `links` section, each with:
 
 Link entries also set `traverse`. Umbra targets and `penumbra::interface` are traversed, so a port reached through
 them is still caught. Abseil and `Threads::Threads` are not: they encapsulate their own platform dependencies.
-The `alumbra-cli` scope is `direct_only`: it checks only direct links against `alumbra::player` and
-`alumbra::desktop_ui`; those public targets may have transitive implementation dependencies, which remain checked
+The `lux-cli` scope is `direct_only`: it checks only direct links against `lux::player` and
+`lux::desktop_ui`; those public targets may have transitive implementation dependencies, which remain checked
 by their own scopes. System-link exceptions do not apply to this scope.
 The `links.system_links` rule also recognises operating-system link items, including Apple frameworks, thread
 runtimes, `libm`, `libdl`, `librt` and the Windows system libraries used by the build. These are terminal edges for
@@ -43,8 +43,8 @@ fails both checks, and a port may use its platform libraries, so `penumbra/deskt
 
 Changing the allowlist is an architectural change: explain the new entry's rationale in the pull request and
 link the definition or ADR that justifies it. The generated settings headers (#54) get their entries when that
-generator defines its include path. The design-token header (`alumbra/design_tokens/design_tokens.h`, target
-`alumbra::design_tokens`) lives in Antumbra and includes only the standard library; renderers use it, Umbra
+generator defines its include path. The design-token header (`lux/design_tokens/design_tokens.h`, target
+`lux::design_tokens`) lives in Antumbra and includes only the standard library; renderers use it, Umbra
 does not, so it needs no allowlist entry.
 
 ## How the checks work
@@ -55,7 +55,7 @@ the including file is classified by its repository path, so `"../penumbra/deskto
 caught. Every other include is classified by its normalised spelling. Preprocessor conditionals are not
 evaluated: an include inside `#if` is still checked, which errs on the side of rejecting.
 
-**Link graph.** [`cmake/AlumbraLayering.cmake`](../../cmake/AlumbraLayering.cmake) runs at the end of
+**Link graph.** [`cmake/LuxLayering.cmake`](../../cmake/LuxLayering.cmake) runs at the end of
 configuration (via `cmake_language(DEFER)`) and writes `<build>/layering/link-graph-<CONFIG>.tsv` with
 `file(GENERATE)`. Each target's `LINK_LIBRARIES` and `INTERFACE_LINK_LIBRARIES` are evaluated with
 `$<TARGET_GENEX_EVAL>`, so `$<LINK_ONLY>`, configuration conditions and private links of static libraries are
@@ -103,12 +103,12 @@ is part of the production build.
 | `links/umbra_links_port` | A static `umbra::engine` privately linking `penumbra::desktop` |
 | `links/umbra_reaches_platform_library` | `umbra::engine -> umbra::helper -> SDL3::SDL3` |
 | `links/port_links_port` | `penumbra::desktop -> penumbra::web` |
-| `links/cli_clean` | `alumbra-cli` links the public player and desktop UI targets, which in turn link Umbra and desktop-port implementation targets |
-| `links/cli_links_internal_target` | `alumbra-cli` directly links `umbra::player` |
-| `links/cli_system_link` | `alumbra-cli` directly links the otherwise permitted `-pthread` system link |
+| `links/cli_clean` | `lux-cli` links the public player and desktop UI targets, which in turn link Umbra and desktop-port implementation targets |
+| `links/cli_links_internal_target` | `lux-cli` directly links `umbra::player` |
+| `links/cli_system_link` | `lux-cli` directly links the otherwise permitted `-pthread` system link |
 | `links/cli_conditional_active` and `links/cli_conditional_inactive` | A configuration-dependent direct link is checked when active and omitted when inactive |
 | `links/cli_absent` | Pass: no CLI target is present, as in a port-none build |
 
-The link fixtures are tiny CMake projects that reuse `cmake/AlumbraLayering.cmake` and the parent build's
+The link fixtures are tiny CMake projects that reuse `cmake/LuxLayering.cmake` and the parent build's
 toolchain settings; [`run_fixture.cmake`](../../test/build/layering/run_fixture.cmake) configures each one, runs
 the check and asserts the outcome and message.

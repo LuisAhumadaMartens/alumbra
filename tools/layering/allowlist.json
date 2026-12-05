@@ -98,7 +98,7 @@
         "windowscodecs", "ws2_32", "WindowsApp", "wsock32"
       ],
       "patterns": ["-framework *", "-Wl,-framework,*"],
-      "rationale": "Operating-system runtimes and frameworks are terminal link dependencies for every layer. They provide platform facilities without representing an Alumbra port or a third-party library."
+      "rationale": "Operating-system runtimes and frameworks are terminal link dependencies for every layer. They provide platform facilities without representing an Lux port or a third-party library."
     },
     "scopes": [
       {
@@ -120,11 +120,11 @@
         "allow": ["penumbra-interface-target", "abseil-targets", "threads"]
       },
       {
-        "name": "alumbra-cli",
-        "targets": ["alumbra-cli"],
-        "rule": "The CLI links only the public Alumbra player and desktop UI targets directly; their transitive implementation dependencies are checked in their own scopes.",
+        "name": "lux-cli",
+        "targets": ["lux-cli"],
+        "rule": "The CLI links only the public Lux player and desktop UI targets directly; their transitive implementation dependencies are checked in their own scopes.",
         "direct_only": true,
-        "allow": ["alumbra-player-target", "alumbra-desktop-ui-target"]
+        "allow": ["lux-player-target", "lux-desktop-ui-target"]
       }
     ],
     "ports": {
@@ -164,14 +164,14 @@
         "rationale": "ADR-0035 selects SheenBidi for Unicode bidirectional processing and libunibreak for line breaking in Umbra text layout."
       },
       {
-        "id": "alumbra-player-target",
-        "names": ["alumbra::player"],
+        "id": "lux-player-target",
+        "names": ["lux::player"],
         "traverse": false,
         "rationale": "The CLI depends on the public player target, which encapsulates Umbra and port implementation dependencies."
       },
       {
-        "id": "alumbra-desktop-ui-target",
-        "names": ["alumbra::desktop_ui"],
+        "id": "lux-desktop-ui-target",
+        "names": ["lux::desktop_ui"],
         "traverse": false,
         "rationale": "The CLI depends on the public desktop UI target, which encapsulates UI, Umbra and desktop-port implementation dependencies."
       }
