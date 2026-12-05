@@ -53,6 +53,10 @@ headers.
 
 The fetch helper's Node tests use a mocked fetch and readable body. They verify
 chunk delivery before completion, ranges, redirects, credentials, priority,
-request hooks, CORS-style failures, cancellation, pause/resume and stop. They
-do not establish browser conformance; Chromium, Firefox and WebKit require the
-browser test environment described by the web conformance work.
+request hooks, CORS-style failures, cancellation, pause/resume and stop. A
+WASM bridge test exercises the C++ callbacks and completion metrics. Browser
+tests use a local server with a controlled streaming response and a separate
+origin to check incremental delivery, cancellation, CORS, and exposed headers.
+The WASM CI job runs these browser tests in Chromium. The same tests can run in
+Firefox and WebKit by setting `LUX_BROWSER`. Full Penumbra conformance remains
+part of the web conformance work.
