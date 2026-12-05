@@ -1,5 +1,10 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+lux_add_test(NAME android_elf_alignment_unit
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${PROJECT_SOURCE_DIR}/tools/android" -p "test_*.py"
+  LABELS unit)
+
 add_test(NAME shared_icons_codegen
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/generate.py" --check)
 add_test(NAME shared_icons_golden
