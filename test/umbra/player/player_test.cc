@@ -369,6 +369,29 @@ TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
   EXPECT_TRUE(resolved_prefer_descriptions_);
 }
 
+TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
+  Create();
+  SetSrc("https://example.test/a.m3u8");
+  ASSERT_EQ(resolved_cmcd_.size(), 1U);
+  EXPECT_FALSE(resolved_cmcd_[0].enabled);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("network.cmcd.enabled", true));
+    ASSERT_FALSE(
+        player_->settings().Set("network.cmcd.mode", std::string("query")));
+    player_->Load();
+  });
+  ASSERT_EQ(resolved_cmcd_.size(), 2U);
+  EXPECT_FALSE(resolved_cmcd_[0].enabled);
+  EXPECT_TRUE(resolved_cmcd_[1].enabled);
+  EXPECT_TRUE(resolved_cmcd_[1].query);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("network.cmcd.enabled", false));
+    player_->Load();
+  });
+  ASSERT_EQ(resolved_cmcd_.size(), 3U);
+  EXPECT_FALSE(resolved_cmcd_[2].enabled);
+}
+
 TEST_F(PlayerTest, LoadWithoutSrcSelectsNoResource) {
   Create();
   Do([this] { player_->Load(); });

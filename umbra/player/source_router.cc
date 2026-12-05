@@ -38,6 +38,7 @@
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/adaptive_source.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/progressive_source.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/language_preferences.h"
@@ -119,12 +120,12 @@ class RoutedSource final : public pipeline::SampleSource {
                std::shared_ptr<penumbra::HttpTransport> transport,
                std::shared_ptr<const base::UrlRedactor> redactor,
                std::vector<std::string> preferred_languages,
-               bool prefer_descriptions)
+               bool prefer_descriptions, pipeline::CmcdOptions cmcd)
       : impl_(std::make_shared<Impl>(
             std::move(resolved), text_tracks, std::move(text_options),
             std::move(text_track_loader), std::move(runner),
             std::move(transport), std::move(redactor),
-            std::move(preferred_languages), prefer_descriptions)) {}
+            std::move(preferred_languages), prefer_descriptions, cmcd)) {}
 
   ~RoutedSource() override { Close(); }
   RoutedSource(const RoutedSource&) = delete;
@@ -172,7 +173,8 @@ class RoutedSource final : public pipeline::SampleSource {
          std::shared_ptr<base::SequencedTaskRunner> runner,
          std::shared_ptr<penumbra::HttpTransport> transport,
          std::shared_ptr<const base::UrlRedactor> redactor,
-         std::vector<std::string> preferred_languages, bool prefer_descriptions)
+         std::vector<std::string> preferred_languages, bool prefer_descriptions,
+         pipeline::CmcdOptions cmcd)
         : resolved_(std::move(resolved)),
           text_tracks_(text_tracks),
           text_options_(std::move(text_options)),
@@ -181,7 +183,8 @@ class RoutedSource final : public pipeline::SampleSource {
           transport_(std::move(transport)),
           redactor_(std::move(redactor)),
           preferred_languages_(std::move(preferred_languages)),
-          prefer_descriptions_(prefer_descriptions) {}
+          prefer_descriptions_(prefer_descriptions),
+          cmcd_(cmcd) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
       sink_ = std::move(sink);
@@ -598,6 +601,7 @@ class RoutedSource final : public pipeline::SampleSource {
       config.initial_audio_track = initial_audio_track_;
       config.transport = transport_;
       config.runner = runner_;
+      config.cmcd = cmcd_;
       config.text_observer = shared_from_this();
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
       if (!created.ok()) {
@@ -979,6 +983,7 @@ class RoutedSource final : public pipeline::SampleSource {
     std::shared_ptr<const base::UrlRedactor> redactor_;
     std::vector<std::string> preferred_languages_;
     bool prefer_descriptions_;
+    pipeline::CmcdOptions cmcd_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;
     std::shared_ptr<source::OpenRequest> open_request_;
@@ -1112,23 +1117,23 @@ SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<penumbra::HttpTransport> transport,
     std::shared_ptr<const base::UrlRedactor> redactor,
     TextTrackUrlLoader text_track_loader) {
-  return
-      [resolver = std::move(resolver), runner = std::move(runner),
-       transport = std::move(transport), redactor = std::move(redactor),
-       text_track_loader = std::move(text_track_loader)](
-          std::string_view url, TextTrackList* text_tracks,
-          TextTrackRoutingOptions text_options,
-          const std::vector<std::string>& preferred_languages,
-          bool prefer_descriptions) -> std::unique_ptr<pipeline::SampleSource> {
-        auto result = resolver->Resolve(url);
-        if (!result.ok()) {
-          return nullptr;
-        }
-        return std::make_unique<RoutedSource>(
-            std::move(*result), text_tracks, std::move(text_options),
-            text_track_loader, runner, transport, redactor, preferred_languages,
-            prefer_descriptions);
-      };
+  return [resolver = std::move(resolver), runner = std::move(runner),
+          transport = std::move(transport), redactor = std::move(redactor),
+          text_track_loader = std::move(text_track_loader)](
+             std::string_view url, TextTrackList* text_tracks,
+             TextTrackRoutingOptions text_options,
+             const std::vector<std::string>& preferred_languages,
+             bool prefer_descriptions, pipeline::CmcdOptions cmcd)
+             -> std::unique_ptr<pipeline::SampleSource> {
+    auto result = resolver->Resolve(url);
+    if (!result.ok()) {
+      return nullptr;
+    }
+    return std::make_unique<RoutedSource>(
+        std::move(*result), text_tracks, std::move(text_options),
+        text_track_loader, runner, transport, redactor, preferred_languages,
+        prefer_descriptions, cmcd);
+  };
 }
 
 TextTrackUrlLoader CreateTextTrackUrlLoader(

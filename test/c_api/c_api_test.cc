@@ -17,6 +17,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "umbra/c_api/testing.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
@@ -113,8 +114,9 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
         dependencies.resolve_source =
             [](std::string_view, umbra::player::TextTrackList*,
                umbra::player::internal::TextTrackRoutingOptions,
-               const std::vector<std::string>&,
-               bool) -> std::unique_ptr<umbra::pipeline::SampleSource> {
+               const std::vector<std::string>&, bool,
+               umbra::pipeline::CmcdOptions)
+            -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };
         return umbra::player::internal::PlayerAccess::Create(

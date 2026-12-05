@@ -50,6 +50,7 @@
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -60,6 +61,18 @@ namespace {
 constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
+
+std::string NewCmcdSessionId() {
+  constexpr std::string_view kHex = "0123456789abcdef";
+  std::random_device random;
+  std::uniform_int_distribution<int> digit(0, 15);
+  std::string id;
+  id.reserve(32);
+  for (int i = 0; i < 32; ++i) {
+    id.push_back(kHex[static_cast<size_t>(digit(random))]);
+  }
+  return id;
+}
 
 base::ErrorDetail ErrorFor(const absl::Status& status) {
   const base::ErrorCode code =
@@ -1630,6 +1643,24 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
       !BufferManager::ValidateConfig(config.buffer)) {
     return absl::InvalidArgumentError(
         "adaptive source dependencies are missing");
+  }
+  std::optional<CmcdOptions> cmcd = config.cmcd;
+  if (!cmcd.has_value() && config.settings.has_value()) {
+    cmcd = CmcdOptions{
+        .enabled = config.settings->Get(settings::kNetworkCmcdEnabled),
+        .query = config.settings->Get(settings::kNetworkCmcdMode) ==
+                 settings::NetworkCmcdMode::kQuery};
+  }
+  if (cmcd.has_value()) {
+    config.fetch.cmcd.reset();
+    if (cmcd->enabled) {
+      config.fetch.cmcd = fetch::CmcdConfig{
+          .query = cmcd->query,
+          .session_id = NewCmcdSessionId(),
+          .format = config.presentation->protocol == manifest::Protocol::kDash
+                        ? fetch::CmcdFormat::kDash
+                        : fetch::CmcdFormat::kHls};
+    }
   }
   if (config.settings.has_value()) {
     const settings::Snapshot& snapshot = *config.settings;

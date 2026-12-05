@@ -34,6 +34,7 @@
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
@@ -104,7 +105,7 @@ class SourceRouterTest : public ::testing::Test {
         std::static_pointer_cast<penumbra::HttpTransport>(transport_),
         redactor_);
     const std::unique_ptr<pipeline::SampleSource> routed =
-        create(url, nullptr, DefaultTextOptions(), {}, false);
+        create(url, nullptr, DefaultTextOptions(), {}, false, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -132,6 +133,48 @@ TEST_F(SourceRouterTest, RoutesHlsManifestToAdaptiveFetching) {
 
 TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("list-and-sidx.mpd", "fake://example.test/manifest.mpd");
+}
+
+TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
+  const std::string manifest =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
+  for (int mode = 0; mode != 3; ++mode) {
+    pipeline::CmcdOptions options{.enabled = mode != 0, .query = mode == 2};
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
+        4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create("fake://example.test/playlist.m3u8", nullptr,
+                         DefaultTextOptions(), {}, false, options);
+    ASSERT_NE(routed, nullptr);
+    options.enabled = mode == 0;
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    environment_.RunUntilIdle();
+    for (size_t i = 0; i < 20 && transport_->Requests().empty(); ++i) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+    ASSERT_FALSE(transport_->Requests().empty());
+    const auto& request = transport_->Requests().front()->request;
+    const bool has_header = std::ranges::any_of(
+        request.headers, [](const penumbra::HttpHeader& header) {
+          return header.name == "CMCD-Session";
+        });
+    EXPECT_EQ(has_header, mode == 1);
+    EXPECT_EQ(request.url.find("CMCD=") != std::string::npos, mode == 2);
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
 }
 
 TEST_F(SourceRouterTest, LoadsWrongExtensionTextUrlByPayloadSignature) {
@@ -228,7 +271,7 @@ TEST_F(SourceRouterTest, AddsHlsTextRenditionsToPlayerTrackList) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
   auto routed = create("fake://example.test/master.m3u8", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -267,7 +310,8 @@ TEST_F(SourceRouterTest, DiscoversSiblingSubtitleFilesWhenEnabled) {
   options.cue_memory_budget_bytes = size_t{1024} * 1024;
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = true;
-  auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false);
+  auto routed =
+      create("file:///media/movie.mkv", &tracks, options, {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -307,7 +351,8 @@ TEST_F(SourceRouterTest, DoesNotDiscoverSiblingFilesWhenDisabled) {
   options.cue_memory_budget_bytes = size_t{1024} * 1024;
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = false;
-  auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false);
+  auto routed =
+      create("file:///media/movie.mkv", &tracks, options, {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -362,7 +407,7 @@ TEST_F(SourceRouterTest, RoutesMatroskaSubtitleSamplesIntoTextCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("file:///media/movie.mkv", &tracks, DefaultTextOptions(),
-                       {}, false);
+                       {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -412,7 +457,7 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
   auto routed = create("fake://example.test/captions.ts", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -476,7 +521,7 @@ TEST_F(SourceRouterTest, LoadsHlsTextRenditionCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("fake://example.test/master.m3u8", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -521,7 +566,7 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("fake://example.test/manifest.mpd", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(

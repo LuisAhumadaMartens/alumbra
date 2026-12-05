@@ -28,6 +28,7 @@
 #include "umbra/observability/metrics.h"
 #include "umbra/observability/statistics_model.h"
 #include "umbra/observability/trace.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/event_queue.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
@@ -513,8 +514,13 @@ class Player::Impl {
                   std::holds_alternative<bool>(*descriptions)
               ? std::get<bool>(*descriptions)
               : false;
+      const auto snapshot = settings_.impl_->store().TakeSnapshot();
+      const pipeline::CmcdOptions cmcd{
+          .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),
+          .query = snapshot.Get(settings::kNetworkCmcdMode) ==
+                   settings::NetworkCmcdMode::kQuery};
       source = resolve_source_(src_, &tracks_, TextTrackOptions(),
-                               preferred_languages, prefer_descriptions);
+                               preferred_languages, prefer_descriptions, cmcd);
     }
     if (source == nullptr) {
       source = std::make_unique<UnsupportedSource>();
