@@ -12,8 +12,8 @@
 
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
-#include "lux/desktop_ui/icons.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/structure.h"
 #include "lux/desktop_ui/style.h"

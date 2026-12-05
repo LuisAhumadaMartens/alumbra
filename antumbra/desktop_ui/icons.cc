@@ -1,7 +1,6 @@
 #include "lux/desktop_ui/icons.h"
 
 #include <array>
-#include <cstddef>
 #include <string_view>
 
 #include "lux/desktop_ui/embedded_icons.h"
