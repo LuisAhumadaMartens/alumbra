@@ -1,3 +1,4 @@
+import fractions
 import json
 import pathlib
 import subprocess
@@ -65,6 +66,11 @@ class AvSyncTest(unittest.TestCase):
         video = info["streams"][0]
         video["r_frame_rate"] = "5994/100"
         video["avg_frame_rate"] = "0/0"
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        boundary_rate = fractions.Fraction("60000/1001") * fractions.Fraction(
+            "1000001/1000000")
+        video["r_frame_rate"] = (
+            f"{boundary_rate.numerator}/{boundary_rate.denominator}")
         verify_clip.verify(info, "webm", "59.94", 48000)
         for rate in ("60/1", "599399/10000", "0/0"):
             with self.subTest(rate=rate):
