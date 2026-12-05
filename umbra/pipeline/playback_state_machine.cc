@@ -1469,6 +1469,9 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       break;
     case penumbra::PlayerState::kEndOfStream:
       port_state_ = PortState::kEnded;
+      if (seeking_) {
+        Reevaluate();
+      }
       HandleEndOfPlayback();
       return;
   }
