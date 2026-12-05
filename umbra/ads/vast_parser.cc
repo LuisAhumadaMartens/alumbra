@@ -864,7 +864,8 @@ std::optional<penumbra::TimeDelta> ClockDuration(std::string_view value) {
   if (!seconds) {
     return std::nullopt;
   }
-  const long double micros = static_cast<long double>(*seconds) * 1'000'000.0L;
+  const long double micros =
+      std::round(static_cast<long double>(*seconds) * 1'000'000.0L);
   if (micros >=
       static_cast<long double>(std::numeric_limits<std::int64_t>::max())) {
     return std::nullopt;
