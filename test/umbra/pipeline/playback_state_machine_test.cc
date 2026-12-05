@@ -715,9 +715,11 @@ TEST_F(MachineTest, SeekStormCoalescesToTheLatestTarget) {
   Do([this, &current_time] { current_time = machine_->CurrentTime(); });
   EXPECT_EQ(current_time, MediaTime::FromSeconds(3));
   Preroll(1);
-  EXPECT_EQ(Pull(), (Names{"progress", "suspend", "timeupdate", "seeked",
-                           "canplay", "canplaythrough"}));
+  EXPECT_EQ(Pull(),
+            (Names{"progress", "suspend", "timeupdate", "seeked", "canplay",
+                   "canplaythrough", "timeupdate", "ended"}));
   EXPECT_FALSE(machine_->IsSeeking());
+  EXPECT_TRUE(machine_->IsEnded());
 }
 
 TEST_F(MachineTest, SeekDuringPrerollReturnsToPrerolling) {
@@ -800,6 +802,43 @@ TEST_F(MachineTest, PlayAfterEndSeeksToTheStart) {
   EXPECT_FALSE(machine_->IsPaused());
   EXPECT_EQ(machine_->GetState(), S::kSeeking);
   EXPECT_EQ(Fake()->Seeks().back(), MediaTime::Zero());
+}
+
+TEST_F(MachineTest, PlayAfterEndEndsAgainWhenThePortDrainsBeforeReady) {
+  Create();
+  Load(600);
+  Open();
+  Preroll();
+  Feed(1);
+  ASSERT_TRUE(machine_->IsEnded());
+  Pull();
+  StartPlayback();
+  ASSERT_EQ(machine_->GetState(), S::kSeeking);
+  Pull();
+  Feed(3);
+  EXPECT_EQ(Pull(), (Names{"progress", "suspend", "timeupdate", "seeked",
+                           "canplay", "playing", "play:ok", "canplaythrough",
+                           "timeupdate", "pause", "ended"}));
+  EXPECT_TRUE(machine_->IsEnded());
+  EXPECT_TRUE(machine_->IsPaused());
+  EXPECT_EQ(machine_->GetState(), S::kEnded);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+}
+
+TEST_F(MachineTest, SeekCompletesAndEndsWhenThePortDrainsBeforeReady) {
+  Create();
+  Load(600);
+  Open();
+  Preroll();
+  Pull();
+  Seek(300);
+  ASSERT_EQ(machine_->GetState(), S::kSeeking);
+  Feed(2);
+  EXPECT_EQ(Pull(),
+            (Names{"seeking", "progress", "suspend", "timeupdate", "seeked",
+                   "canplay", "canplaythrough", "timeupdate", "ended"}));
+  EXPECT_TRUE(machine_->IsEnded());
+  EXPECT_EQ(machine_->GetState(), S::kEnded);
 }
 
 TEST_F(MachineTest, LoopRestartsInsteadOfEnding) {

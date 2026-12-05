@@ -208,6 +208,42 @@ TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
   EXPECT_EQ(web.Get(kEngineThreadsYieldBudgetMs), absl::Milliseconds(4));
 }
 
+TEST_F(StoreTest, WebPresentationSettingsValidateAndRespectPlatformSupport) {
+  Store web(GetRegistry(), Platform::kWeb);
+  EXPECT_TRUE(web.IsSupported(kEngineMseManagedMediaSource));
+  EXPECT_EQ(web.Get(kEngineMseManagedMediaSource),
+            EngineMseManagedMediaSource::kAuto);
+  EXPECT_TRUE(web.IsSupported(kEngineMseAirplayAlternateSourceEnabled));
+  EXPECT_TRUE(web.Get(kEngineMseAirplayAlternateSourceEnabled));
+  EXPECT_FALSE(store_.IsSupported(kEngineMseAirplayAlternateSourceEnabled));
+  EXPECT_TRUE(web.IsSupported(kUiFullscreenMode));
+  EXPECT_EQ(web.Get(kUiFullscreenMode), UiFullscreenMode::kAuto);
+  EXPECT_TRUE(web.IsSupported(kUiFullscreenLockOrientation));
+  EXPECT_EQ(web.Get(kUiFullscreenLockOrientation),
+            UiFullscreenLockOrientation::kNone);
+  EXPECT_FALSE(store_.IsSupported(kUiFullscreenLockOrientation));
+  EXPECT_TRUE(web.IsSupported(kUiPipEnabled));
+  EXPECT_TRUE(web.Get(kUiPipEnabled));
+  EXPECT_TRUE(web.IsSupported(kUiPipAutoEnter));
+  EXPECT_TRUE(web.IsSupported(kUiPipMirrorCaptions));
+  EXPECT_FALSE(store_.IsSupported(kEngineMseManagedMediaSource));
+  EXPECT_FALSE(store_.IsSupported(kUiFullscreenMode));
+  EXPECT_FALSE(web.Get(kUiPipAutoEnter));
+  EXPECT_TRUE(web.Get(kUiPipMirrorCaptions));
+  ASSERT_TRUE(web.SetFromAssignment(Layer::kIntegrator,
+                                    "engine.mse.managed_media_source=always")
+                  .ok());
+  EXPECT_EQ(web.Get(kEngineMseManagedMediaSource),
+            EngineMseManagedMediaSource::kAlways);
+  EXPECT_TRUE(absl::IsInvalidArgument(web.SetFromAssignment(
+      Layer::kIntegrator, "engine.mse.managed_media_source=invalid")));
+  EXPECT_EQ(web.Get(kEngineMseManagedMediaSource),
+            EngineMseManagedMediaSource::kAlways);
+  ASSERT_TRUE(
+      web.SetFromAssignment(Layer::kUser, "ui.pip.auto_enter=true").ok());
+  EXPECT_TRUE(web.Get(kUiPipAutoEnter));
+}
+
 TEST_F(StoreTest, AutomaticZeroIsALiteralValueWithAnExplicitPolicy) {
   const SettingInfo& info =
       store_.Schema().settings[kEngineThreadsMaxWorkers.Index()];
