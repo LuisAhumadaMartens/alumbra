@@ -127,7 +127,9 @@ def main():
         wasm = any(path in {"CMakeLists.txt", "CMakePresets.json",
                             ".github/workflows/ci.yml"}
                    or path.startswith(("cmake/", "settings/schema/", "test/wasm/",
-                                       "web/", "tools/site/scripts/wasm-loader"))
+                                       "web/", "penumbra/web/",
+                                       "tools/site/scripts/wasm-loader",
+                                       "tools/site/scripts/fetch-transport"))
                    for path in files)
         av_sync = any(is_av_sync_input(path) for path in files)
         reason = (f"{len(code)} of {len(files)} changed files need the C++ matrix"
