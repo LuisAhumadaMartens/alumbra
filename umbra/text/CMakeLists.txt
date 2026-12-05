@@ -22,4 +22,4 @@ target_link_libraries(umbra_text PUBLIC
   SheenBidi::SheenBidi
   libunibreak::libunibreak)
 lux_target_options(umbra_text)
-target_compile_options(umbra_text PRIVATE -fno-exceptions)
+lux_disable_exceptions(umbra_text)

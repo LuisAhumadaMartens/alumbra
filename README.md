@@ -64,7 +64,7 @@ Read more in [docs/architecture/overview.md](docs/architecture/overview.md).
 ## Documentation
 
 Browse the documentation, with navigation and search, at
-[luisahumadamartens.github.io/lux](https://luisahumadamartens.github.io/lux/). The site is built from
+[lux.cat](https://lux.cat/). The site is built from
 `docs/` and deployed on every push to `main`.
 
 - [Vision & non-goals](docs/vision.md)

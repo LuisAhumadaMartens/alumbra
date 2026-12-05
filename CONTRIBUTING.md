@@ -353,6 +353,37 @@ banned features are reported without failing it. See
 [`docs/cpp-features.md`](docs/cpp-features.md) for running the probes against
 other toolchains and for how a feature changes status.
 
+### Building the engine on Windows
+
+[ADR-0031](docs/adr/0031-windows-support-scope-and-toolchain.md) builds Umbra and the
+Penumbra interface, with their unit tests, on Windows 11 x64. There is no Windows port,
+so presets configure `LUX_PORT=none` and the desktop port is not built.
+
+- Install Visual Studio 2026 with the C++ desktop workload, which provides the MSVC
+  toolset and STL, the Windows SDK, CMake and Ninja, plus the LLVM release in
+  `tools/ci/llvm-major` (clang-cl 21 or newer). Lux's targets build only with
+  clang-cl and the MSVC STL; `cl.exe` and MinGW toolchains are rejected at
+  configuration.
+- Prepare vcpkg and a Python 3 on `PATH` outside this repository, as above, using
+  `bootstrap-vcpkg.bat`.
+- From an "x64 Native Tools Command Prompt for VS", point CMake at clang-cl and use the
+  Windows presets:
+
+```bat
+set CC=clang-cl
+set CXX=clang-cl
+cmake --workflow --preset windows-debug
+cmake --workflow --preset windows-release
+```
+
+The presets use the `x64-windows` overlay triplet in `cmake/triplets`, which keeps
+vcpkg's static libraries and dynamic CRT and builds FFmpeg as DLLs ([ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md)).
+vcpkg builds dependency ports with the MSVC toolchain, which shares clang-cl's ABI
+and STL. Sanitizers are not available on Windows builds yet.
+CI also installs the `desktop` feature for the triplet to check that every dependency
+builds there; to do so locally, run `vcpkg install --triplet=x64-windows
+--x-feature=desktop --x-feature=tests --x-no-default-features`.
+
 ### Design tokens
 
 The design tokens in `design/tokens/` generate CSS, TypeScript, Swift, Kotlin
@@ -518,7 +549,7 @@ playback behaviour is implemented yet.
 
 ## Documentation site
 
-The [documentation site](https://luisahumadamartens.github.io/lux/) is built with Starlight
+The [documentation site](https://lux.cat/) is built with Starlight
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)) from `docs/`, which `tools/site/` reads in
 place. Keep writing plain GitHub Markdown: start each page with a single `#` heading, which becomes the page title,
 and link to other files with relative paths. Links to pages in `docs/` become site links; links to other
@@ -528,7 +559,7 @@ live only in `tools/site/src/site.mjs`.
 
 You need the Node version in `tools/site/.nvmrc` and pnpm; pnpm switches to the version pinned in
 `tools/site/package.json`. Install the dependencies and the headless Chromium that renders Mermaid, then preview
-(at `http://localhost:4321/lux/`) or build:
+(at `http://localhost:4321/`) or build:
 
 ```sh
 cd tools/site
@@ -581,7 +612,7 @@ vale README.md docs/vision.md
 
 ## C++ API reference
 
-The [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) covers exactly the installed
+The [C++ API reference](https://lux.cat/api/cpp/) covers exactly the installed
 headers. Doxygen 1.18.0 builds it from those headers and from Markdown sidecars in
 [`docs/api/cpp/`](docs/api/cpp/); sources never carry documentation comments
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)). Each installed header has a sidecar at the
