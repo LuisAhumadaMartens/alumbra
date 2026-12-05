@@ -149,9 +149,20 @@ install(TARGETS penumbra_desktop_http EXPORT AlumbraTargets
 
 add_library(penumbra_desktop_port STATIC
   audio/audio_sink.cc
+  caption_preferences.cc
   desktop_port.cc
   video/gpu_presenter.cc
   video/sdl_session.cc)
+set_source_files_properties(caption_preferences.cc PROPERTIES
+  COMPILE_OPTIONS "-fvisibility=hidden")
+if(APPLE)
+  target_sources(penumbra_desktop_port PRIVATE caption_preferences_mac.mm)
+  set_source_files_properties(caption_preferences_mac.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
+  target_link_libraries(penumbra_desktop_port PRIVATE
+    "-framework Foundation" "-framework CoreGraphics"
+    "-framework MediaAccessibility")
+endif()
 add_library(penumbra::desktop_port ALIAS penumbra_desktop_port)
 target_include_directories(penumbra_desktop_port PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")

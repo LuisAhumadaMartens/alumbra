@@ -5,7 +5,11 @@ alumbra_target_options(penumbra_desktop_video_test)
 gtest_discover_tests(penumbra_desktop_video_test
   TEST_PREFIX "penumbra_desktop_video_test.")
 
-add_executable(penumbra_desktop_port_test desktop_port_test.cc)
+add_executable(penumbra_desktop_port_test
+  caption_preferences_test.cc
+  desktop_port_test.cc)
+target_include_directories(penumbra_desktop_port_test PRIVATE
+  "${PROJECT_SOURCE_DIR}")
 target_link_libraries(penumbra_desktop_port_test PRIVATE
   penumbra::desktop_port GTest::gtest_main)
 alumbra_target_options(penumbra_desktop_port_test)

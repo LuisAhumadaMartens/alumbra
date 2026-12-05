@@ -26,6 +26,7 @@
 #include "penumbra/desktop/audio_converter.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/capability_provider.h"
+#include "penumbra/desktop/caption_preferences.h"
 #include "penumbra/desktop/curl_http_transport.h"
 #include "penumbra/desktop/desktop_component_factory.h"
 #include "penumbra/desktop/ffmpeg_fallback_demuxer.h"
@@ -569,12 +570,12 @@ class DesktopPort final : public Port,
 
   [[nodiscard]] absl::StatusOr<CaptionPreferences> GetCaptionPreferences()
       const override {
-    return CaptionPreferences{};
+    return caption_preferences_.Get();
   }
 
   absl::Status SetCaptionPreferencesObserver(
       std::shared_ptr<CaptionPreferencesObserver> observer) override {
-    static_cast<void>(observer);
+    caption_preferences_.SetObserver(std::move(observer));
     return absl::OkStatus();
   }
 
@@ -924,6 +925,8 @@ class DesktopPort final : public Port,
   std::shared_ptr<HttpByteStreamProvider> http_provider_;
   DesktopCapabilityProvider capabilities_;
   DesktopComponentFactory components_;
+  DesktopCaptionPreferences caption_preferences_{
+      CreateCaptionAppearanceSource()};
   FfmpegFallbackProvider fallback_provider_;
   std::shared_ptr<MemoryPressureObserver> memory_pressure_observer_;
   std::shared_ptr<ControlTaskRunner> control_runner_;
