@@ -134,6 +134,69 @@ TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("list-and-sidx.mpd", "fake://example.test/manifest.mpd");
 }
 
+TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
+  const std::string mpd =
+      "<MPD type=\"static\" mediaPresentationDuration=\"PT6S\">"
+      "<BaseURL>https://media.example.test/</BaseURL>"
+      "<Period duration=\"PT6S\">"
+      "<AdaptationSet id=\"main\" mimeType=\"audio/mp4\" lang=\"en-US\">"
+      "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>"
+      "<Representation id=\"main\" bandwidth=\"64000\">"
+      "<SegmentTemplate duration=\"2\" media=\"main-$Number$.m4s\"/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet id=\"description\" mimeType=\"audio/mp4\" lang=\"EN-us\">"
+      "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"description\"/>"
+      "<Representation id=\"description\" bandwidth=\"64000\">"
+      "<SegmentTemplate duration=\"2\" media=\"description-$Number$.m4s\"/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet id=\"spanish\" mimeType=\"audio/mp4\" lang=\"es\">"
+      "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"description\"/>"
+      "<Representation id=\"spanish\" bandwidth=\"64000\">"
+      "<SegmentTemplate duration=\"2\" media=\"spanish-$Number$.m4s\"/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  struct SelectionCase {
+    std::vector<std::string> preferences;
+    bool prefer_descriptions;
+    std::string expected;
+  };
+  const std::vector<SelectionCase> cases = {
+      {{}, true, "description-"},     {{"fr"}, true, "description-"},
+      {{"en"}, true, "description-"}, {{}, false, "main-"},
+      {{"es"}, true, "spanish-"},
+  };
+  for (const auto& test_case : cases) {
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create("fake://example.test/manifest.mpd", nullptr,
+                         DefaultTextOptions(), test_case.preferences,
+                         test_case.prefer_descriptions);
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    for (size_t attempt = 0; attempt < 20 && transport_->Requests().empty();
+         ++attempt) {
+      environment_.RunUntilIdle();
+      provider_->StepAll();
+    }
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_FALSE(transport_->Requests().empty());
+    EXPECT_NE(
+        transport_->Requests().front()->request.url.find(test_case.expected),
+        std::string::npos);
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
 TEST_F(SourceRouterTest, LoadsWrongExtensionTextUrlByPayloadSignature) {
   const std::string text = "1\n00:00:01,000 --> 00:00:02,000\nA subtitle\n";
   provider_ = std::make_shared<source::test::FakeStreamProvider>(
