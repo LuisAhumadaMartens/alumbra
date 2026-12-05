@@ -56,6 +56,9 @@ calibration, output fields and synthetic-CI boundary are documented in [`test/av
 The short Linux smoke job runs on pull requests and pushes only when the classifier detects A/V analyser, fixture or
 workflow changes. The full Linux/macOS container and rate matrix runs weekly and on manual dispatch through
 [`av-sync-full.yml`](../.github/workflows/av-sync-full.yml).
+Clip verification compares the reported frame rates with the exact intended rational rate, allowing a relative
+error of at most one part per million. WebM timestamp and frame-duration rounding can make FFprobe report a nearby
+rational instead of the source rate. This tolerance still distinguishes 60000/1001 fps from 60 fps.
 
 Fake ports are test tools, not evidence that a real port conforms. A claimed platform needs the kit run against that
 port.
