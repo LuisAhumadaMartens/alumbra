@@ -149,6 +149,13 @@ class ClassifyChangesTest(unittest.TestCase):
         self.compare(self.commit())
         self.assertEqual(self.decisions()["wasm"], "false")
 
+    def test_wasm_classifier_selects_fetch_transport_inputs(self):
+        for path in ("penumbra/web/fetch_http_transport.cc",
+                     "tools/site/scripts/fetch-transport.browser.test.mjs"):
+            with self.subTest(path=path), mock.patch.object(
+                    classify_changes, "changed_files", return_value=[path]):
+                self.assertEqual(self.decisions()["wasm"], "true")
+
     def test_reference_inputs_run_the_reference_job(self):
         reference = [
             "docs/api/cpp/index.md", "docs/api/cpp/umbra/base/base.md",
