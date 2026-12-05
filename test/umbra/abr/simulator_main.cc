@@ -58,7 +58,12 @@ int RegenerateBaseline(const std::vector<simulation::Result>& results,
            << metrics.bitrate_efficiency * 0.9 << ','
            << metrics.switches_per_minute * 1.1 << '\n';
   }
-  return output ? 0 : 1;
+  output.close();
+  if (!output) {
+    throw std::runtime_error("could not write baseline: " +
+                             baseline_path.string());
+  }
+  return 0;
 }
 
 bool PrintEvaluations(const std::vector<simulation::Result>& results,

@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/charconv.h"
 #include "absl/time/time.h"
 #include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/abr/policy.h"
@@ -48,7 +49,7 @@ std::int64_t ParseInteger(std::string_view value) {
 
 double ParseNumber(std::string_view value) {
   double result = 0;
-  const auto parsed = std::from_chars(value.begin(), value.end(), result);
+  const auto parsed = absl::from_chars(value.begin(), value.end(), result);
   if (parsed.ec != std::errc{} || parsed.ptr != value.end() ||
       !std::isfinite(result)) {
     throw std::runtime_error("baseline contains an invalid number");
@@ -443,6 +444,9 @@ std::vector<Baseline> ReadBaseline(const std::filesystem::path& path) {
       throw std::runtime_error("baseline thresholds are inconsistent");
     }
     baselines.push_back(std::move(baseline));
+  }
+  if (input.bad()) {
+    throw std::runtime_error("could not read baseline: " + path.string());
   }
   if (baselines.empty()) {
     throw std::runtime_error("baseline contains no traces");

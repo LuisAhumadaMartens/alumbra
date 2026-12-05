@@ -16,9 +16,8 @@ TEST(AbrSimulationTest, SyntheticTraceReportsAreByteDeterministic) {
       std::filesystem::path(LUX_SOURCE_DIR) / "test/umbra/abr/traces";
   const std::vector<std::string> trace_names = {"step_drop", "oscillation",
                                                 "ramp", "outage"};
-  const std::vector<Baseline> baselines =
-      ReadBaseline(std::filesystem::path(ALUMBRA_SOURCE_DIR) /
-                   "test/umbra/abr/baseline.csv");
+  const std::vector<Baseline> baselines = ReadBaseline(
+      std::filesystem::path(LUX_SOURCE_DIR) / "test/umbra/abr/baseline.csv");
   for (const std::string& trace_name : trace_names) {
     const Trace trace = ReadTrace(trace_directory / (trace_name + ".csv"));
     const Result first = ::umbra::abr::simulation::Run(trace);
