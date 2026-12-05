@@ -28,6 +28,9 @@
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "scenarios.h"
+#include "umbra/player/ass_parser.h"
+#include "umbra/player/text_track.h"
+#include "umbra/player/webvtt_parser.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/keyboard_map.h"
@@ -504,8 +507,167 @@ class ComposeTest : public LayoutTest {
     return Compose(input);
   }
 
+  DrawList Captions(const std::vector<umbra::player::TextCue>& cues,
+                    std::int64_t media_time_us) {
+    layout_ = Compute(testing::Playing, Size{480, 270});
+    FrameInput input;
+    input.view_model = snapshot_.get();
+    input.layout = &layout_;
+    input.tokens = &tokens_;
+    input.shaper = &Shaper();
+    input.catalogue = &catalogue_;
+    input.viewport = Size{480, 270};
+    input.chrome_alpha = 0;
+    input.captions = &cues;
+    input.media_time_us = media_time_us;
+    return Compose(input);
+  }
+
   Layout layout_;
 };
+
+TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:01.00,0:00:03.00,"
+      "{\\pos(120,135)\\an5\\fad(1000,1000)}Hi\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const DrawList half = Captions(parsed.cues, 1500000);
+  ASSERT_GE(half.Size(), 2U);
+  const auto* box = std::get_if<RoundedRectCommand>(half.Commands().data());
+  const auto* glyph = std::get_if<GlyphCommand>(&half.Commands()[1]);
+  ASSERT_NE(box, nullptr);
+  ASSERT_NE(glyph, nullptr);
+  EXPECT_NEAR(box->rect.Centre().x, 120.0F, 0.001F);
+  EXPECT_NEAR(box->rect.Centre().y, 135.0F, 0.001F);
+  EXPECT_NEAR(glyph->color.alpha, 0.5F, 0.001F);
+  const DrawList full = Captions(parsed.cues, 2000000);
+  const auto* full_box =
+      std::get_if<RoundedRectCommand>(full.Commands().data());
+  const auto* full_glyph = std::get_if<GlyphCommand>(&full.Commands()[1]);
+  ASSERT_NE(full_box, nullptr);
+  ASSERT_NE(full_glyph, nullptr);
+  EXPECT_NEAR(box->fill.alpha * 2, full_box->fill.alpha, 0.001F);
+  EXPECT_NEAR(full_glyph->color.alpha, 1.0F, 0.001F);
+  EXPECT_EQ(Captions(parsed.cues, 2500000), half);
+  const DrawList start = Captions(parsed.cues, 1000000);
+  const auto* start_glyph = std::get_if<GlyphCommand>(&start.Commands()[1]);
+  ASSERT_NE(start_glyph, nullptr);
+  EXPECT_FLOAT_EQ(start_glyph->color.alpha, 0.0F);
+  EXPECT_TRUE(Captions(parsed.cues, 3000000).Empty());
+}
+
+TEST_F(ComposeTest, OverlappingFadesMultiplyRunAlpha) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\fad(2000,2000)}A\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  auto cues = parsed.cues;
+  cues[0].runs[0].has_foreground_color = true;
+  cues[0].runs[0].foreground_argb = 0x80FFFFFF;
+  const DrawList result = Captions(cues, 500000);
+  const auto* glyph = std::get_if<GlyphCommand>(&result.Commands()[1]);
+  ASSERT_NE(glyph, nullptr);
+  EXPECT_NEAR(glyph->color.alpha, (128.0F / 255.0F) * 0.25F, 0.001F);
+}
+
+TEST_F(ComposeTest, OnlyShowingTracksReachCaptionRendering) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an5}Shown\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  umbra::player::TextTrackList tracks;
+  auto track = std::make_shared<umbra::player::TextTrack>(
+      umbra::player::TextTrackKind::kSubtitles, "", "", 4096);
+  ASSERT_TRUE(track->AddCue(parsed.cues.front()));
+  tracks.Add(track);
+  track->set_mode(umbra::player::TextTrackMode::kHidden);
+  track->Update(1.0);
+  EXPECT_TRUE(ShowingCaptionCues(tracks).empty());
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  track->Update(1.0);
+  EXPECT_FALSE(Captions(ShowingCaptionCues(tracks), 1000000).Empty());
+  track->Update(2.0);
+  EXPECT_TRUE(ShowingCaptionCues(tracks).empty());
+}
+
+TEST_F(ComposeTest, RendersAssLinesAndKeepsPositionedCuesOverlapping) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\an7\\pos(100,80)}A\\NB\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\an7\\pos(100,80)}C\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  const DrawList list = Captions(parsed.cues, 1000000);
+  ASSERT_EQ(list.Size(), 5U);
+  const auto* first = std::get_if<RoundedRectCommand>(list.Commands().data());
+  const auto* first_glyph = std::get_if<GlyphCommand>(&list.Commands()[1]);
+  const auto* second_glyph = std::get_if<GlyphCommand>(&list.Commands()[2]);
+  const auto* second = std::get_if<RoundedRectCommand>(&list.Commands()[3]);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(first_glyph, nullptr);
+  ASSERT_NE(second_glyph, nullptr);
+  ASSERT_NE(second, nullptr);
+  EXPECT_FLOAT_EQ(first->rect.x, 100.0F);
+  EXPECT_FLOAT_EQ(first->rect.y, 80.0F);
+  EXPECT_FLOAT_EQ(second->rect.x, 100.0F);
+  EXPECT_FLOAT_EQ(second->rect.y, 80.0F);
+  EXPECT_GT(second_glyph->origin.y, first_glyph->origin.y);
+}
+
+TEST_F(ComposeTest, PreservesPercentageWebVttRenderingAndCueOrder) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 "
+      "line:30% position:25% size:80% vertical:rl\nV\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  ASSERT_FALSE(webvtt.cues[0].snap_to_lines);
+  auto legacy = webvtt.cues;
+  legacy[0].snap_to_lines = true;
+  const DrawList original = Captions(legacy, 1000000);
+  EXPECT_EQ(Captions(webvtt.cues, 1000000), original);
+  const auto* box = std::get_if<RoundedRectCommand>(original.Commands().data());
+  ASSERT_NE(box, nullptr);
+  EXPECT_FLOAT_EQ(box->rect.width, 384.0F);
+  EXPECT_FLOAT_EQ(box->rect.x, 48.0F);
+  const auto ass = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}A\n");
+  ASSERT_EQ(ass.cues.size(), 1U);
+  const std::vector cues = {ass.cues[0], webvtt.cues[0]};
+  const DrawList mixed = Captions(cues, 1000000);
+  ASSERT_EQ(mixed.Size(), 4U);
+  const auto* second = std::get_if<RoundedRectCommand>(&mixed.Commands()[2]);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(second->rect, box->rect);
+}
+
+TEST_F(ComposeTest, AvoidsOverlapsForAlignmentOnlyAssCues) {
+  for (const std::string alignment : {"2", "8"}) {
+    std::string script =
+        "[Events]\nFormat: Start,End,Text\n"
+        "Dialogue: 0:00:00.00,0:00:02.00,{\\an";
+    script += alignment;
+    script += "}A\nDialogue: 0:00:00.00,0:00:02.00,{\\an";
+    script += alignment;
+    script += "}B\n";
+    const auto parsed = umbra::player::AssParser::Parse(script);
+    ASSERT_EQ(parsed.cues.size(), 2U);
+    const DrawList list = Captions(parsed.cues, 1000000);
+    ASSERT_EQ(list.Size(), 4U);
+    const auto* first = std::get_if<RoundedRectCommand>(list.Commands().data());
+    const auto* second = std::get_if<RoundedRectCommand>(&list.Commands()[2]);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    if (alignment == "2") {
+      EXPECT_LE(second->rect.Bottom(), first->rect.y);
+    } else {
+      EXPECT_GE(second->rect.y, first->rect.Bottom());
+    }
+  }
+}
 
 TEST_F(ComposeTest, IsADeterministicFunctionOfItsInputs) {
   const DrawList first = Run(testing::Playing, 1.0F, 1234);
