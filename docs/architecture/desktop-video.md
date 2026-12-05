@@ -81,7 +81,7 @@ for the platform deadline and actual present time, while the existing acquire an
 reason. The portable rate-match planner receives the content rate and the `off`, `seamless` or `always` policy,
 then reports an exact cadence already in use, a requested exact multiple, or why no request can be made.
 
-SDL_GPU currently does not expose the `CAMetalLayer` or `MTLDrawable` it owns, so macOS cannot attach
+SDL_GPU does not expose the `CAMetalLayer` or `MTLDrawable` it owns, so macOS cannot attach
 `CAMetalDisplayLink` or a presented handler to that swapchain. It likewise does not bind `wp_presentation` for its
 Wayland surface or expose X11 Present completion events. Consequently this implementation keeps
 `present_timing` at `kNone`, reports a platform-specific reason and leaves the cadence estimator on audio master.
