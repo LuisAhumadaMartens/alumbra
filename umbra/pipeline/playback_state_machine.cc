@@ -557,21 +557,22 @@ void PlaybackStateMachine::SetNoSourceForCurrentTask() {
   network_ = NetworkState::kNoSource;
   UpdateState();
   const uint64_t generation = ++no_source_generation_;
-  control_
-      ->PostTask(
-          [anchor = anchor_, generation] {
-            PlaybackStateMachine* machine = anchor->machine;
-            if (machine == nullptr ||
-                machine->no_source_generation_ != generation ||
-                machine->network_ != NetworkState::kNoSource ||
-                machine->source_ != nullptr || machine->error_.has_value()) {
-              return;
-            }
-            machine->network_ = NetworkState::kEmpty;
-            machine->UpdateState();
-          },
-          absl::ZeroDuration())
-      .IgnoreError();
+  const absl::Status status = control_->PostTask(
+      [anchor = anchor_, generation] {
+        PlaybackStateMachine* machine = anchor->machine;
+        if (machine == nullptr ||
+            machine->no_source_generation_ != generation ||
+            machine->network_ != NetworkState::kNoSource ||
+            machine->source_ != nullptr || machine->error_.has_value()) {
+          return;
+        }
+        machine->network_ = NetworkState::kEmpty;
+        machine->UpdateState();
+      },
+      absl::ZeroDuration());
+  if (!status.ok()) {
+    FailFatal(DetailForStatus(status, base::ErrorCode::kPlayerInternal));
+  }
 }
 
 bool PlaybackStateMachine::SelectAudioTrack(std::string_view id) {
