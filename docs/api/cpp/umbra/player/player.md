@@ -363,6 +363,12 @@ Alumbra extension for side-loaded text tracks. The track's kind, label and langu
 Delivers the queued events to their listeners and the queued play results to their callbacks, in the order they
 were queued.
 
+A listener or play callback that calls Load() or set_src() removes the events that are still waiting in this
+dispatch, as the HTML load algorithm removes the element's pending event tasks. The event being delivered still
+reaches its remaining listeners, the events queued before the call are skipped, and play results are still
+delivered in order. The events of the new load are delivered by a subsequent dispatch, including one called
+from the listener.
+
 Alumbra extension, the "pull" of ADR-0015's notify-then-pull delivery. Call it from the task that
 PlayerOptions::on_events_available posts. Listeners and callbacks may call any method, including destroying the
 player; entries that are still queued then are dropped, so no event is delivered after the player is destroyed.

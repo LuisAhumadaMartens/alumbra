@@ -12,6 +12,7 @@ tests = [
   "PlayerTest.AnEmptySrcFailsAsUnsupported",
   "WptResourceSelectionInvoke.SettingSrcInvokesTheLoadAlgorithm",
   "WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
 ]
 deviations = [
@@ -33,10 +34,10 @@ tests = [
   "WptLoadEventsNetworkState.EmptiedIsFiredBeforeTimeupdate",
   "WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied",
   "WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
   "WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty",
 ]
 deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove drained events (#409)",
   "WptResourceSelectionInvoke.DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
@@ -554,10 +555,9 @@ tests = [
   "EventsTest.ErrorAfterMetadataKeepsTheCatalogueMapping",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove a drained error event (#409)",
 ]
 
 [[row]]
