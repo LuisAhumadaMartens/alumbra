@@ -588,6 +588,7 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
       }
     }
     stream.provider = incoming;
+    stream.waiting = false;
   } else if (!stream.provider.is_resolved() ||
              incoming.Location() != stream.provider.Location()) {
     stream.provider = incoming;
@@ -780,6 +781,12 @@ bool SegmentFetcher::Impl::PlanStream(StreamKind kind) {
 bool SegmentFetcher::Impl::PlanIndexFetch(StreamKind kind, Stream& stream) {
   const auto& location = stream.provider.Location();
   if (deps_.resolver == nullptr || !location.has_value()) {
+    if (location.has_value() && stream.selection.dynamic &&
+        location->source ==
+            manifest::IndexLocation::Source::kHlsMediaPlaylist) {
+      stream.waiting = true;
+      return false;
+    }
     Fail(kind, absl::FailedPreconditionError(
                    "the segment index is deferred and cannot be resolved"));
     return true;

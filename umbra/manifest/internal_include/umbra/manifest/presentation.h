@@ -193,6 +193,7 @@ struct HlsRenditionReport {
 
 struct HlsPresentationExtension {
   bool independent_segments = false;
+  std::optional<std::string> media_playlist_uri;
   std::optional<std::int32_t> program_id;
   std::optional<penumbra::TimeDelta> start_offset;
   bool start_time_precise = false;

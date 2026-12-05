@@ -123,10 +123,27 @@ HLS (#106) and DASH (#113) parsers implement. The loader keeps the resolved prov
 through `SegmentSink::OnIndexResolved`, so the owner can publish a new immutable snapshot with
 `RefreshPresentation`. The fetcher never mutates a presentation.
 
-For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
-loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
-frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
-stream reports `OnEndOfStream` only for a static presentation.
+For a dynamic HLS presentation, `AdaptiveSource` refreshes each selected media playlist. The refresher parses and
+validates the response away from the control sequence, preserves the selected track identity, and publishes the
+resulting immutable snapshot back to the owner. The owner calls `UpdateTrack` with the refreshed provider. A
+resolver-less dynamic HLS stream waits for that update instead of failing its deferred index request. Playlist
+reload timing and stale-playlist recovery are tracked independently for each selected playlist; an `ENDLIST` response
+stops that playlist, and playback ends once all selected playlists are static. Refresh scheduling uses monotonic time.
+Overlapping media sequences retain their existing presentation times; a non-overlapping window needs program-date-time
+anchors or an exactly contiguous media sequence to be aligned. Invalid refreshed manifests stop further reloads and
+fail playback with the manifest error. Playlist request failures use per-playlist bounded manifest-load recovery,
+including backoff and eligible `Retry-After` delays; a selected-pathway failover is attempted when available. Exhausted
+or non-retryable failures surface a network error with HTTP status detail. The advertised live window is the
+intersection of selected playlists' available windows, and a refresh with no common window is rejected.
+
+Runtime refresh currently accepts a single resolved media index and a single discontinuity period. A refreshed
+playlist that requires combining multiple indexes or discontinuity periods is rejected rather than flattening
+potentially incompatible init segments, keys, or timeline state.
+
+The loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the
+update. A frontier that fell behind the window jumps to its first segment. The DASH MPD refresher and HLS media
+playlist refresher schedule their respective updates. The stream reports `OnEndOfStream` only for a static
+presentation.
 
 ## Hand-off to the demuxer
 

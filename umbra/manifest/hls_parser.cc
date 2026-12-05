@@ -377,6 +377,10 @@ class HlsParser {
         return master_status;
       }
     } else {
+      if (!options_.base_uri.empty()) {
+        hls_.media_playlist_uri = options_.base_uri;
+        has_hls_metadata_ = true;
+      }
       absl::Status media_status = BuildMedia();
       if (!media_status.ok()) {
         return media_status;

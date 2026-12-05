@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,6 +33,7 @@
 #include "umbra/abr/rendition_filter.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
+#include "umbra/base/status.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/base/time_ticks.h"
 #include "umbra/base/url_redactor.h"
@@ -41,10 +43,14 @@
 #include "umbra/demux/ts_demuxer.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/content_steering.h"
+#include "umbra/fetch/fetch_failure.h"
 #include "umbra/fetch/fetch_types.h"
+#include "umbra/fetch/recovery_errors.h"
 #include "umbra/fetch/recovery_ladder.h"
 #include "umbra/fetch/segment_fetcher.h"
 #include "umbra/manifest/dash_live.h"
+#include "umbra/manifest/hls_live.h"
+#include "umbra/manifest/hls_refresh.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
@@ -62,6 +68,15 @@ constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
 
 base::ErrorDetail ErrorFor(const absl::Status& status) {
+  const base::UrlRedactor redactor;
+  const auto attached = base::GetErrorDetail(status);
+  if (attached.ok() && attached->has_value()) {
+    base::ErrorDetail detail = **attached;
+    detail.context["status_message"] = redactor.RedactText(status.message());
+    detail.context["status_code"] =
+        std::string(absl::StatusCodeToString(status.code()));
+    return detail;
+  }
   const base::ErrorCode code =
       status.code() == absl::StatusCode::kInvalidArgument ||
               status.code() == absl::StatusCode::kFailedPrecondition
@@ -73,8 +88,15 @@ base::ErrorDetail ErrorFor(const absl::Status& status) {
           entry->category,
           entry->severity,
           entry->retryable,
-          {{"status", std::string(absl::StatusCodeToString(status.code()))}},
+          {{"status", std::string(absl::StatusCodeToString(status.code()))},
+           {"status_message", redactor.RedactText(status.message())}},
           nullptr};
+}
+
+bool IsInvalidManifestStatus(const absl::Status& status) {
+  const auto detail = base::GetErrorDetail(status);
+  return detail.ok() && detail->has_value() &&
+         detail->value().code == base::ErrorCode::kManifestInvalid;
 }
 
 std::shared_ptr<const manifest::Track> PickTrack(
@@ -520,6 +542,232 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           });
       return absl::OkStatus();
     }
+    if (config_.presentation->protocol == manifest::Protocol::kHls &&
+        config_.presentation->type == manifest::PresentationType::kDynamic) {
+      if (HlsTargets().empty()) {
+        ConfigureHlsStartPosition();
+        return StartFetcher();
+      }
+      return StartHlsRefresher();
+    }
+    return StartFetcher();
+  }
+
+  absl::Status StartHlsRefresher() {
+    const std::weak_ptr<Impl> weak = weak_from_this();
+    auto refresher = manifest::HlsMediaPlaylistRefresher::Create(
+        {.presentation = config_.presentation,
+         .targets = HlsTargets(),
+         .transport = config_.transport,
+         .runner = config_.runner,
+         .strict = config_.settings.has_value() &&
+                   config_.settings->Get(settings::kHlsParserStrict),
+         .stale_playlist_failover =
+             !config_.settings.has_value() ||
+             config_.settings->Get(settings::kHlsLiveStalePlaylistFailover),
+         .clock = config_.clock,
+         .on_update =
+             [weak](const manifest::HlsMediaPlaylistRefreshUpdate& update) {
+               const std::shared_ptr<Impl> owner = weak.lock();
+               if (owner == nullptr || owner->closed_) {
+                 return;
+               }
+               owner->ApplyHlsRefresh(update);
+             }});
+    if (!refresher.ok()) {
+      return refresher.status();
+    }
+    hls_refresher_ = std::move(*refresher);
+    hls_refresher_->Start();
+    return absl::OkStatus();
+  }
+
+  std::vector<manifest::HlsMediaPlaylistTarget> HlsTargets() const {
+    std::vector<manifest::HlsMediaPlaylistTarget> targets;
+    const auto add = [this, &targets](
+                         const std::shared_ptr<const manifest::Track>& track,
+                         bool video) {
+      if (track == nullptr) {
+        return;
+      }
+      std::string uri;
+      if (track->segments.Location().has_value()) {
+        uri = track->segments.Location()->uri;
+      } else if (track->segments.is_resolved() &&
+                 config_.presentation->hls.has_value() &&
+                 config_.presentation->hls->media_playlist_uri.has_value()) {
+        uri = *config_.presentation->hls->media_playlist_uri;
+      }
+      if (uri.empty()) {
+        return;
+      }
+      targets.push_back(
+          {.track = track->id, .uri = std::move(uri), .video = video});
+    };
+    add(video_track_, true);
+    add(audio_track_, false);
+    return targets;
+  }
+
+  void RefreshHlsSelection() {
+    if (hls_refresher_ != nullptr && config_.presentation != nullptr) {
+      hls_refresher_->UpdateSelection(config_.presentation, HlsTargets());
+    }
+  }
+
+  void ConfigureHlsStartPosition() {
+    if (config_.presentation->protocol != manifest::Protocol::kHls ||
+        config_.presentation->type != manifest::PresentationType::kDynamic ||
+        !config_.presentation->live.has_value()) {
+      return;
+    }
+    if (config_.initial_position == penumbra::MediaTime::Zero()) {
+      const std::int64_t start_offset_ms =
+          config_.settings.has_value()
+              ? config_.settings->Get(settings::kHlsLiveStartOffsetMs)
+              : -1;
+      const auto start = manifest::HlsLiveStartPosition(*config_.presentation,
+                                                        start_offset_ms);
+      if (start.ok()) {
+        config_.initial_position = *start;
+      }
+    }
+    if (config_.presentation->live->window_start.is_finite() &&
+        config_.presentation->live->window_end.is_finite() &&
+        config_.presentation->live->window_end >=
+            config_.presentation->live->window_start) {
+      config_.initial_position = std::clamp(
+          config_.initial_position, config_.presentation->live->window_start,
+          config_.presentation->live->window_end);
+    }
+  }
+
+  void ApplyHlsRefresh(const manifest::HlsMediaPlaylistRefreshUpdate& update) {
+    if (closed_) {
+      return;
+    }
+    if (!update.status.ok()) {
+      HandleHlsRefreshFailure(update);
+      return;
+    }
+    if (update.presentation == nullptr) {
+      return;
+    }
+    hls_playlist_recovery_.erase(update.playlist_uri);
+    for (const auto& target : update.targets) {
+      HlsFailedPathways(target.video).clear();
+    }
+    const absl::Status status = ApplyHlsPresentation(update.presentation);
+    if (!status.ok()) {
+      Fail(status);
+      return;
+    }
+    static_cast<void>(ApplyHlsFailover(update.stale_targets));
+    RefreshHlsSelection();
+  }
+
+  void HandleHlsRefreshFailure(
+      const manifest::HlsMediaPlaylistRefreshUpdate& update) {
+    if (IsInvalidManifestStatus(update.status)) {
+      FailHlsRefresh(update.status);
+      return;
+    }
+    if (hls_failed_) {
+      return;
+    }
+    for (const auto& target : update.targets) {
+      HlsFailedPathways(target.video).insert(update.playlist_uri);
+    }
+    if (ApplyHlsFailover(update.targets)) {
+      const auto selected = HlsTargets();
+      const bool still_selected =
+          std::ranges::any_of(update.targets, [&selected](const auto& target) {
+            return std::ranges::find(selected, target) != selected.end();
+          });
+      if (!still_selected) {
+        const bool revisited =
+            std::ranges::any_of(selected, [this, &update](const auto& target) {
+              const bool affected = std::ranges::any_of(
+                  update.targets, [&target](const auto& failed) {
+                    return failed.video == target.video;
+                  });
+              return affected &&
+                     HlsFailedPathways(target.video).contains(target.uri);
+            });
+        if (revisited) {
+          const base::UrlRedactor redactor;
+          FailHlsRefresh(fetch::MakeManifestLoadError(
+              redactor, update.playlist_uri, update.status, update.http_status,
+              0));
+          return;
+        }
+        hls_playlist_recovery_.erase(update.playlist_uri);
+        RefreshHlsSelection();
+        return;
+      }
+    }
+    auto& recovery = hls_playlist_recovery_[update.playlist_uri];
+    if (recovery == nullptr) {
+      auto jitter = config_.jitter;
+      if (jitter == nullptr) {
+        jitter = std::make_shared<fetch::SeededJitter>(std::random_device{}());
+      }
+      recovery = std::make_unique<fetch::ManifestLoadRecovery>(
+          config_.recovery.backoff, std::move(jitter),
+          std::make_shared<base::UrlRedactor>());
+    }
+    const fetch::ManifestRetryDecision decision = recovery->OnFailure(
+        update.playlist_uri, update.status, update.http_status,
+        fetch::ParseRetryAfter(update.response_headers));
+    if (!decision.retry) {
+      FailHlsRefresh(decision.error);
+      return;
+    }
+    if (hls_refresher_ != nullptr) {
+      hls_refresher_->DeferRetry(update.playlist_uri, decision.delay);
+    }
+  }
+
+  void FailHlsRefresh(const absl::Status& status) {
+    hls_failed_ = true;
+    Fail(status);
+    if (hls_refresher_ != nullptr) {
+      hls_refresher_->Stop();
+      hls_refresher_.reset();
+    }
+  }
+
+  std::set<std::string>& HlsFailedPathways(bool video) {
+    return video ? hls_failed_video_pathways_ : hls_failed_audio_pathways_;
+  }
+
+  bool ApplyHlsFailover(
+      const std::vector<manifest::HlsMediaPlaylistTarget>& targets) {
+    if (recovery_ == nullptr) {
+      return false;
+    }
+    bool switched = false;
+    for (const manifest::HlsMediaPlaylistTarget& target : targets) {
+      switched |= recovery_->OnPlaylistFailover(
+          target.video ? fetch::StreamKind::kVideo : fetch::StreamKind::kAudio);
+    }
+    return switched;
+  }
+
+  absl::Status ApplyHlsPresentation(
+      std::shared_ptr<const manifest::Presentation> presentation) {
+    if (fetcher_ != nullptr) {
+      return UpdatePresentation(std::move(presentation));
+    }
+    config_.presentation = std::move(presentation);
+    if (video_track_ != nullptr) {
+      video_track_ = FindManifestTrack(*config_.presentation, video_track_->id);
+      automatic_video_track_ = video_track_;
+    }
+    if (audio_track_ != nullptr) {
+      audio_track_ = FindManifestTrack(*config_.presentation, audio_track_->id);
+    }
+    ConfigureHlsStartPosition();
     return StartFetcher();
   }
 
@@ -566,6 +814,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           std::shared_ptr<const manifest::Track>& current =
               kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
           current = selection.track;
+          RefreshHlsSelection();
         });
     recovery_->SetTarget(recovery_target_.get());
     if (config_.recovery.content_steering_enabled) {
@@ -667,6 +916,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       sink_->OnDurationChanged(penumbra::MediaTime::FromMicroseconds(
           config_.presentation->duration.InMicroseconds()));
     }
+    RefreshHlsSelection();
     return absl::OkStatus();
   }
 
@@ -825,6 +1075,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       video_track_ = candidates[selected_index];
       automatic_video_track_ = video_track_;
       last_video_switch_ms_ = snapshot.now_ms;
+      RefreshHlsSelection();
     }
   }
 
@@ -890,6 +1141,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (kind == fetch::StreamKind::kVideo) {
         manual_video_selection_ = true;
       }
+      RefreshHlsSelection();
     }
     return status;
   }
@@ -907,6 +1159,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     video_track_ = automatic_video_track_;
     manual_video_selection_ = false;
     last_video_switch_ms_ = -1;
+    RefreshHlsSelection();
     return absl::OkStatus();
   }
 
@@ -935,6 +1188,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (window.ok()) {
         position = std::clamp(position, window->start, window->available_end);
       }
+    } else if (config_.presentation->protocol == manifest::Protocol::kHls &&
+               config_.presentation->type ==
+                   manifest::PresentationType::kDynamic &&
+               config_.presentation->live.has_value()) {
+      position = std::clamp(position, config_.presentation->live->window_start,
+                            config_.presentation->live->window_end);
     }
     penumbra::MediaTime decode = position;
     if (mode == SeekMode::kFast) {
@@ -969,6 +1228,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void Close() {
     closed_ = true;
+    if (hls_refresher_ != nullptr) {
+      hls_refresher_->Stop();
+      hls_refresher_.reset();
+    }
     if (dash_refresher_ != nullptr) {
       dash_refresher_->Stop();
       dash_refresher_.reset();
@@ -1597,6 +1860,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::unique_ptr<fetch::RecoveryTarget> recovery_target_;
   std::unique_ptr<fetch::SteeringClient> steering_client_;
   std::unique_ptr<manifest::DashMpdRefresher> dash_refresher_;
+  std::unique_ptr<manifest::HlsMediaPlaylistRefresher> hls_refresher_;
+  std::map<std::string, std::unique_ptr<fetch::ManifestLoadRecovery>>
+      hls_playlist_recovery_;
+  std::set<std::string> hls_failed_video_pathways_;
+  std::set<std::string> hls_failed_audio_pathways_;
   absl::Duration utc_offset_ = absl::ZeroDuration();
   std::array<std::unique_ptr<demux::Demuxer>, fetch::kStreamKindCount>
       demuxers_;
@@ -1614,6 +1882,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
   bool manual_video_selection_ = false;
+  bool hls_failed_ = false;
   std::int64_t last_video_switch_ms_ = -1;
   Queue video_queue_;
   Queue audio_queue_;
