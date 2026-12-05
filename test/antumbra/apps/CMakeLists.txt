@@ -26,6 +26,14 @@ foreach(_case IN ITEMS mp4 ts webm)
     LABELS "cli_integration")
 endforeach()
 
+add_test(NAME lux_cli_headless_start
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_start_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")
+set_tests_properties(lux_cli_headless_start PROPERTIES
+  LABELS "cli_integration")
+
 add_test(NAME lux_cli_headless_http
   COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
