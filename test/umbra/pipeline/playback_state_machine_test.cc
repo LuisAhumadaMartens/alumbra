@@ -333,11 +333,12 @@ class RejectingControlRunner final : public penumbra::ControlTaskRunner {
       std::shared_ptr<penumbra::ControlTaskRunner> delegate)
       : delegate_(std::move(delegate)) {}
 
-  absl::Status PostTask(Task, absl::Duration) override {
+  absl::Status PostTask([[maybe_unused]] Task task,
+                        [[maybe_unused]] absl::Duration delay) override {
     return absl::UnavailableError("control runner rejected task");
   }
 
-  bool RunsTasksInCurrentSequence() const override {
+  [[nodiscard]] bool RunsTasksInCurrentSequence() const override {
     return delegate_->RunsTasksInCurrentSequence();
   }
 
