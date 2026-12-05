@@ -6,6 +6,7 @@
 #include <absl/strings/str_cat.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -609,6 +610,9 @@ void ParseCreatives(const XmlNode& content, VastAd& ad) {
     creative.id = Attribute(*creative_node, "id");
     creative.ad_id = Attribute(*creative_node, "adId");
     creative.sequence = Number(Attribute(*creative_node, "sequence"));
+    if (const XmlNode* duration = Child(*linear, "Duration")) {
+      creative.duration = duration->text;
+    }
     creative.skip_offset = Attribute(*linear, "skipoffset");
     ParseMediaFiles(*linear, creative);
     ParseCreativeTracking(*linear, creative);
@@ -848,11 +852,61 @@ std::optional<double> ClockSeconds(std::string_view value) {
       !absl::SimpleAtoi(value.substr(first + 1, second - first - 1),
                         &minutes) ||
       !absl::SimpleAtod(value.substr(second + 1), &seconds) || minutes > 59 ||
-      seconds < 0.0 || seconds >= 60.0) {
+      !std::isfinite(seconds) || seconds < 0.0 || seconds >= 60.0) {
     return std::nullopt;
   }
   return (static_cast<double>(hours) * 3600.0) +
          (static_cast<double>(minutes) * 60.0) + seconds;
+}
+
+std::optional<penumbra::TimeDelta> ClockDuration(std::string_view value) {
+  const auto seconds = ClockSeconds(value);
+  if (!seconds) {
+    return std::nullopt;
+  }
+  const long double micros = static_cast<long double>(*seconds) * 1'000'000.0L;
+  if (micros >=
+      static_cast<long double>(std::numeric_limits<std::int64_t>::max())) {
+    return std::nullopt;
+  }
+  return penumbra::TimeDelta::FromMicroseconds(
+      static_cast<std::int64_t>(micros));
+}
+
+std::optional<penumbra::TimeDelta> SkipOffset(std::string_view value,
+                                              penumbra::TimeDelta duration) {
+  if (!value.empty() && value.back() == '%') {
+    double percentage = 0.0;
+    if (!duration.is_finite() || duration < penumbra::TimeDelta::Zero() ||
+        !absl::SimpleAtod(value.substr(0, value.size() - 1), &percentage) ||
+        !std::isfinite(percentage) || percentage < 0.0 || percentage > 100.0) {
+      return std::nullopt;
+    }
+    const long double micros =
+        static_cast<long double>(duration.InMicroseconds()) *
+        static_cast<long double>(percentage) / 100.0L;
+    if (micros >=
+        static_cast<long double>(std::numeric_limits<std::int64_t>::max())) {
+      return std::nullopt;
+    }
+    return penumbra::TimeDelta::FromMicroseconds(
+        static_cast<std::int64_t>(micros));
+  }
+  return ClockDuration(value);
+}
+
+void ApplyCreativeTiming(const VastCreative& creative, Ad& ad) {
+  if (creative.duration.has_value()) {
+    if (auto duration = ClockDuration(*creative.duration)) {
+      ad.duration = *duration;
+    }
+  }
+  if (creative.skip_offset.has_value()) {
+    if (auto offset = SkipOffset(*creative.skip_offset, ad.duration)) {
+      ad.skippable = true;
+      ad.skip_offset = *offset;
+    }
+  }
 }
 
 std::optional<AdOffset> ParseTimeOffset(std::string_view value) {
@@ -939,14 +993,7 @@ void AddInlineVast(std::string_view xml, const VastParserOptions& options,
       Ad ad;
       ad.id = vast_ad.id.empty() ? absl::StrCat(ad_break.id, "-ad-", index + 1)
                                  : vast_ad.id;
-      if (creative.skip_offset.has_value()) {
-        if (auto seconds = ClockSeconds(*creative.skip_offset);
-            seconds.has_value()) {
-          ad.skippable = true;
-          ad.skip_offset = penumbra::TimeDelta::FromMicroseconds(
-              static_cast<std::int64_t>(*seconds * 1'000'000.0));
-        }
-      }
+      ApplyCreativeTiming(creative, ad);
       ad_break.pod.ads.push_back(std::move(ad));
     }
   }
@@ -1258,6 +1305,7 @@ absl::StatusOr<VmapDocument> ParseAdSchedule(
       ad.id = vast_ad.id.empty() ? absl::StrCat("vast-preroll-ad-", index + 1,
                                                 "-", creative_index + 1)
                                  : vast_ad.id;
+      ApplyCreativeTiming(vast_ad.creatives[creative_index], ad);
       ad_break.pod.ads.push_back(std::move(ad));
     }
   }
