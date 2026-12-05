@@ -172,9 +172,6 @@ struct OverlapSearch {
         return candidate;
       }
     }
-    if (coordinate != boundary) {
-      return candidate;
-    }
     return std::nullopt;
   }
 };

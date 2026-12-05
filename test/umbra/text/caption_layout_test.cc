@@ -105,6 +105,27 @@ TEST(CaptionLayoutTest, PrefersOriginalDirectionWhenBothHaveRoom) {
   EXPECT_FLOAT_EQ(result[1].rect.y, 10.0F);
 }
 
+TEST(CaptionLayoutTest, TriesOtherDirectionWhenSearchHitsStepLimit) {
+  CaptionCueLayout first;
+  first.width = 100;
+  first.height = 200;
+  first.line_height = 1;
+  first.line_percent = 50;
+  first.bottom_anchored = true;
+  CaptionCueLayout second = first;
+  second.line_percent = 65;
+  const std::array cues = {first, second};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 1000;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 300.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 500.0F);
+}
+
 TEST(CaptionLayoutTest, KeepsOriginalPositionWhenNeitherDirectionHasRoom) {
   CaptionCueLayout cue;
   cue.width = 100;
