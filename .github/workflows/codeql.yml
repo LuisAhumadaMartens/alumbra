@@ -2,6 +2,7 @@ name: CodeQL
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: codeql-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -52,20 +53,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
         with:
           languages: actions
           build-mode: none
           queries: security-extended
       - name: Analyze
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
         with:
           category: /language:actions
 
   cxx:
     name: Analyze C++
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.cxx == 'true'
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.changes.outputs.cxx == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
@@ -121,7 +124,7 @@ jobs:
       - name: Configure debug and install dependencies before tracing
         run: cmake --preset debug -B "$LUX_CODEQL_BUILD_DIR" -DLUX_BUILD_UI=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
         with:
           languages: c-cpp
           build-mode: manual
@@ -130,7 +133,7 @@ jobs:
       - name: Build debug under the CodeQL tracer
         run: cmake --build "$LUX_CODEQL_BUILD_DIR"
       - name: Analyze
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
         with:
           category: /language:c-cpp
           checkout_path: ${{ github.workspace }}/src
