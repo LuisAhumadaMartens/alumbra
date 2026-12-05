@@ -15,7 +15,8 @@ function(alumbra_setup_fuzzing)
       "as test/fuzz/README.md describes.")
   endif()
   foreach(_budget IN ITEMS ALUMBRA_FUZZ_RUNS ALUMBRA_FUZZ_SEED
-      ALUMBRA_FUZZ_RSS_LIMIT_MB ALUMBRA_FUZZ_TIMEOUT)
+      ALUMBRA_FUZZ_RSS_LIMIT_MB ALUMBRA_FUZZ_TIMEOUT
+      ALUMBRA_FUZZ_MAX_TOTAL_TIME)
     if(NOT "${${_budget}}" MATCHES "^[1-9][0-9]*$")
       message(FATAL_ERROR
         "${_budget} must be a positive integer; found '${${_budget}}'.")
@@ -70,7 +71,8 @@ function(_alumbra_add_fuzz_run_test)
     --runs "${ALUMBRA_FUZZ_RUNS}"
     --seed "${ALUMBRA_FUZZ_SEED}"
     --rss-limit-mb "${ALUMBRA_FUZZ_RSS_LIMIT_MB}"
-    --timeout "${ALUMBRA_FUZZ_TIMEOUT}")
+    --timeout "${ALUMBRA_FUZZ_TIMEOUT}"
+    --max-total-time "${ALUMBRA_FUZZ_MAX_TOTAL_TIME}")
   foreach(_directory IN LISTS _arg_CORPUS)
     list(APPEND _command --corpus "${_directory}")
   endforeach()

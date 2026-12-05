@@ -2,13 +2,12 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +17,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/charconv.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
 #include "umbra/base/url_redactor.h"
@@ -301,12 +301,10 @@ class XmlReader {
 };
 
 std::optional<double> Number(std::string_view value) {
-  std::string buffer(value);
-  const char* first = buffer.data();
-  const char* last = first;
-  std::advance(last, static_cast<std::ptrdiff_t>(buffer.size()));
+  const char* const first = std::to_address(value.begin());
+  const char* const last = std::to_address(value.end());
   double result = 0.0;
-  const auto parsed = std::from_chars(first, last, result);
+  const absl::from_chars_result parsed = absl::from_chars(first, last, result);
   if (parsed.ec != std::errc() || parsed.ptr != last ||
       !std::isfinite(result)) {
     return std::nullopt;
