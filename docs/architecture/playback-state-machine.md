@@ -148,9 +148,12 @@ The Penumbra `Player` has no play or pause call, and `PlayerState` only has `kRe
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
   `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
 
-Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket, and the
-source answers with at most `max` samples or an end of stream, which the machine writes with the current ticket.
-Answers with an old ticket, or without an outstanding grant, are dropped.
+Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket. The source
+may deliver up to `max` samples in one or more batches; each sample consumes one unit of the source grant. It must
+signal end of stream if fewer than `max` samples remain. The machine combines batches into one port write, because
+the port grant permits only one write. At end of stream it writes any partial batch and sends end of stream on the
+next port grant. A batch exceeding the remaining source grant is a fatal source contract violation. Answers with an
+old ticket, or without an outstanding grant, are dropped; seeking clears pending batches.
 
 ## `readyState`
 

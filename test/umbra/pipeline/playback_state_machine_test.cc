@@ -445,6 +445,80 @@ TEST_F(MachineTest, UnsolicitedSamplesAreIgnored) {
   EXPECT_TRUE(Fake()->Samples().empty());
 }
 
+TEST_F(MachineTest, SourceGrantAcceptsOneFullBatch) {
+  Create();
+  Load();
+  Open();
+  Grant(kVideoTrack, 3);
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, SourceGrantCombinesSmallerBatches) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+  });
+  EXPECT_TRUE(Fake()->Samples().empty());
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, SourceGrantRejectsBatchExceedingRemainder) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  EXPECT_TRUE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, PartialSourceGrantFlushesBeforeEndOfStream) {
+  Create();
+  Load(200);
+  Open();
+  Grant(kVideoTrack, 3);
+  EXPECT_EQ(Fake()->Samples().size(), 2);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Grant(kVideoTrack, 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, SeekDiscardsPartialSourceGrant) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+  });
+  Seek(500);
+  Do([this] {
+    source_->sink->OnSamples(1, kVideoTrack, {penumbra::EncodedSample{}});
+  });
+  EXPECT_TRUE(Fake()->Samples().empty());
+  Grant(kVideoTrack, 2);
+  Do([this] {
+    source_->Deliver({.ticket = 2, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  ASSERT_EQ(Fake()->Samples().size(), 2);
+  EXPECT_EQ(Fake()->Samples()[0].pts.value, 500);
+}
+
 TEST_F(MachineTest, PlayAfterPrerollFiresPlayThenPlayingThenResolves) {
   ToReady();
   StartPlayback();

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1161,6 +1162,7 @@ void PlaybackStateMachine::ResetTracks(penumbra::MediaTime position) {
     track.eos_written = false;
     track.source_ended = false;
     track.grant = 0;
+    track.pending_samples.clear();
   }
 }
 
@@ -1262,7 +1264,8 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
                        .buffered_end = position_,
                        .eos_written = false,
                        .source_ended = false,
-                       .grant = 0});
+                       .grant = 0,
+                       .pending_samples = {}});
   }
   opened_ = true;
   if (duration_ != penumbra::MediaTime::Unknown()) {
@@ -1318,8 +1321,25 @@ void PlaybackStateMachine::OnSourceSamples(
   if (track == nullptr || track->grant == 0 || track->eos_written) {
     return;
   }
-  const absl::Status status = player_->WriteSamples(
-      ticket_, track_id, std::span<const penumbra::EncodedSample>(samples));
+  if (samples.size() > track->grant) {
+    FailFatal(MakeDetail(base::ErrorCode::kPlayerInternal,
+                         {{"source_error", "sample batch exceeds grant"}}));
+    return;
+  }
+  track->grant -= samples.size();
+  track->pending_samples.insert(track->pending_samples.end(),
+                                std::make_move_iterator(samples.begin()),
+                                std::make_move_iterator(samples.end()));
+  if (track->grant == 0) {
+    static_cast<void>(WritePendingSamples(*track));
+  }
+}
+
+bool PlaybackStateMachine::WritePendingSamples(TrackState& track) {
+  const auto& samples = track.pending_samples;
+  const absl::Status status =
+      player_->WriteSamples(ticket_, track.track_id,
+                            std::span<const penumbra::EncodedSample>(samples));
   if (!status.ok()) {
     HandlePortFailure(
         {.status = status,
@@ -1327,9 +1347,9 @@ void PlaybackStateMachine::OnSourceSamples(
          .recovery = status.code() == absl::StatusCode::kUnimplemented
                          ? penumbra::RecoveryHint::kRecreate
                          : penumbra::RecoveryHint::kFatal});
-    return;
+    return false;
   }
-  track->grant = 0;
+  track.grant = 0;
   buffer_manager_.RecordSamples(samples);
   data_since_progress_ = true;
   data_since_stall_check_ = true;
@@ -1347,11 +1367,13 @@ void PlaybackStateMachine::OnSourceSamples(
     if (length.has_value() && length->is_finite()) {
       end = end + *length;
     }
-    if (!track->buffered_end.is_finite() || end > track->buffered_end) {
-      track->buffered_end = end;
+    if (!track.buffered_end.is_finite() || end > track.buffered_end) {
+      track.buffered_end = end;
     }
   }
+  track.pending_samples.clear();
   Reevaluate();
+  return true;
 }
 
 void PlaybackStateMachine::OnSourceEndOfStream(penumbra::SeekTicket ticket,
@@ -1365,6 +1387,10 @@ void PlaybackStateMachine::OnSourceEndOfStream(penumbra::SeekTicket ticket,
     return;
   }
   track->source_ended = true;
+  if (!track->pending_samples.empty()) {
+    static_cast<void>(WritePendingSamples(*track));
+    return;
+  }
   if (track->grant == 0) {
     return;
   }
