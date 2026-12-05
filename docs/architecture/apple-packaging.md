@@ -23,6 +23,12 @@ The slice configure presets are also available individually for local work: `app
 reserved for the opt-in Catalyst slice; it fails with a clear message until Catalyst dependency triplets have
 licence and build coverage.
 
+The same build produces a separate `build/apple/ui/<slice>/LuxIcons.bundle` for each requested slice.
+An app with playback controls copies the bundle for its target into its resources. Open the nested bundle with
+`Bundle(url:)`, read `icon_tokens.json` from it and pass the mapped asset name and that bundle to
+`UIImage(named:in:compatibleWith:)`. For example, `icon.mute` maps to `icon_volume_off`.
+The package check resolves every shared token and alias against the bundle's compiled asset catalogue.
+
 `tools/apple/verify_xcframework.py` checks the platform, architecture and minimum OS recorded in each built
 archive, and verifies the module map and privacy manifest. The same workflow builds a small SwiftPM consumer for
 each requested target triple. The consumer uses a local-path binary target so developers can test a build without

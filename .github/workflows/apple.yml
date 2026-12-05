@@ -4,7 +4,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/apple.yml
+      - antumbra/generated/apple/LuxIcons.xcassets/**
+      - antumbra/generated/apple/icon_tokens.json
       - cmake/triplets/arm64-*-lux.cmake
+      - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py

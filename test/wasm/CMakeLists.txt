@@ -27,6 +27,11 @@ lux_add_test(TARGET umbra_wasm_smoke_test
   LABELS unit)
 
 find_program(LUX_NODE_EXECUTABLE NAMES node REQUIRED)
+lux_add_test(NAME web_ui_icon_assets_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_web_icon_assets.mjs"
+    "${PROJECT_SOURCE_DIR}/design/icons/icons.json"
+    "${PROJECT_BINARY_DIR}/web/ui/icon-url.mjs"
+  LABELS integration)
 lux_add_test(NAME web_bindings_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
