@@ -109,7 +109,10 @@ def main():
             sys.stdout.buffer.write(os.fsencode(path) + b"\0")
         return
     files = changed_files()
-    if files is None:
+    if os.environ.get("EVENT") == "push":
+        reason = "full run on main"
+        cxx = tokens = reference = site = av_sync = wasm = True
+    elif files is None:
         reason = "full run: no comparable base for this event"
         cxx = tokens = reference = site = av_sync = wasm = True
     elif not files:
