@@ -18,6 +18,7 @@
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/embedded_font.h"
 #include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/glyph_atlas.h"
 #include "lux/desktop_ui/icons.h"
@@ -126,6 +127,12 @@ TEST(GlyphAtlasTest, ReportsFullnessAndRecoversAfterReset) {
 TEST(IconTest, MapsTokensAndFallsBackToADot) {
   EXPECT_EQ(IconFromToken("icon.play"), IconId::kPlay);
   EXPECT_EQ(IconFromToken("icon.volume_off"), IconId::kVolumeOff);
+  EXPECT_EQ(IconFromToken("icon.volume"), IconId::kVolumeOn);
+  EXPECT_EQ(IconFromToken("icon.seek"), IconId::kSeek);
+  EXPECT_EQ(IconFromToken("icon.pip"), IconId::kPip);
+  EXPECT_EQ(IconFromToken("icon.captions"), IconId::kCaptions);
+  EXPECT_EQ(IconFromToken("icon.spinner"), IconId::kSpinner);
+  EXPECT_EQ(IconFromToken("icon.error"), IconId::kError);
   EXPECT_EQ(IconFromToken("icon.something_custom"), IconId::kDot);
 }
 
