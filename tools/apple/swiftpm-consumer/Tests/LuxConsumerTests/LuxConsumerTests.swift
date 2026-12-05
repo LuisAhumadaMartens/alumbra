@@ -14,10 +14,23 @@ final class LuxConsumerTests: XCTestCase {
     @MainActor
     func testCallbacksAreDeliveredOnMainActor() async throws {
         let player = try LuxPlayer()
-        var iterator = player.events.makeAsyncIterator()
-        try player.load()
-        let event = await iterator.next()
-        XCTAssertNotNil(event)
-        XCTAssertTrue(Thread.isMainThread)
+        let events = player.events
+        let received = expectation(description: "volume change delivered")
+        let task = Task { @MainActor in
+            var iterator = events.makeAsyncIterator()
+            let event = await iterator.next()
+            guard case .volumeChange = event else {
+                XCTFail("Expected a volume change, got \(String(describing: event))")
+                received.fulfill()
+                return
+            }
+            XCTAssertTrue(Thread.isMainThread)
+            received.fulfill()
+        }
+        defer { task.cancel() }
+        try player.setVolume(0.5)
+        let result = await XCTWaiter.fulfillment(of: [received], timeout: 5)
+        withExtendedLifetime(player) {}
+        XCTAssertEqual(result, .completed)
     }
 }
