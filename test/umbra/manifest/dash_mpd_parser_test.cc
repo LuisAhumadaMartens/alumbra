@@ -30,6 +30,69 @@ std::string ReadFixture(std::string_view name) {
           std::istreambuf_iterator<char>()};
 }
 
+TEST(DashMpdParserTest, ParsesFfmpegStaticManifest) {
+  const auto result = ParseDashMpd(ReadFixture("ffmpeg-static.mpd"));
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ(result->periods.size(), 1U);
+  ASSERT_EQ(result->periods[0]->switching_sets.size(), 2U);
+  ASSERT_EQ(result->periods[0]->switching_sets[0]->tracks.size(), 1U);
+  ASSERT_EQ(result->periods[0]->switching_sets[1]->tracks.size(), 1U);
+  const SegmentIndex* index =
+      result->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri, "chunk-stream0-00001.m4s");
+  ASSERT_FALSE(index->InitSections().empty());
+  EXPECT_EQ(index->InitSections()[0].uri, "init-stream0.m4s");
+  const SegmentIndex* audio =
+      result->periods[0]->switching_sets[1]->tracks[0]->segments.Index();
+  ASSERT_NE(audio, nullptr);
+  ASSERT_FALSE(audio->InitSections().empty());
+  EXPECT_EQ(audio->InitSections()[0].uri, "init-stream1.m4s");
+}
+
+TEST(DashMpdParserTest, ExpandsInheritedInitializationPerRepresentation) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.test/root/</BaseURL><Period id='p'>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1' "
+      "initialization='init-$$-$RepresentationID$-$Bandwidth%05d$.mp4'/>"
+      "<Representation id='one' bandwidth='123'/>"
+      "<Representation id='two' bandwidth='456'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ(result->periods.size(), 1U);
+  ASSERT_EQ(result->periods[0]->switching_sets.size(), 1U);
+  const auto& tracks = result->periods[0]->switching_sets[0]->tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  const SegmentIndex* first = tracks[0]->segments.Index();
+  const SegmentIndex* second = tracks[1]->segments.Index();
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  ASSERT_EQ(first->InitSections().size(), 1U);
+  ASSERT_EQ(second->InitSections().size(), 1U);
+  EXPECT_EQ(first->InitSections()[0].uri,
+            "https://cdn.test/root/init-$-one-00123.mp4");
+  EXPECT_EQ(second->InitSections()[0].uri,
+            "https://cdn.test/root/init-$-two-00456.mp4");
+}
+
+TEST(DashMpdParserTest, RejectsInvalidInitializationTemplates) {
+  for (const char* value : {"$Number$", "$Time$", "$Unknown$", "$Bandwidth",
+                            "$RepresentationID%05d$"}) {
+    const std::string xml =
+        std::string(
+            "<MPD type='static' mediaPresentationDuration='PT2S'>"
+            "<Period id='p'><AdaptationSet id='a' "
+            "mimeType='video/mp4'><Representation id='r' "
+            "bandwidth='100'><SegmentTemplate media='$Number$.m4s' "
+            "duration='1' initialization='") +
+        value + "'/></Representation></AdaptationSet></Period></MPD>";
+    EXPECT_FALSE(ParseDashMpd(xml).ok()) << value;
+  }
+}
+
 std::string TimeText(penumbra::TimeDelta duration) {
   return duration.is_finite() ? std::to_string(duration.InMicroseconds())
                               : "unknown";

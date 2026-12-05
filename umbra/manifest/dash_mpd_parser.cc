@@ -33,6 +33,7 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/manifest/url_template.h"
 #include "umbra/manifest/validate.h"
 #include "umbra/observability/log.h"
 
@@ -1155,9 +1156,9 @@ std::optional<Node> InheritedSegmentElement(
   return result;
 }
 
-void ReadTemplateInitialization(const Node& segment_template,
-                                std::string_view base_url,
-                                TemplateSegmentIndexParameters& parameters);
+absl::Status ReadTemplateInitialization(
+    const Node& segment_template, std::string_view base_url,
+    TemplateSegmentIndexParameters& parameters);
 absl::Status ReadTemplateRuns(
     const Node& segment_template, std::int64_t timescale, std::int64_t offset,
     penumbra::TimeDelta model_period_duration,
@@ -1291,7 +1292,11 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   parameters.time_base = *time_base;
   parameters.period_start = model_period.start;
   parameters.presentation_time_offset_ticks = offset;
-  ReadTemplateInitialization(*segment_template, base_url, parameters);
+  if (absl::Status status =
+          ReadTemplateInitialization(*segment_template, base_url, parameters);
+      !status.ok()) {
+    return status;
+  }
   std::optional<penumbra::TimeDelta> run_duration = period_duration;
   const std::string* availability_offset =
       Attribute(*segment_template, "availabilityTimeOffset");
@@ -1333,13 +1338,20 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   return SegmentIndexProvider::Resolved(*index);
 }
 
-void ReadTemplateInitialization(const Node& segment_template,
-                                std::string_view base_url,
-                                TemplateSegmentIndexParameters& parameters) {
+absl::Status ReadTemplateInitialization(
+    const Node& segment_template, std::string_view base_url,
+    TemplateSegmentIndexParameters& parameters) {
   if (const std::string* initialization =
           Attribute(segment_template, "initialization")) {
+    const auto parsed = UrlTemplate::ParseInitialization(*initialization);
+    if (!parsed.ok()) {
+      return parsed.status();
+    }
+    TemplateValues values;
+    values.representation_id = parameters.representation_id;
+    values.bandwidth = parameters.bandwidth;
     parameters.init_section =
-        InitSection{.uri = ResolveUri(base_url, *initialization),
+        InitSection{.uri = ResolveUri(base_url, parsed->Expand(values)),
                     .byte_range = std::nullopt,
                     .key_index = std::nullopt};
   } else if (const Node* initialization =
@@ -1352,6 +1364,7 @@ void ReadTemplateInitialization(const Node& segment_template,
                       .key_index = std::nullopt};
     }
   }
+  return absl::OkStatus();
 }
 
 absl::Status ReadTemplateRuns(

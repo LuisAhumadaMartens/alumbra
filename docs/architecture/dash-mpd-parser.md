@@ -17,6 +17,13 @@ repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 
+SegmentTemplate initialisation URLs expand representation identifiers,
+bandwidth and escaped dollar signs per representation before URL resolution.
+Segment number and time identifiers are invalid in an initialisation template.
+The `ffmpeg-static.mpd` parser fixture was generated from
+`test/umbra/demux/fixtures/progressive_faststart.mp4` with
+`ffmpeg -i progressive_faststart.mp4 -c copy -f dash -seg_duration 1 index.mpd`.
+
 Role, Accessibility, AudioChannelConfiguration, ContentProtection,
 EssentialProperty, SupplementalProperty, `UTCTiming`, `Location`,
 `PatchLocation`, and EventStream data are mapped into the shared presentation
