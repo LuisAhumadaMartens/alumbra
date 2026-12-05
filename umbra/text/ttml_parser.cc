@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -337,10 +338,10 @@ std::optional<std::array<std::uint64_t, 2>> ParseFrameRateMultiplier(
         })) {
       return std::nullopt;
     }
-    const auto parsed =
-        std::from_chars(token.data(), token.data() + token.size(), part);
-    if (parsed.ec != std::errc() || parsed.ptr != token.data() + token.size() ||
-        part == 0) {
+    const char* const first = std::to_address(token.begin());
+    const char* const last = std::to_address(token.end());
+    const auto parsed = std::from_chars(first, last, part);
+    if (parsed.ec != std::errc() || parsed.ptr != last || part == 0) {
       return std::nullopt;
     }
   }
