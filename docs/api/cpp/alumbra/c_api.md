@@ -365,7 +365,7 @@ Returns the support level for a media type.
 Reads whether playback is paused.
 
 \fn alumbra_status alumbra_player_get_ended(alumbra_handle player, uint8_t* ended)
-Reads whether playback reached the end.
+Reads whether playback reached the end and looping is off.
 
 \fn alumbra_status alumbra_player_get_autoplay(alumbra_handle player, uint8_t* autoplay)
 Reads the autoplay flag.

@@ -791,6 +791,66 @@ TEST_F(MachineTest, EndWhilePausedOmitsPause) {
   EXPECT_EQ(machine_->GetState(), S::kEnded);
 }
 
+TEST_F(MachineTest, EndedSnapshotsReflectLoopWhenTheEventWasQueued) {
+  ToEnded();
+  Do([this] {
+    machine_->SetLoop(true);
+    EXPECT_TRUE(machine_->SetMuted(true).ok());
+    machine_->SetLoop(false);
+    EXPECT_TRUE(machine_->IsEnded());
+  });
+  Pull();
+  EXPECT_TRUE(PulledEvent("ended").state.ended);
+  EXPECT_FALSE(PulledEvent("volumechange").state.ended);
+}
+
+TEST_F(MachineTest, LoopSetAtTheEndClearsEndedAndNothingElse) {
+  ToEnded();
+  Pull();
+  const size_t rate_changes = Fake()->Rates().size();
+  MediaTime current_time;
+  Do([this, &current_time] {
+    machine_->SetLoop(true);
+    current_time = machine_->CurrentTime();
+  });
+  EXPECT_FALSE(machine_->IsEnded());
+  EXPECT_TRUE(machine_->IsPaused());
+  EXPECT_FALSE(machine_->IsSeeking());
+  EXPECT_EQ(machine_->GetState(), S::kEnded);
+  EXPECT_EQ(current_time, MediaTime::FromMilliseconds(600));
+  EXPECT_EQ(Fake()->Rates().size(), rate_changes);
+  EXPECT_TRUE(Fake()->Seeks().empty());
+  EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(MachineTest, ClearingLoopAtTheEndRestoresEnded) {
+  ToEnded();
+  Pull();
+  Do([this] { machine_->SetLoop(true); });
+  EXPECT_FALSE(machine_->IsEnded());
+  Do([this] { machine_->SetLoop(false); });
+  EXPECT_TRUE(machine_->IsEnded());
+  EXPECT_TRUE(machine_->IsPaused());
+  EXPECT_EQ(machine_->GetState(), S::kEnded);
+  EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(MachineTest, PlayWithLoopSetAtTheEndSeeksToTheStart) {
+  ToEnded();
+  Pull();
+  Do([this] { machine_->SetLoop(true); });
+  StartPlayback();
+  EXPECT_EQ(Pull(), (Names{"seeking", "play", "waiting"}));
+  EXPECT_FALSE(PulledEvent("seeking").state.ended);
+  EXPECT_EQ(PulledEvent("seeking").state.current_time, MediaTime::Zero());
+  EXPECT_FALSE(machine_->IsEnded());
+  EXPECT_FALSE(machine_->IsPaused());
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::Zero());
+  Do([this] { machine_->SetLoop(false); });
+  EXPECT_FALSE(machine_->IsEnded());
+}
+
 TEST_F(MachineTest, PlayAfterEndSeeksToTheStart) {
   ToEnded();
   Pull();

@@ -12,7 +12,7 @@ Pinned to web-platform-tests `master` as read on 2 November 2026. Files that are
 | not-applicable | Cannot apply to this API. The Reason column says why. |
 | deferred | Applies, but needs decoded media on a real port. The Reason column says what is missing. |
 
-Totals: 3 adopted, 54 adapted, 9 deviation, 91 not-applicable, 3 deferred (160 entries).
+Totals: 3 adopted, 56 adapted, 8 deviation, 91 not-applicable, 3 deferred (161 entries).
 
 The expected event sequences that the suite replays are recorded in `traces/`; see [README.md](README.md) for their provenance.
 
@@ -141,7 +141,7 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `paused_false_during_play.html` | adapted | `WptPausedDuringEvents.IsFalseDuringPlayAndTrueDuringPause` | Reads the state carried by the event. |
 | `paused_true_during_pause.html` | adapted | `WptPausedDuringEvents.IsFalseDuringPlayAndTrueDuringPause` | Reads the state carried by the event. |
 | `played-loop.html` | not-applicable | - | The played attribute was dropped from the v1 subset by ADR-0023. |
-| `playing-the-media-resource/loop-from-ended.tentative.html` | deviation | `WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart`<br>`WptLoopFromEnded.DISABLED_SettingLoopAfterTheEndClearsEnded` | Known deviation #411: ended stays true after loop is set. |
+| `playing-the-media-resource/loop-from-ended.tentative.html` | adapted | `WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart`<br>`WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded` | The fake port drives playback to the end and completes the seek on replay. |
 | `playing-the-media-resource/pause-move-to-other-document.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `playing-the-media-resource/pause-move-within-document.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `playing-the-media-resource/pause-remove-from-document-different-load.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
