@@ -11,7 +11,7 @@
 
 namespace alumbra::desktop_ui {
 
-enum class Locale { kEnglish, kPseudoAccented, kPseudoMirrored };
+enum class Locale { kEnglish, kRussian, kPseudoAccented, kPseudoMirrored };
 
 class StringCatalogue {
  public:

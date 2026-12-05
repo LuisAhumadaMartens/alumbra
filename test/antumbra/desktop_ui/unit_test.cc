@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -160,10 +161,131 @@ TEST(StringsTest, FormatsClocksAndPlaceholders) {
   EXPECT_EQ(FormatClock(75'000'000, false), "1:15");
   EXPECT_EQ(FormatClock(3'725'000'000, false), "1:02:05");
   const StringCatalogue english;
+  EXPECT_EQ(
+      english.Resolve(
+          "error.message",
+          {umbra::ui::TextArg{.name = "category",
+                              .value = std::string("network")},
+           umbra::ui::TextArg{.name = "code", .value = std::int64_t{1001}}}),
+      "Network error 1001.");
   EXPECT_EQ(english.Resolve("error.message",
+                            {umbra::ui::TextArg{.name = "category",
+                                                .value = std::string("decode")},
+                             umbra::ui::TextArg{.name = "code",
+                                                .value = std::int64_t{4001}}}),
+            "Decoder error 4001.");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "1 second of 2 seconds");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{65}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{3600}}}),
+      "65 seconds of 3600 seconds");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-1 second of 2 seconds");
+  EXPECT_EQ(english.Resolve("announce.seeked",
+                            {umbra::ui::TextArg{.name = "position_s",
+                                                .value = std::int64_t{1}}}),
+            "Playback position changed to 1 second");
+  EXPECT_EQ(english.Resolve("announce.error",
                             {umbra::ui::TextArg{.name = "code",
                                                 .value = std::int64_t{1001}}}),
-            "Playback stopped. Error 1001.");
+            "Playback error 1001");
+  EXPECT_EQ(
+      StringCatalogue(Locale::kPseudoAccented)
+          .Resolve(
+              "ad.pod_position",
+              {umbra::ui::TextArg{.name = "index", .value = std::int64_t{2}},
+               umbra::ui::TextArg{.name = "count", .value = std::int64_t{3}}}),
+      "[Ád 2 óf 3 ~~~]");
+  EXPECT_EQ(
+      StringCatalogue(Locale::kPseudoMirrored)
+          .Resolve(
+              "ad.pod_position",
+              {umbra::ui::TextArg{.name = "index", .value = std::int64_t{2}},
+               umbra::ui::TextArg{.name = "count", .value = std::int64_t{3}}}),
+      "[Ad 2 of 3]");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{1}}}),
+            "Live, 1 second behind");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{101}}}),
+            "Live, 101 seconds behind");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{
+                                .name = "behind_s",
+                                .value = std::int64_t{9'007'199'254'740'993}}}),
+            "Live, 9007199254740993 seconds behind");
+  const StringCatalogue russian(Locale::kRussian);
+  EXPECT_EQ(russian.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{5}}}),
+            "Прямой эфир, отставание на 5 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "1 секунда из 2 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{3}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{5}}}),
+      "3 секунды из 5 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{11}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{21}}}),
+      "11 секунд из 21 секунды");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-2}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-2 секунды из 2 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-5}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-5 секунд из 2 секунд");
+  EXPECT_EQ(russian.Resolve("announce.seeked",
+                            {umbra::ui::TextArg{.name = "position_s",
+                                                .value = std::int64_t{5}}}),
+            "Позиция воспроизведения изменена на 5 секунд");
+  const std::vector<std::pair<std::int64_t, std::string>> russian_forms{
+      {0, "0 секунд из 1 секунды"},    {2, "2 секунды из 1 секунды"},
+      {4, "4 секунды из 1 секунды"},   {5, "5 секунд из 1 секунды"},
+      {14, "14 секунд из 1 секунды"},  {21, "21 секунда из 1 секунды"},
+      {22, "22 секунды из 1 секунды"}, {25, "25 секунд из 1 секунды"},
+  };
+  for (const auto& [elapsed, expected] : russian_forms) {
+    EXPECT_EQ(
+        russian.Resolve(
+            "value.time_of_total",
+            {umbra::ui::TextArg{.name = "elapsed_s", .value = elapsed},
+             umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{1}}}),
+        expected);
+  }
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = 1.5},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{1}}}),
+      "1.5 секунды из 1 секунды");
 }
 
 TEST(InputTranslatorTest, LetterKeysUseSharedLowercaseBindings) {
@@ -285,7 +407,7 @@ TEST_F(LayoutTest, AdControlsDoNotIntersectTheProviderReservedRegion) {
   ASSERT_TRUE(layout.ad_position.has_value());
   ASSERT_TRUE(layout.ad_countdown.has_value());
   EXPECT_EQ(layout.ad_position->text, "Ad 1 of 3");
-  EXPECT_EQ(layout.ad_countdown->text, "Skip in 7s");
+  EXPECT_EQ(layout.ad_countdown->text, "Skip in 7 seconds");
   for (const ControlLayout& control : layout.controls) {
     EXPECT_FALSE(layout.IntersectsProviderReserved(control.hit));
   }

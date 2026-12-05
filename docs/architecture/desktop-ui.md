@@ -150,9 +150,12 @@ player is driven until the effect driver of ui.md's follow-ups exists.
 
 ## Strings and pseudo-locales
 
-`StringCatalogue` is a minimal stand-in for the string catalogue (#335). It holds the English strings the renderer
-needs and two pseudo-locales: accented and expanded (vowels get accents and the text is longer and bracketed, with placeholders kept) and mirrored, which
-shapes labels right to left and aligns them to the right. The clock is built from digits and always runs left to right.
+`StringCatalogue` uses the generated table from the shared [UI string catalogue](../reference/ui-strings.md) (#335).
+English and Russian messages use the ICU MessageFormat subset enforced by the generator; `value.time_of_total` uses
+English and Russian plural selection, and the error message uses a select argument. The two screenshot pseudo-locales
+remain accented and expanded (`en-XA`) and right-to-left (`ar-XB`). The clock is built from digits and always runs left
+to right. Non-desktop outputs are catalogue data only; their runtime formatting remains pending as described in the
+[catalogue reference](../reference/ui-strings.md).
 
 ## Tests
 
@@ -173,7 +176,7 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 
 ## Stubs and follow-ups
 
-- The shared icon set (#336) and the string catalogue (#335) are the minimal stand-ins above.
+- The shared icon set (#336) remains a minimal stand-in.
 - The settings menu (#160), captions (#140), ad chrome (#164) and image primitives are not drawn.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.
