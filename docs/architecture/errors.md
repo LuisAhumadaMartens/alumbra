@@ -8,7 +8,7 @@ and `UrlRedactor`; Abseil-based helpers live in the non-installed
 not depend on Umbra: adaptation at that boundary belongs to its consumer.
 MediaError mapping (#96) is not implemented here. Recovery policy is in [error recovery](error-recovery.md).
 The installed types are documented in the
-[C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/).
+[C++ API reference](https://lux.cat/api/cpp/).
 
 ## Creating and propagating errors
 
