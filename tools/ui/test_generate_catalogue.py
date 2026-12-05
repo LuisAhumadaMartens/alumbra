@@ -126,6 +126,12 @@ class CatalogueGeneratorTest(unittest.TestCase):
         self.assertIsNotNone(resource)
         self.assertEqual(resource.text, "Pay $price & <press>")
 
+    def test_cpp_non_bmp_characters_use_valid_universal_escapes(self):
+        self.assertEqual(generate_catalogue.cpp_string("Play \U0001f600"),
+                         r'"Play \U0001f600"')
+        self.assertEqual(generate_catalogue.cpp_string(r"\ud83d\ude00"),
+                         r'"\\ud83d\\ude00"')
+
     def test_rejects_text_that_xml_resources_cannot_encode(self):
         source = json.loads(generate_catalogue.CATALOGUE.read_text(encoding="utf-8"))
         message = next(item for item in source["messages"]

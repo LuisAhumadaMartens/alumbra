@@ -233,7 +233,11 @@ def locale_patterns(message):
 
 
 def cpp_string(value):
-    return json.dumps(value, ensure_ascii=True)
+    return '"' + "".join(
+        f"\\U{ord(char):08x}" if ord(char) > 0xFFFF
+        else json.dumps(char, ensure_ascii=True)[1:-1]
+        for char in value
+    ) + '"'
 
 
 def kotlin_string(value):
