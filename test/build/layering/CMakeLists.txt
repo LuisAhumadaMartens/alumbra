@@ -65,3 +65,12 @@ _alumbra_layering_fixture(links port_links_port fail
 _alumbra_layering_fixture(links umbra_reaches_libavformat fail
   "umbra: edge umbra::helper -> avformat is not allowed; path: umbra::engine -> umbra::helper -> avformat")
 _alumbra_layering_fixture(links port_links_libavformat pass "")
+_alumbra_layering_fixture(links cli_clean pass "")
+_alumbra_layering_fixture(links cli_links_internal_target fail
+  "alumbra-cli: edge alumbra-cli -> umbra::player is not allowed")
+_alumbra_layering_fixture(links cli_system_link fail
+  "alumbra-cli: edge alumbra-cli -> -pthread is not allowed")
+_alumbra_layering_fixture(links cli_conditional_active fail
+  "alumbra-cli: edge alumbra-cli -> umbra::player is not allowed")
+_alumbra_layering_fixture(links cli_conditional_inactive pass "")
+_alumbra_layering_fixture(links cli_absent pass "")

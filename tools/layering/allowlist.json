@@ -118,6 +118,13 @@
         "targets": ["penumbra::reference_player"],
         "rule": "The reference player links the Penumbra interface and Abseil, never a port, a platform library or an Umbra target.",
         "allow": ["penumbra-interface-target", "abseil-targets", "threads"]
+      },
+      {
+        "name": "alumbra-cli",
+        "targets": ["alumbra-cli"],
+        "rule": "The CLI links only the public Alumbra player and desktop UI targets directly; their transitive implementation dependencies are checked in their own scopes.",
+        "direct_only": true,
+        "allow": ["alumbra-player-target", "alumbra-desktop-ui-target"]
       }
     ],
     "ports": {
@@ -155,6 +162,18 @@
         "names": ["SheenBidi::SheenBidi", "libunibreak::libunibreak"],
         "traverse": false,
         "rationale": "ADR-0035 selects SheenBidi for Unicode bidirectional processing and libunibreak for line breaking in Umbra text layout."
+      },
+      {
+        "id": "alumbra-player-target",
+        "names": ["alumbra::player"],
+        "traverse": false,
+        "rationale": "The CLI depends on the public player target, which encapsulates Umbra and port implementation dependencies."
+      },
+      {
+        "id": "alumbra-desktop-ui-target",
+        "names": ["alumbra::desktop_ui"],
+        "traverse": false,
+        "rationale": "The CLI depends on the public desktop UI target, which encapsulates UI, Umbra and desktop-port implementation dependencies."
       }
     ]
   }
