@@ -88,7 +88,7 @@ class SourceRouterTest : public ::testing::Test {
   void VerifyAdaptiveRoute(const std::string& manifest,
                            const std::string& url) {
     const std::string path =
-        std::string(ALUMBRA_ROUTER_FIXTURE_DIR) + "/" + manifest;
+        std::string(LUX_ROUTER_FIXTURE_DIR) + "/" + manifest;
     std::ifstream file(path, std::ios::binary);
     std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file),
                                std::istreambuf_iterator<char>()};
@@ -164,7 +164,7 @@ TEST_F(SourceRouterTest, LoadsWrongExtensionTextUrlByPayloadSignature) {
 }
 
 TEST_F(SourceRouterTest, DiscoversHlsSubtitleRenditionMetadata) {
-  std::ifstream input(std::string(ALUMBRA_ROUTER_FIXTURE_DIR) +
+  std::ifstream input(std::string(LUX_ROUTER_FIXTURE_DIR) +
                       "/apple_multivariant.m3u8");
   const std::string playlist{std::istreambuf_iterator<char>(input),
                              std::istreambuf_iterator<char>()};
@@ -213,7 +213,7 @@ TEST_F(SourceRouterTest, DiscoversDashTextAdaptationSetMetadata) {
 
 TEST_F(SourceRouterTest, AddsHlsTextRenditionsToPlayerTrackList) {
   const std::string path =
-      std::string(ALUMBRA_ROUTER_FIXTURE_DIR) + "/apple_multivariant.m3u8";
+      std::string(LUX_ROUTER_FIXTURE_DIR) + "/apple_multivariant.m3u8";
   std::ifstream input(path, std::ios::binary);
   std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),
                              std::istreambuf_iterator<char>()};
@@ -244,9 +244,9 @@ TEST_F(SourceRouterTest, AddsHlsTextRenditionsToPlayerTrackList) {
 }
 
 TEST_F(SourceRouterTest, DiscoversSiblingSubtitleFilesWhenEnabled) {
-  std::ifstream input(std::string(ALUMBRA_PROGRESSIVE_FIXTURE_DIR) +
-                          "/matroska_multi_codec.mkv",
-                      std::ios::binary);
+  std::ifstream input(
+      std::string(LUX_PROGRESSIVE_FIXTURE_DIR) + "/matroska_multi_codec.mkv",
+      std::ios::binary);
   std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),
                              std::istreambuf_iterator<char>()};
   provider_ = std::make_shared<source::test::FakeStreamProvider>(
@@ -285,9 +285,9 @@ TEST_F(SourceRouterTest, DiscoversSiblingSubtitleFilesWhenEnabled) {
 }
 
 TEST_F(SourceRouterTest, DoesNotDiscoverSiblingFilesWhenDisabled) {
-  std::ifstream input(std::string(ALUMBRA_PROGRESSIVE_FIXTURE_DIR) +
-                          "/matroska_multi_codec.mkv",
-                      std::ios::binary);
+  std::ifstream input(
+      std::string(LUX_PROGRESSIVE_FIXTURE_DIR) + "/matroska_multi_codec.mkv",
+      std::ios::binary);
   std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),
                              std::istreambuf_iterator<char>()};
   provider_ = std::make_shared<source::test::FakeStreamProvider>(
@@ -448,7 +448,7 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
 }
 
 TEST_F(SourceRouterTest, LoadsHlsTextRenditionCues) {
-  std::ifstream input(std::string(ALUMBRA_ROUTER_FIXTURE_DIR) +
+  std::ifstream input(std::string(LUX_ROUTER_FIXTURE_DIR) +
                       "/apple_multivariant.m3u8");
   const std::string master{std::istreambuf_iterator<char>(input),
                            std::istreambuf_iterator<char>()};
@@ -458,8 +458,8 @@ TEST_F(SourceRouterTest, LoadsHlsTextRenditionCues) {
   auto registry = std::make_shared<source::SchemeRegistry>();
   ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
   auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
-  TextTrackUrlLoader loader = [](std::string url, size_t,
-                                 TextPayloadCallback callback) {
+  const TextTrackUrlLoader loader = [](const std::string& url, size_t,
+                                       const TextPayloadCallback& callback) {
     if (url.find("subs/en.m3u8") != std::string::npos) {
       callback(
           std::string("#EXTM3U\n#EXT-X-TARGETDURATION:2\n"
@@ -509,8 +509,8 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
   auto registry = std::make_shared<source::SchemeRegistry>();
   ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
   auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
-  TextTrackUrlLoader loader = [](std::string, size_t,
-                                 TextPayloadCallback callback) {
+  const TextTrackUrlLoader loader = [](const std::string&, size_t,
+                                       const TextPayloadCallback& callback) {
     callback(
         std::string("WEBVTT\n\n00:00:00.250 --> 00:00:01.250\n"
                     "DASH cue\n"));

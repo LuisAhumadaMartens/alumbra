@@ -1828,7 +1828,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     const std::optional<penumbra::TimeDelta>& period_duration,
     const std::vector<std::string>& adaptation_bases, SwitchingSet& set) {
   if (HasUnknownEssentialProperty(representation_node)) {
-    ALUMBRA_LOG(kManifest, kWarning)
+    LUX_LOG(kManifest, kWarning)
         << "DASH Representation excluded for unknown EssentialProperty";
     return std::shared_ptr<const Track>();
   }
@@ -1937,7 +1937,7 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
     const std::optional<penumbra::TimeDelta>& period_duration,
     const std::vector<std::string>& period_bases) {
   if (HasUnknownEssentialProperty(adaptation_node)) {
-    ALUMBRA_LOG(kManifest, kWarning)
+    LUX_LOG(kManifest, kWarning)
         << "DASH AdaptationSet excluded for unknown EssentialProperty";
     return std::shared_ptr<const SwitchingSet>();
   }
@@ -1987,7 +1987,7 @@ absl::StatusOr<Period> ParsePeriod(
       id == nullptr ? DashPeriodIdByIndex(period_index) : DashPeriodId(*id);
   period.start =
       penumbra::MediaTime::FromMicroseconds(period_start.InMicroseconds());
-  std::optional<penumbra::TimeDelta> model_duration = period_duration;
+  const std::optional<penumbra::TimeDelta> model_duration = period_duration;
   std::optional<penumbra::TimeDelta> index_duration = model_duration;
   if (!index_duration.has_value() && is_last_period &&
       presentation.type == PresentationType::kDynamic && anchor.has_value() &&
@@ -2045,10 +2045,10 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
       return duration.status();
     }
     std::optional<penumbra::TimeDelta> period_duration = *duration;
-    if (!period_duration.has_value() && i + 1 < periods.size() &&
-        explicit_starts[i + 1].has_value()) {
-      const penumbra::TimeDelta inferred =
-          *explicit_starts[i + 1] - period_start;
+    const std::optional<penumbra::TimeDelta> next_explicit_start =
+        i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
+    if (!period_duration.has_value() && next_explicit_start.has_value()) {
+      const penumbra::TimeDelta inferred = *next_explicit_start - period_start;
       if (inferred <= penumbra::TimeDelta::Zero()) {
         return InvalidManifest("Period starts must be increasing");
       }

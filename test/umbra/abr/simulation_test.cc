@@ -13,7 +13,7 @@ namespace {
 
 TEST(AbrSimulationTest, SyntheticTraceReportsAreByteDeterministic) {
   const std::filesystem::path trace_directory =
-      std::filesystem::path(ALUMBRA_SOURCE_DIR) / "test/umbra/abr/traces";
+      std::filesystem::path(LUX_SOURCE_DIR) / "test/umbra/abr/traces";
   const std::vector<std::string> trace_names = {"step_drop", "oscillation",
                                                 "ramp", "outage"};
   const std::vector<Baseline> baselines =

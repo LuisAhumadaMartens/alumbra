@@ -5,7 +5,7 @@ sequence ([ADR-0015](../adr/0015-threading-and-task-runners.md)), drives one Pen
 port contract ([ADR-0016](../adr/0016-penumbra-port-contract.md), [port contract](port-contract.md)) and follows the
 HTML media element algorithms ([ADR-0023](../adr/0023-public-api-surface-and-media-error.md)). The HTML specification
 is the oracle: resource selection, the load algorithm, `play()` and `pause()`, the seeking state, the ready state
-change steps, the ended steps and the list of pending play promises. Code comments are not used in Alumbra, so the
+change steps, the ended steps and the list of pending play promises. Code comments are not used in Lux, so the
 rules live here.
 
 The machine is internal. Its headers are in `umbra/pipeline/internal_include/umbra/pipeline/` (target
@@ -123,8 +123,9 @@ the closer keyframe. Targets are clamped to zero and the known duration before r
 
 A seek advances the port ticket and resets per-track grants. A newer seek invalidates callbacks and samples from
 older tickets and replaces the in-flight target. The `seeking` event is queued only when entering the seeking
-state; completion queues `timeupdate` and `seeked` once the port has presentable data. A seek while paused leaves
-the port paused and still waits for the target frame to become ready.
+state; completion queues `timeupdate` and `seeked` once the port has presentable data, or once it reports that every
+stream drained, after which playback ends. A seek while paused leaves the port paused and still waits for the
+target frame to become ready.
 
 The `playback.seek.default_mode` setting is for UI controls. The HTML `currentTime` setter remains accurate and
 `fastSeek()` remains fast regardless of that UI default. The source contract and fake source cover keyframe
@@ -219,7 +220,7 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
   `NETWORK_NO_SOURCE`, as HTML's media element failure steps say. After metadata the code is the catalogue's
   `media_error` for the detail, and `networkState` becomes `NETWORK_IDLE`.
 - Degraded source errors do not stop playback. They raise a `warning` event that carries the `ErrorDetail`, which
-  is an Alumbra extension and not an HTML event. Recoverable errors are not application events. They are ignored
+  is an Lux extension and not an HTML event. Recoverable errors are not application events. They are ignored
   here and will reach telemetry when #50 lands.
 
 ## Deliberate differences from the HTML algorithms
@@ -242,14 +243,14 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
 | `fastSeek()`, seek to buffered ranges without a flush, seekable ranges other than `[0, duration]`, live windows | #91 |
 | Clock start on the first audio sample, `preservesPitch`, rate muting outside 0.25 to 4 (port and clock work; the machine only sets the rate) | #90, #92 |
 | Fragment pass-through (`WriteFragment`), text streams, several disjoint `buffered` ranges | sources, #91 |
-| Wiring `on_transition` and the recoverable errors to `ALUMBRA_TRACE` and telemetry | #50 |
+| Wiring `on_transition` and the recoverable errors to `LUX_TRACE` and telemetry | #50 |
 | The preroll default and the settings schema entry | #2, #7 |
 | Retries, failover and rendition exclusion (ladder steps 1 to 3) | #127 |
 
 ## `MediaError` mapping
 
 The public `umbra::player::MediaError` has the HTML code, a message that starts with the catalogue code
-(`ALUMBRA-1003: Network request failed`) and the `ErrorDetail`. Three rules decide the code:
+(`LUX-1003: Network request failed`) and the `ErrorDetail`. Three rules decide the code:
 
 1. Before metadata, the code is always `MEDIA_ERR_SRC_NOT_SUPPORTED` (4), as the HTML failure steps say.
 2. Afterwards, the catalogue code decides. Each code declares its `MediaError` number in the

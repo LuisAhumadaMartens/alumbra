@@ -87,7 +87,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -123,7 +123,7 @@ jobs:
         run: cmake --preset debug
       - name: Build debug prerequisites
         run: cmake --build --preset debug
-      - name: Lint every Alumbra translation unit
+      - name: Lint every Lux translation unit
         run: scripts/tidy -j 2
 
   actionlint:
@@ -193,7 +193,7 @@ jobs:
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -339,7 +339,7 @@ jobs:
           "$RUNNER_TEMP/ci-venv/bin/python" -m pip install -r tools/ci/requirements.txt
       - name: Test the manifest tools
         env:
-          ALUMBRA_REQUIRE_PYYAML: "1"
+          LUX_REQUIRE_PYYAML: "1"
         run: '"$RUNNER_TEMP/ci-venv/bin/python" -m unittest discover -s tools/conformance -p ''test_*.py'''
       - name: Install FFmpeg
         run: |
@@ -347,7 +347,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Generate and verify synthetic clips offline
         env:
-          ALUMBRA_ASSET_OFFLINE: "1"
+          LUX_ASSET_OFFLINE: "1"
         run: |
           ffmpeg -hide_banner -version | head -n 1
           python3 tools/conformance/assets.py --cache "$RUNNER_TEMP/assets" fetch --tags generated
@@ -481,7 +481,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -757,7 +757,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
-      ALUMBRA_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
+      LUX_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -765,7 +765,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -846,7 +846,7 @@ jobs:
         run: ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cmake --preset debug -B build/patent-free -DALUMBRA_FFMPEG_PATENT_DECODERS=OFF
+        run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
       - name: Build patent-free FFmpeg checks
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --build build/patent-free --target ffmpeg_components_test ffmpeg_license_test
@@ -931,7 +931,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
-      ALUMBRA_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
+      LUX_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -942,7 +942,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -1016,12 +1016,12 @@ jobs:
       - name: Test full sanitizer suite
         run: ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
       - name: Configure sanitizer canaries
-        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DALUMBRA_SANITIZER_CANARIES=ON
+        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DLUX_SANITIZER_CANARIES=ON
       - name: Build sanitizer canaries
-        run: cmake --build --preset "${{ matrix.preset }}" --target alumbra_sanitizer_canaries
+        run: cmake --build --preset "${{ matrix.preset }}" --target lux_sanitizer_canaries
       - name: Prove the sanitizer canaries fail with the expected diagnostics
         env:
-          ALUMBRA_CANARY_REPORT_DIR: ${{ runner.temp }}/reports/canaries
+          LUX_CANARY_REPORT_DIR: ${{ runner.temp }}/reports/canaries
         run: ctest --preset "${{ matrix.preset }}" -L sanitizer_canary --output-junit "$RUNNER_TEMP/reports/junit/canaries.xml"
       - name: Upload sanitizer reports and canary evidence
         if: always()
@@ -1048,7 +1048,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -1104,14 +1104,14 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build fuzz targets and corpus replays
         run: cmake --build --preset fuzz
-      - name: Replay corpora and run every registered target with the fixed budget
+      - name: Replay corpora and run every registered target in parallel with the fixed budget
         id: fuzz-smoke
         env:
-          ALUMBRA_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
+          LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
           LLVM_PROFILE_FILE: ${{ runner.temp }}/reports/coverage/%p-%m.profraw
         run: |
           mkdir -p "$RUNNER_TEMP/reports/coverage"
-          ctest --preset fuzz --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
+          ctest --preset fuzz --parallel "$(nproc)" --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
       - name: Report demux parser coverage
         if: always() && steps.fuzz-smoke.outcome == 'success'
         run: |
@@ -1136,12 +1136,12 @@ jobs:
             cat "$summary" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Configure fuzz canaries
-        run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan -DALUMBRA_FUZZ_CANARIES=ON
+        run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan -DLUX_FUZZ_CANARIES=ON
       - name: Build fuzz canaries
-        run: cmake --build --preset fuzz --target alumbra_fuzz_canaries
+        run: cmake --build --preset fuzz --target lux_fuzz_canaries
       - name: Prove seeded bugs fail the smoke run and keep their reproducers
         env:
-          ALUMBRA_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
+          LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
         run: ctest --preset fuzz -L fuzz_canary --output-junit "$RUNNER_TEMP/reports/junit/fuzz-canaries.xml"
       - name: Summarize
         if: always()
@@ -1153,6 +1153,111 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: fuzz-reports
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: warn
+
+  windows:
+    name: Windows x64 clang-cl ${{ needs.changes.outputs.llvm_major }} MSVC STL
+    needs: changes
+    if: needs.changes.outputs.cxx == 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    env:
+      LLVM_VERSION: 21.1.8
+      LLVM_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113
+      TRIPLET: x64-windows
+      PYTHONUTF8: "1"
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DISABLE_METRICS: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - name: Check out Lux
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Read the vcpkg baseline
+        id: baseline
+        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Check out vcpkg at the baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: vcpkg
+          persist-credentials: false
+      - name: Install the pinned LLVM release
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o llvm.exe \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-win64.exe"
+          echo "${LLVM_SHA256}  llvm.exe" | sha256sum --check --strict
+          7z x -y -ollvm llvm.exe > /dev/null
+          cygpath -w "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+          echo "CC=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
+          echo "CXX=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
+      - name: Set up the MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Record the toolchain
+        id: toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports/junit"
+          {
+            "$CXX" --version
+            echo "MSVC toolset ${VCToolsVersion:-unknown}"
+            echo "Windows SDK ${WindowsSDKVersion:-unknown}"
+          } > "$RUNNER_TEMP/reports/compiler.txt"
+          {
+            cat "$RUNNER_TEMP/reports/compiler.txt"
+            cmake --version | head -n 1
+            echo "ninja $(ninja --version)"
+            echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          } | tee "$RUNNER_TEMP/reports/toolchain.txt"
+          echo "hash=$(sha256sum "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Bootstrap vcpkg
+        run: ../vcpkg/bootstrap-vcpkg.bat -disableMetrics
+      - name: Install every manifest feature for the Windows triplet
+        run: |
+          ../vcpkg/vcpkg install --triplet="$TRIPLET" \
+            --overlay-triplets=cmake/triplets \
+            --x-feature=desktop --x-feature=tests --x-no-default-features \
+            --x-install-root=build/vcpkg-all --no-print-usage
+      - name: Configure debug
+        run: cmake --preset windows-debug
+      - name: Build debug
+        run: cmake --build --preset windows-debug
+      - name: Test debug
+        run: ctest --preset windows-debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+      - name: Configure release
+        run: cmake --preset windows-release
+      - name: Build release
+        run: cmake --build --preset windows-release
+      - name: Test release
+        run: ctest --preset windows-release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+      - name: Summarize
+        if: always()
+        env:
+          TITLE: Windows x64 clang-cl MSVC STL
+        run: |
+          for preset in debug release; do
+            result="build/windows-$preset/test/cxx-probe/cxx-probe-results.json"
+            if [ -f "$result" ]; then cp "$result" "$RUNNER_TEMP/reports/cxx-probe-$preset.json"; fi
+          done
+          python tools/ci/summarize.py --title "$TITLE" \
+            --probe "$RUNNER_TEMP/reports/cxx-probe-debug.json" \
+            --junit "debug=$RUNNER_TEMP/reports/junit/debug.xml" \
+            --junit "release=$RUNNER_TEMP/reports/junit/release.xml" \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reports-windows-clang-cl
           path: ${{ runner.temp }}/reports
           if-no-files-found: warn
 
@@ -1172,6 +1277,7 @@ jobs:
       - tidy
       - sanitizers
       - fuzz
+      - windows
       - tokens
       - tokens_swift
       - tokens_validate
@@ -1195,6 +1301,7 @@ jobs:
           TIDY_RESULT: ${{ needs.tidy.result }}
           SANITIZERS_RESULT: ${{ needs.sanitizers.result }}
           FUZZ_RESULT: ${{ needs.fuzz.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
           TOKENS_NEEDED: ${{ needs.changes.outputs.tokens }}
           TOKENS_RESULT: ${{ needs.tokens.result }}
           TOKENS_SWIFT_RESULT: ${{ needs.tokens_swift.result }}

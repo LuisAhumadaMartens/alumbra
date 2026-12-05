@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -141,7 +142,7 @@ TEST(ExplicitSegmentIndexTest, ErrorsUseTheManifestInvalidCatalogueEntry) {
   const auto index = ExplicitSegmentIndex::Create(std::move(parameters));
   ASSERT_FALSE(index.ok());
   EXPECT_EQ(index.status().code(), absl::StatusCode::kInvalidArgument);
-  EXPECT_NE(index.status().message().find("ALUMBRA-2001"), std::string::npos);
+  EXPECT_NE(index.status().message().find("LUX-2001"), std::string::npos);
 }
 
 TemplateSegmentIndexParameters UniformTemplate(std::int64_t count) {

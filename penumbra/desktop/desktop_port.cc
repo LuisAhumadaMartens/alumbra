@@ -1,5 +1,7 @@
 #include "penumbra/desktop/desktop_port.h"
 
+#include <SDL3/SDL_video.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,6 +30,7 @@
 #include "penumbra/desktop/capability_provider.h"
 #include "penumbra/desktop/curl_http_transport.h"
 #include "penumbra/desktop/desktop_component_factory.h"
+#include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/ffmpeg_fallback_demuxer.h"
 #include "penumbra/desktop/file_byte_stream_provider.h"
 #include "penumbra/desktop/software_decoder_probe.h"
@@ -476,7 +479,7 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
       : transport_(std::move(transport)),
         connect_timeout_ms_(options.http_connect_timeout_ms),
         max_redirects_(options.http_max_redirects),
-        user_agent_(options.http_user_agent.empty() ? "Alumbra/0.0.0"
+        user_agent_(options.http_user_agent.empty() ? "Lux/0.0.0"
                                                     : options.http_user_agent),
         allow_https_downgrade_(options.http_allow_https_to_http_redirect) {}
 

@@ -982,7 +982,7 @@ absl::Status FakePort::SignalCaptionPreferences(
   CaptionPreferences current;
   {
     std::scoped_lock const lock(hooks_mutex_);
-    caption_preferences_ = std::move(preferences);
+    caption_preferences_ = preferences;
     current = caption_preferences_;
     observer = caption_preferences_observer_;
     if (observer == nullptr) {
