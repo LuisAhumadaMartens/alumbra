@@ -117,6 +117,17 @@ enum class PlaybackSyncMode {
   kDisplayResample,
 };
 
+enum class PlaybackVideoSurfaceType {
+  kSurfaceView,
+  kTextureView,
+};
+
+enum class PlaybackVideoTunneling {
+  kOff,
+  kAuto,
+  kOn,
+};
+
 enum class RenderVideoScalingFilter {
   kLinear,
   kNearest,
@@ -280,55 +291,57 @@ inline constexpr Key<std::int64_t> kPlaybackSyncFrameDropLatenessPercent{99};
 inline constexpr Key<absl::Duration> kPlaybackSyncKeyframeSkipLagMs{100};
 inline constexpr Key<PlaybackSyncMode> kPlaybackSyncMode{101};
 inline constexpr Key<double> kPlaybackSyncResampleMaxChangePercent{102};
-inline constexpr Key<absl::Duration> kPlayerEventsTimeupdateIntervalMs{103};
-inline constexpr Key<bool> kQoeEnabled{104};
-inline constexpr Key<std::int64_t> kQoeSnapshotIntervalMs{105};
-inline constexpr Key<RenderVideoScalingFilter> kRenderVideoScalingFilter{106};
-inline constexpr Key<std::uint64_t> kSourceProbeMaxBytes{107};
-inline constexpr Key<std::uint64_t> kSourceReadAheadBytes{108};
-inline constexpr Key<std::string> kSourceTypeHint{109};
-inline constexpr Key<bool> kStreamingContentSteeringEnabled{110};
-inline constexpr Key<bool> kStreamingFailoverEnabled{111};
-inline constexpr Key<bool> kTextAssEnabled{112};
-inline constexpr Key<TextAutoSelect> kTextAutoSelect{113};
-inline constexpr Key<std::string> kTextBackgroundColour{114};
-inline constexpr Key<std::int64_t> kTextBackgroundOpacityPercent{115};
-inline constexpr Key<TextCea608DefaultChannel> kTextCea608DefaultChannel{116};
-inline constexpr Key<bool> kTextCea708PreferOver608{117};
-inline constexpr Key<bool> kTextCharsetAutoDetect{118};
-inline constexpr Key<std::int64_t> kTextCueMemoryBudgetKb{119};
-inline constexpr Key<TextEdge> kTextEdge{120};
-inline constexpr Key<bool> kTextEnabled{121};
-inline constexpr Key<TextFontFamily> kTextFontFamily{122};
-inline constexpr Key<std::int64_t> kTextFontSizePercent{123};
-inline constexpr Key<std::int64_t> kTextPositionOffsetPercent{124};
-inline constexpr Key<bool> kTextSideloadAutoDiscover{125};
-inline constexpr Key<std::int64_t> kTextSideloadMaxBytes{126};
-inline constexpr Key<std::string> kTextSrtFallbackEncoding{127};
-inline constexpr Key<TextStyleSource> kTextStyleSource{128};
-inline constexpr Key<std::string> kTextTextColour{129};
-inline constexpr Key<std::int64_t> kTextTextOpacityPercent{130};
-inline constexpr Key<std::int64_t> kTextTtmlMaxDocumentBytes{131};
-inline constexpr Key<bool> kTextWebvttEnableStyleBlocks{132};
-inline constexpr Key<std::int64_t> kTextWebvttMaxCueTextBytes{133};
-inline constexpr Key<std::string> kTextWindowColour{134};
-inline constexpr Key<std::int64_t> kTextWindowOpacityPercent{135};
-inline constexpr Key<bool> kTracksAudioPreferDescriptions{136};
+inline constexpr Key<PlaybackVideoSurfaceType> kPlaybackVideoSurfaceType{103};
+inline constexpr Key<PlaybackVideoTunneling> kPlaybackVideoTunneling{104};
+inline constexpr Key<absl::Duration> kPlayerEventsTimeupdateIntervalMs{105};
+inline constexpr Key<bool> kQoeEnabled{106};
+inline constexpr Key<std::int64_t> kQoeSnapshotIntervalMs{107};
+inline constexpr Key<RenderVideoScalingFilter> kRenderVideoScalingFilter{108};
+inline constexpr Key<std::uint64_t> kSourceProbeMaxBytes{109};
+inline constexpr Key<std::uint64_t> kSourceReadAheadBytes{110};
+inline constexpr Key<std::string> kSourceTypeHint{111};
+inline constexpr Key<bool> kStreamingContentSteeringEnabled{112};
+inline constexpr Key<bool> kStreamingFailoverEnabled{113};
+inline constexpr Key<bool> kTextAssEnabled{114};
+inline constexpr Key<TextAutoSelect> kTextAutoSelect{115};
+inline constexpr Key<std::string> kTextBackgroundColour{116};
+inline constexpr Key<std::int64_t> kTextBackgroundOpacityPercent{117};
+inline constexpr Key<TextCea608DefaultChannel> kTextCea608DefaultChannel{118};
+inline constexpr Key<bool> kTextCea708PreferOver608{119};
+inline constexpr Key<bool> kTextCharsetAutoDetect{120};
+inline constexpr Key<std::int64_t> kTextCueMemoryBudgetKb{121};
+inline constexpr Key<TextEdge> kTextEdge{122};
+inline constexpr Key<bool> kTextEnabled{123};
+inline constexpr Key<TextFontFamily> kTextFontFamily{124};
+inline constexpr Key<std::int64_t> kTextFontSizePercent{125};
+inline constexpr Key<std::int64_t> kTextPositionOffsetPercent{126};
+inline constexpr Key<bool> kTextSideloadAutoDiscover{127};
+inline constexpr Key<std::int64_t> kTextSideloadMaxBytes{128};
+inline constexpr Key<std::string> kTextSrtFallbackEncoding{129};
+inline constexpr Key<TextStyleSource> kTextStyleSource{130};
+inline constexpr Key<std::string> kTextTextColour{131};
+inline constexpr Key<std::int64_t> kTextTextOpacityPercent{132};
+inline constexpr Key<std::int64_t> kTextTtmlMaxDocumentBytes{133};
+inline constexpr Key<bool> kTextWebvttEnableStyleBlocks{134};
+inline constexpr Key<std::int64_t> kTextWebvttMaxCueTextBytes{135};
+inline constexpr Key<std::string> kTextWindowColour{136};
+inline constexpr Key<std::int64_t> kTextWindowOpacityPercent{137};
+inline constexpr Key<bool> kTracksAudioPreferDescriptions{138};
 inline constexpr Key<std::vector<std::string>> kTracksAudioPreferredLanguages{
-    137};
-inline constexpr Key<absl::Duration> kUiControlsAutoHideMs{138};
-inline constexpr Key<std::vector<std::string>> kUiControlsHidden{139};
-inline constexpr Key<std::vector<std::string>> kUiControlsOrder{140};
-inline constexpr Key<absl::Duration> kUiControlsSeekStepMs{141};
-inline constexpr Key<double> kUiControlsVolumeStep{142};
-inline constexpr Key<bool> kUiDoubleTapSeekEnabled{143};
+    139};
+inline constexpr Key<absl::Duration> kUiControlsAutoHideMs{140};
+inline constexpr Key<std::vector<std::string>> kUiControlsHidden{141};
+inline constexpr Key<std::vector<std::string>> kUiControlsOrder{142};
+inline constexpr Key<absl::Duration> kUiControlsSeekStepMs{143};
+inline constexpr Key<double> kUiControlsVolumeStep{144};
+inline constexpr Key<bool> kUiDoubleTapSeekEnabled{145};
 inline constexpr Key<UiFullscreenLockOrientation> kUiFullscreenLockOrientation{
-    144};
-inline constexpr Key<UiFullscreenMode> kUiFullscreenMode{145};
-inline constexpr Key<bool> kUiPipAutoEnter{146};
-inline constexpr Key<bool> kUiPipEnabled{147};
-inline constexpr Key<bool> kUiPipMirrorCaptions{148};
-inline constexpr Key<absl::Duration> kUiSpinnerDelayMs{149};
+    146};
+inline constexpr Key<UiFullscreenMode> kUiFullscreenMode{147};
+inline constexpr Key<bool> kUiPipAutoEnter{148};
+inline constexpr Key<bool> kUiPipEnabled{149};
+inline constexpr Key<bool> kUiPipMirrorCaptions{150};
+inline constexpr Key<absl::Duration> kUiSpinnerDelayMs{151};
 
 [[nodiscard]] Registry GetRegistry();
 
@@ -476,6 +489,21 @@ struct EnumNames<PlaybackSyncMode> {
   static constexpr std::string_view kNames =
       "audio\n"
       "display_resample\n";
+};
+
+template <>
+struct EnumNames<PlaybackVideoSurfaceType> {
+  static constexpr std::string_view kNames =
+      "surface_view\n"
+      "texture_view\n";
+};
+
+template <>
+struct EnumNames<PlaybackVideoTunneling> {
+  static constexpr std::string_view kNames =
+      "off\n"
+      "auto\n"
+      "on\n";
 };
 
 template <>
