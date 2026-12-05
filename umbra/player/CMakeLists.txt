@@ -39,11 +39,11 @@ target_link_libraries(umbra_player
     absl::strings
     absl::str_format
     absl::time)
-if(ALUMBRA_PORT STREQUAL "desktop")
-  target_compile_definitions(umbra_player PRIVATE ALUMBRA_DEFAULT_DESKTOP_PORT=1)
+if(LUX_PORT STREQUAL "desktop")
+  target_compile_definitions(umbra_player PRIVATE LUX_DEFAULT_DESKTOP_PORT=1)
 endif()
-alumbra_target_options(umbra_player)
-alumbra_disable_exceptions(umbra_player)
-install(TARGETS umbra_player EXPORT AlumbraTargets
+lux_target_options(umbra_player)
+lux_disable_exceptions(umbra_player)
+install(TARGETS umbra_player EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
