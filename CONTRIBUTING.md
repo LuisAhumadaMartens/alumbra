@@ -42,6 +42,17 @@ diff and logs. Never post DRM licence URLs, tokens or ad unit credentials.
   (register new tests with `lux_add_test`) and the flaky-test policy.
 - Commit messages: imperative mood, ≤ 72-character subject, body explains *why*.
 
+### Continuous integration
+
+Pull requests run change classification, workflow lint, settings, compatibility and conformance manifest checks,
+CodeQL workflow analysis and the aggregate check `ci-ok`. The changed paths select C++ formatting, design token checks, documentation prose and the site build.
+Editing the pull request description does not restart CI.
+
+Apply the `full-ci` label to run the native licence inventories and remote conformance probe. It also enables
+clang-tidy, the platform builds, sanitizers, libFuzzer, WebAssembly, A/V synchronisation, the C++ API reference
+and C++ CodeQL analysis for the affected paths. Every push to `main` selects the full suite, including for
+documentation changes. See the [CI job descriptions](docs/process.md#continuous-integration).
+
 ## Building the desktop skeleton
 
 Prerequisites for macOS arm64 and Ubuntu LTS:
@@ -167,7 +178,7 @@ To bump the baseline, set `builtin-baseline` to a full vcpkg commit SHA, rebuild
 every preset and re-run the licence review for any changed port. Dependabot
 proposes these bumps ([dependency updates](docs/process.md#dependency-updates)):
 its pull request moves `builtin-baseline` to the full commit SHA of a newer vcpkg
-release tag and runs the full CI matrix, which rebuilds the `debug`, `release`,
+release tag. Apply `full-ci` to run the matrix, which rebuilds the `debug`, `release`,
 `asan` and `tsan` presets from the new baseline. CI does not run the `core`
 workflow, so build it locally (`cmake --workflow --preset core`) before merging.
 Also complete the licence review of every changed port in the same pull request. Dependabot orders release tags only and cannot place an
@@ -582,8 +593,9 @@ node scripts/assemble.mjs --output "$pages"
 lychee --config lychee.toml --offline --root-dir "$pages" "$pages/lux"
 ```
 
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) does the same in CI. `ci.yml` calls it when the
-change classifier sees documentation, site, prose-check, public header, settings schema or CI changes. It builds
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) does the same in CI. `ci.yml` calls it on every push to
+`main` and on pull requests that change documentation, site, prose-check, public header, settings schema or CI
+inputs. It builds
 the site and fails on any build warning, assembles the artefact and fails on broken internal links or anchors. On
 `main` it deploys the artefact to GitHub Pages; pull requests never deploy. The routes `/demo/`, `/playground/`
 and `/api/<language>/` are reserved for the web demo, the design playground and the API references: the tasks
