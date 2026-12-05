@@ -75,6 +75,10 @@ set(_golden_properties LABELS golden)
 if(LUX_SANITIZER STREQUAL "thread")
   list(APPEND _golden_properties ENVIRONMENT_MODIFICATION
     "TSAN_OPTIONS=string_append::suppressions=${PROJECT_SOURCE_DIR}/test/sanitizers/tsan.supp")
+elseif(LUX_SANITIZER STREQUAL "address" AND
+    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEFINED ENV{LUX_LAVAPIPE_LIBRARY})
+  list(APPEND _golden_properties ENVIRONMENT_MODIFICATION
+    "LD_PRELOAD=path_list_prepend:$ENV{LUX_LAVAPIPE_LIBRARY}")
 endif()
 gtest_discover_tests(penumbra_desktop_golden_test
   TEST_PREFIX "penumbra_desktop_golden_test."

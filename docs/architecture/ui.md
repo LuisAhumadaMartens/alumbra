@@ -194,9 +194,9 @@ platform enters PiP on its own. The modes section exposes `pip.held`. The [ADR-0
 records that ADR-0040's "no PiP entry during breaks" means held and then entered, not dropped. If the platform enters
 PiP itself during a break, the machine records the fact and emits nothing.
 
-**Settings.** `UiConfig` has `pip_auto_enter` (planned key `ui.pip.auto_enter`, default off) and
-`pip_mirror_captions` (`ui.pip.mirror_captions`, default on). The settings keys of #344 are not on `main`, so these
-fields stand in for them until the schema and runtime wire them, as for the other `UiConfig` fields.
+**Settings.** `UiConfig` has `pip_auto_enter` (`ui.pip.auto_enter`, default off) and
+`pip_mirror_captions` (`ui.pip.mirror_captions`, default on). These fields stand in for the schema settings until
+the runtime wires them, as for the other `UiConfig` fields.
 
 The PiP button itself is a renderer control that sends `TogglePip`. A built-in control with capability detection
 belongs to the web renderer (#155).

@@ -21,6 +21,7 @@
 #include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
+#include "umbra/player/tracks.h"
 
 namespace umbra::player::conformance {
 namespace {
@@ -1049,8 +1050,7 @@ TEST_F(WptResourceSelectionInvoke,
   EXPECT_EQ(Pull(), Names{});
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_SettingSrcAfterPlayLeavesTheElementPaused) {
+TEST_F(WptResourceSelectionInvoke, SettingSrcAfterPlayLeavesTheElementPaused) {
   StartElement();
   PlayWithMarkers();
   EXPECT_FALSE(player_->paused());
@@ -1060,7 +1060,7 @@ TEST_F(WptResourceSelectionInvoke,
 }
 
 TEST_F(WptResourceSelectionInvoke,
-       DISABLED_SettingAnEmptySrcAfterPlayLeavesTheElementPaused) {
+       SettingAnEmptySrcAfterPlayLeavesTheElementPaused) {
   StartElement();
   PlayWithMarkers();
   EXPECT_FALSE(player_->paused());
