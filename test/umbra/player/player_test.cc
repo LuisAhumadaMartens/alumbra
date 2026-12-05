@@ -89,6 +89,44 @@ TEST_F(PlayerTest, InitialStateMatchesTheHtmlDefaults) {
   EXPECT_EQ(time, 0.0);
 }
 
+TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
+  Create();
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.a:h264"})
+                     .has_value());
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.ignored_entries",
+                          std::vector<std::string>{"old-driver"})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.b"})
+                     .has_value());
+    ASSERT_FALSE(
+        player_->settings()
+            .Set("decode.blocklist.ignored_entries", std::vector<std::string>{})
+            .has_value());
+  });
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.a:h264"}));
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_ignored_entries,
+            (std::vector<std::string>{"old-driver"}));
+
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.b"}));
+  EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
+}
+
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
   Create();
   settings::Store preview_settings(settings::GetRegistry(),
