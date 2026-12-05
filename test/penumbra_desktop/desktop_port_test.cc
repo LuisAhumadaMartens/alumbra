@@ -1,5 +1,6 @@
 #include "penumbra/desktop/desktop_port.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -9,7 +10,9 @@
 
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
+#include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/interface/interface.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
@@ -30,6 +33,14 @@ TEST(DesktopPortTest, CreatesHeadlessPortWithCurrentContractVersion) {
   ASSERT_TRUE(limits.ok()) << limits.status();
   EXPECT_EQ(limits->api_version, kApiVersion);
   EXPECT_EQ(limits->max_players, 1U);
+}
+
+TEST(DesktopPortTest, CapturePresentationClockUsesPlaybackRate) {
+  const auto elapsed = std::chrono::seconds(4);
+  EXPECT_EQ(AvSyncCapture(0.5).PlaybackMediaTime(elapsed),
+            MediaTime::FromSeconds(2));
+  EXPECT_EQ(AvSyncCapture(2.0).PlaybackMediaTime(elapsed),
+            MediaTime::FromSeconds(8));
 }
 
 TEST(DesktopPortTest, ExposesFileAndHttpByteStreamProviders) {

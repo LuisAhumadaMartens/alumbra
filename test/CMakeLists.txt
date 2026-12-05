@@ -196,8 +196,13 @@ if(ALUMBRA_PORT STREQUAL "desktop")
     "${PROJECT_SOURCE_DIR}/tools/av_sync/capture_runner.cc")
   target_link_libraries(av_sync_capture_runner PRIVATE
     alumbra::player penumbra::desktop_port umbra::pipeline
-    umbra::observability)
+    umbra::observability absl::strings)
   alumbra_target_options(av_sync_capture_runner)
+  alumbra_add_test(NAME av_sync_capture_runner_cli
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_runner_cli_test.py"
+      "$<TARGET_FILE:av_sync_capture_runner>"
+    LABELS unit)
   alumbra_add_test(NAME av_sync_capture_integration
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_integration.py"
