@@ -31,8 +31,9 @@ std::string Normalize(std::string_view text) {
 bool Prohibited(std::string_view key) {
   const std::string normalized = Normalize(key);
   for (std::string_view const word :
-       {"authorization", "cookie", "token", "password", "passwd", "secret",
-        "credential", "signature", "apikey", "license", "licence", "drmbody"}) {
+       {"authorization", "cookie", "token", "password", "passwd", "passphrase",
+        "secret", "credential", "signature", "apikey", "license", "licence",
+        "drmbody"}) {
     if (normalized.find(word) != std::string::npos) {
       return true;
     }
