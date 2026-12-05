@@ -1224,6 +1224,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
+          toolset: "14.44"
       - name: Select the checked-out vcpkg
         run: |
           {
