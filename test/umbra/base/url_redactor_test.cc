@@ -86,6 +86,12 @@ TEST(UrlRedactionTest, SrtPassphrasesAreNeverAllowlisted) {
             "[redacted]");
   EXPECT_EQ(redactor.RedactText("passphrase=secret-value latency=120"),
             "passphrase=[redacted] latency=120");
+  EXPECT_EQ(redactor.RedactText("passphrase \t= 'secret value' latency=120"),
+            "passphrase \t= [redacted] latency=120");
+  EXPECT_EQ(redactor.RedactText("passphrase=\"secret\\\" value\" latency=120"),
+            "passphrase=[redacted] latency=120");
+  EXPECT_EQ(redactor.RedactText("passphrase='unfinished secret\nlatency=120"),
+            "passphrase=[redacted]\nlatency=120");
   EXPECT_FALSE(
       Contains(redactor.RedactText("{\"PassPhrase\":\"secret-value\"}"),
                "secret-value"));

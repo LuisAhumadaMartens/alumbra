@@ -63,6 +63,27 @@ bool IsKeyChar(char ch) {
          (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
 }
 
+std::size_t SecretValueEnd(std::string_view text, std::size_t offset,
+                           bool header) {
+  if (!header && offset < text.size() &&
+      (text[offset] == '"' || text[offset] == '\'')) {
+    const char quote = text[offset++];
+    bool escaped = false;
+    while (offset < text.size() && text[offset] != '\r' &&
+           text[offset] != '\n') {
+      const char ch = text[offset++];
+      if (!escaped && ch == quote) {
+        break;
+      }
+      escaped = !escaped && ch == '\\';
+    }
+    return offset;
+  }
+  const auto end =
+      text.find_first_of(header ? "\r\n" : " \t\r\n&;,\"'", offset);
+  return end == std::string_view::npos ? text.size() : end;
+}
+
 bool IsSchemeChar(char ch) {
   return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
          (ch >= '0' && ch <= '9') || ch == '+' || ch == '-' || ch == '.';
@@ -288,6 +309,10 @@ std::string UrlRedactor::RedactSecretPairs(std::string_view text) const {
       continue;
     }
     auto key_end = separator;
+    while (key_end > 0 &&
+           (text[key_end - 1] == ' ' || text[key_end - 1] == '\t')) {
+      --key_end;
+    }
     if (key_end > 0 &&
         (text[key_end - 1] == '"' || text[key_end - 1] == '\'')) {
       --key_end;
@@ -305,11 +330,7 @@ std::string UrlRedactor::RedactSecretPairs(std::string_view text) const {
            (text[offset] == ' ' || text[offset] == '\t')) {
       result += text[offset++];
     }
-    auto value_end =
-        text.find_first_of(header ? "\r\n" : " \t\r\n&;,\"'", offset);
-    if (value_end == std::string_view::npos) {
-      value_end = text.size();
-    }
+    const auto value_end = SecretValueEnd(text, offset, header);
     result += "[redacted]";
     offset = value_end;
   }
