@@ -502,9 +502,10 @@ Ads will receive their own opt-in option when that module arrives.
 their media ([conformance assets](test/conformance/README.md#ctest-labels)).
 `ALUMBRA_FUZZING` defaults to `OFF`; it requires tests, `ALUMBRA_SANITIZER=address`
 and upstream Clang, and adds the libFuzzer executables and `fuzz_smoke.*` tests.
-`ALUMBRA_FUZZ_RUNS`, `ALUMBRA_FUZZ_SEED`, `ALUMBRA_FUZZ_RSS_LIMIT_MB` and
-`ALUMBRA_FUZZ_TIMEOUT` hold the smoke budget, and `ALUMBRA_FUZZ_CANARIES`
-(default `OFF`) adds the deliberately failing fuzz canaries CI checks.
+`ALUMBRA_FUZZ_RUNS`, `ALUMBRA_FUZZ_SEED`, `ALUMBRA_FUZZ_RSS_LIMIT_MB`,
+`ALUMBRA_FUZZ_TIMEOUT` and `ALUMBRA_FUZZ_MAX_TOTAL_TIME` hold the smoke budget,
+and `ALUMBRA_FUZZ_CANARIES` (default `OFF`) adds the deliberately failing fuzz
+canaries CI checks.
 These are build switches, not runtime settings.
 
 For a manual build without the presets, Abseil must be findable, because
