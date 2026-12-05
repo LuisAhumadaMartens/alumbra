@@ -37,12 +37,17 @@ class CodeqlWorkflowTest(unittest.TestCase):
 
     def test_runs_on_pull_requests_main_schedule_and_demand(self):
         triggers = self.workflow["on"]
-        self.assertIn("pull_request", triggers)
+        self.assertCountEqual(triggers["pull_request"]["types"],
+                              ["opened", "synchronize", "reopened", "labeled"])
         self.assertNotIn("pull_request_target", triggers)
         self.assertEqual(triggers["push"], {"branches": ["main"]})
         self.assertEqual(len(triggers["schedule"]), 1)
         self.assertEqual(len(triggers["schedule"][0]["cron"].split()), 5)
         self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(self.workflow["concurrency"]["group"],
+                         "codeql-${{ github.event.pull_request.number && "
+                         "format('pr-{0}', github.event.pull_request.number) || "
+                         "github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}")
         self.assertEqual(self.workflow["concurrency"]["cancel-in-progress"],
                          "${{ github.event_name == 'pull_request' }}")
 
@@ -137,12 +142,14 @@ class CodeqlWorkflowTest(unittest.TestCase):
         self.assertIn('"$CXX" --version', recorded)
         self.assertIn("| cut -c1-16)", recorded)
 
-    def test_pull_requests_skip_cxx_only_for_documentation(self):
+    def test_pull_requests_require_full_ci_and_cxx_changes_for_analysis(self):
         job = self.jobs["cxx"]
         self.assertEqual(job["needs"], "changes")
         self.assertEqual(
             job["if"],
-            "github.event_name != 'pull_request' || needs.changes.outputs.cxx == 'true'")
+            "github.event_name != 'pull_request' || "
+            "(contains(github.event.pull_request.labels.*.name, 'full-ci') && "
+            "needs.changes.outputs.cxx == 'true')")
         self.assertNotIn("if", self.jobs["workflows"])
         self.assertNotIn("if", self.jobs["changes"])
         classify = step_named(self.jobs["changes"], "Classify changed paths")

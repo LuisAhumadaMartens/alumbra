@@ -79,7 +79,14 @@ class ClassifyChangesTest(unittest.TestCase):
                         paths = self.compare(head, event)
                         self.assertIn(source, paths)
                         self.assertIn(destination, paths)
-                        self.assertEqual(self.output(), CODE)
+                        self.assertEqual(self.output(), CODE if event == "pull_request" else FULL)
+
+    def test_main_push_selects_every_job_even_for_documentation(self):
+        self.write("README.md")
+        self.compare(self.commit(), "push")
+        self.assertEqual(self.decisions(), dict.fromkeys(
+            ("cxx", "wasm", "tokens", "cpp_reference", "site", "av_sync"), "true"))
+        self.assertEqual(classify_changes.changed_markdown(), ["README.md"])
 
     def test_literal_unicode_and_newline_documentation_paths(self):
         names = [
@@ -319,7 +326,7 @@ class ClassifyChangesTest(unittest.TestCase):
             self.assertIsNone(self.compare("invalid-revision"))
         self.assertIn("invalid-revision", errors.getvalue())
         self.assertEqual(self.output(), FULL)
-        for event in ("workflow_dispatch", "push", ""):
+        for event in ("workflow_dispatch", "schedule", "push", ""):
             with self.subTest(event=event):
                 os.environ.update(EVENT=event, BEFORE=classify_changes.ZERO_SHA)
                 self.assertIsNone(classify_changes.changed_files())
