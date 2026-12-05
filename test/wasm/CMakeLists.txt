@@ -35,6 +35,10 @@ lux_add_test(NAME web_fetch_transport_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/fetch_transport.test.mjs"
   LABELS unit)
+lux_add_test(NAME web_source_buffer_queue_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
+    "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
+  LABELS unit)
 add_executable(web_fetch_http_bridge fetch_http_bridge.cc)
 target_link_libraries(web_fetch_http_bridge PRIVATE penumbra::web_http)
 target_compile_options(web_fetch_http_bridge PRIVATE -fno-exceptions)
