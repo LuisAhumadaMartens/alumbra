@@ -2,6 +2,10 @@ name: Pages
 
 on:
   workflow_call:
+    inputs:
+      include-cpp-reference:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       external-links:
@@ -24,6 +28,7 @@ jobs:
       base: ${{ steps.assemble.outputs.base }}
     env:
       ASTRO_TELEMETRY_DISABLED: "1"
+      INCLUDE_CPP_REFERENCE: ${{ github.event_name != 'pull_request' || inputs.include-cpp-reference }}
     defaults:
       run:
         working-directory: tools/site
@@ -63,16 +68,23 @@ jobs:
             exit 1
           fi
       - name: Install pinned Doxygen
+        if: env.INCLUDE_CPP_REFERENCE == 'true'
         working-directory: .
         run: |
           doxygen="$(python3 tools/cpp-reference/doxygen.py --install-dir "$RUNNER_TEMP/doxygen")"
           echo "DOXYGEN=$doxygen" >> "$GITHUB_ENV"
       - name: Build the C++ API reference
+        if: env.INCLUDE_CPP_REFERENCE == 'true'
         working-directory: .
         run: python3 tools/cpp-reference/build_reference.py --output "$RUNNER_TEMP/api/cpp"
       - name: Assemble the Pages artefact
         id: assemble
-        run: node scripts/assemble.mjs --output "$RUNNER_TEMP/pages" --subtree "api/cpp=$RUNNER_TEMP/api/cpp" >> "$GITHUB_OUTPUT"
+        run: |
+          args=(--output "$RUNNER_TEMP/pages")
+          if [[ "$INCLUDE_CPP_REFERENCE" == "true" ]]; then
+            args+=(--subtree "api/cpp=$RUNNER_TEMP/api/cpp")
+          fi
+          node scripts/assemble.mjs "${args[@]}" >> "$GITHUB_OUTPUT"
       - name: Install lychee
         env:
           LYCHEE_VERSION: 0.24.2
