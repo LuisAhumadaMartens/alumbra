@@ -5,7 +5,7 @@ set_target_properties(umbra_caption_layout PROPERTIES
 target_include_directories(umbra_caption_layout PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
 lux_target_options(umbra_caption_layout)
-target_compile_options(umbra_caption_layout PRIVATE -fno-exceptions)
+lux_disable_exceptions(umbra_caption_layout)
 install(TARGETS umbra_caption_layout EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
