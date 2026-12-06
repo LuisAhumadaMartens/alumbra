@@ -327,6 +327,37 @@ class MachineTest : public ::testing::Test {
   bool allow_playback_ = true;
 };
 
+class RejectingControlRunner final : public penumbra::ControlTaskRunner {
+ public:
+  explicit RejectingControlRunner(
+      std::shared_ptr<penumbra::ControlTaskRunner> delegate)
+      : delegate_(std::move(delegate)) {}
+
+  absl::Status PostTask([[maybe_unused]] Task task,
+                        [[maybe_unused]] absl::Duration delay) override {
+    return absl::UnavailableError("control runner rejected task");
+  }
+
+  [[nodiscard]] bool RunsTasksInCurrentSequence() const override {
+    return delegate_->RunsTasksInCurrentSequence();
+  }
+
+ private:
+  std::shared_ptr<penumbra::ControlTaskRunner> delegate_;
+};
+
+TEST_F(MachineTest, NoSourceResetPostFailureReportsAnError) {
+  Do([this] {
+    machine_ = std::make_unique<PlaybackStateMachine>(
+        port_, std::make_shared<RejectingControlRunner>(control_), config_);
+    machine_->Load(nullptr);
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
+  EXPECT_EQ(Pull(), Names({"error"}));
+}
+
 TEST_F(MachineTest, LoadStartsResourceSelection) {
   Create();
   Load();
