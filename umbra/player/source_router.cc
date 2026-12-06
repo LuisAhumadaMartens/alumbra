@@ -564,6 +564,11 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       const std::string_view text(reinterpret_cast<const char*>(result->data()),
                                   result->size());
+      std::string manifest_url = resolved_.url.ToString();
+      if (manifest_type_ == source::SourceType::kDash &&
+          !data_source_->Info().final_url.empty()) {
+        manifest_url = data_source_->Info().final_url;
+      }
       absl::StatusOr<manifest::Presentation> presentation =
           manifest_type_ == source::SourceType::kHls
               ? manifest::ParseHlsPlaylist(
@@ -572,7 +577,7 @@ class RoutedSource final : public pipeline::SampleSource {
                            .imported_variables = {},
                            .strict = false,
                            .warning_sink = {}})
-              : manifest::ParseDashMpd(text);
+              : manifest::ParseDashMpd(text, manifest_url);
       if (!presentation.ok()) {
         Fail(presentation.status());
         return;
@@ -582,7 +587,7 @@ class RoutedSource final : public pipeline::SampleSource {
       AddManifestTextTracks(*presentation);
       config.presentation =
           std::make_shared<manifest::Presentation>(std::move(*presentation));
-      config.manifest_url = resolved_.url.ToString();
+      config.manifest_url = std::move(manifest_url);
       config.initial_audio_track = initial_audio_track_;
       config.transport = transport_;
       config.runner = runner_;

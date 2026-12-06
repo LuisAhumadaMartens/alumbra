@@ -404,7 +404,7 @@ TEST(HlsParserTest, KeepsRangesKeysGapsAndOnlyInterstitialDateRanges) {
   const SegmentIndex& index = *track.segments.Index();
   const Segment segment = index.At(0);
   EXPECT_TRUE(segment.gap);
-  EXPECT_EQ(segment.bitrate_kbps, 750);
+  EXPECT_EQ(segment.bitrate_kbps, std::nullopt);
   ASSERT_TRUE(segment.byte_range.has_value());
   EXPECT_EQ(segment.byte_range->offset, 12);
   EXPECT_EQ(segment.byte_range->length, 20);
@@ -876,6 +876,40 @@ TEST(HlsParserTest, RejectsInvalidImplicitAndOverflowingPartRanges) {
     EXPECT_EQ(parsed.status().code(), absl::StatusCode::kInvalidArgument)
         << parts;
   }
+}
+
+TEST(HlsParserTest, ParsesLegacyProgrammeId) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PROGRAM-ID:42\n"
+      "#EXTINF:1,\nfirst.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  EXPECT_EQ(parsed->hls->program_id, 42);
+  const auto invalid = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PROGRAM-ID:invalid\n"
+      "#EXTINF:1,\nfirst.ts\n");
+  EXPECT_FALSE(invalid.ok());
+}
+
+TEST(HlsParserTest, PersistsBitrateUntilNextTag) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:1,\nfirst.ts\n"
+      "#EXT-X-BITRATE:750\n#EXTINF:1,\nsecond.ts\n"
+      "#EXTINF:1,\nthird.ts\n"
+      "#EXT-X-BYTERANGE:10@0\n#EXTINF:1,\nranged.ts\n"
+      "#EXTINF:1,\nnext.ts\n"
+      "#EXT-X-BITRATE:900\n#EXTINF:1,\nlast.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).bitrate_kbps, std::nullopt);
+  EXPECT_EQ(index->At(1).bitrate_kbps, 750);
+  EXPECT_EQ(index->At(2).bitrate_kbps, 750);
+  EXPECT_EQ(index->At(3).bitrate_kbps, std::nullopt);
+  EXPECT_EQ(index->At(4).bitrate_kbps, 750);
+  EXPECT_EQ(index->At(5).bitrate_kbps, 900);
 }
 
 TEST(HlsParserTest, MasterPresentationTypeFollowsLoadedMediaPlaylists) {

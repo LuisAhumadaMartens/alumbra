@@ -38,6 +38,7 @@
 #include "umbra/manifest/url_template.h"
 #include "umbra/manifest/validate.h"
 #include "umbra/observability/log.h"
+#include "umbra/source/url.h"
 
 namespace umbra::manifest {
 namespace {
@@ -434,8 +435,9 @@ std::vector<const Node*> Children(const Node& node, std::string_view name) {
   return result;
 }
 
-std::vector<std::string> ResolveBaseUrls(
-    const Node& node, const std::vector<std::string>& parents);
+absl::StatusOr<std::vector<std::string>> ResolveBaseUrls(
+    const Node& node, const std::vector<std::string>& parents,
+    std::string_view manifest_url);
 
 std::string NormalizeUriPath(std::string_view prefix, std::size_t path_start,
                              bool leading_slash, bool trailing_slash) {
@@ -503,7 +505,23 @@ void AddReferenceToPrefix(std::string& prefix, std::string_view reference,
   prefix.resize(slash == std::string::npos ? 0 : slash + 1);
 }
 
-std::string ResolveUri(std::string_view base, std::string_view reference) {
+bool IsAbsoluteUriReference(std::string_view reference) {
+  const auto parsed = source::UrlReference::Parse(reference);
+  return parsed.ok() && parsed->is_absolute();
+}
+
+absl::StatusOr<std::string> ResolveUri(std::string_view base,
+                                       std::string_view reference) {
+  if (IsAbsoluteUriReference(reference)) {
+    return std::string(reference);
+  }
+  if (base.find("://") != std::string_view::npos) {
+    const auto resolved = source::ResolveReference(base, reference);
+    if (!resolved.ok()) {
+      return InvalidManifest("invalid URL reference");
+    }
+    return resolved->ToString();
+  }
   if (reference.empty()) {
     return std::string(base);
   }
@@ -539,8 +557,9 @@ std::string ResolveUri(std::string_view base, std::string_view reference) {
                           prefix.back() == '/');
 }
 
-std::vector<std::string> ResolveBaseUrls(
-    const Node& node, const std::vector<std::string>& parents) {
+absl::StatusOr<std::vector<std::string>> ResolveBaseUrls(
+    const Node& node, const std::vector<std::string>& parents,
+    std::string_view manifest_url) {
   const std::vector<const Node*> declarations = Children(node, "BaseURL");
   std::vector<std::string> bases =
       parents.empty() ? std::vector<std::string>{""} : parents;
@@ -550,7 +569,12 @@ std::vector<std::string> ResolveBaseUrls(
   std::vector<std::string> resolved;
   for (const std::string& parent : bases) {
     for (const Node* declaration : declarations) {
-      resolved.push_back(ResolveUri(parent, declaration->text));
+      const std::string_view base = parent.empty() ? manifest_url : parent;
+      auto resolved_url = ResolveUri(base, declaration->text);
+      if (!resolved_url.ok()) {
+        return resolved_url.status();
+      }
+      resolved.push_back(std::move(*resolved_url));
     }
   }
   return resolved;
@@ -1583,7 +1607,11 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
     return InvalidManifest("invalid SegmentTemplate timescale or startNumber");
   }
   TemplateSegmentIndexParameters parameters;
-  parameters.media_template = ResolveUri(base_url, *media);
+  auto media_template = ResolveUri(base_url, *media);
+  if (!media_template.ok()) {
+    return media_template.status();
+  }
+  parameters.media_template = std::move(*media_template);
   parameters.representation_id = std::string(representation_id);
   parameters.bandwidth = bandwidth;
   parameters.first_sequence_number = sequence;
@@ -1660,18 +1688,25 @@ absl::Status ReadTemplateInitialization(
     TemplateValues values;
     values.representation_id = parameters.representation_id;
     values.bandwidth = parameters.bandwidth;
-    parameters.init_section =
-        InitSection{.uri = ResolveUri(base_url, parsed->Expand(values)),
-                    .byte_range = std::nullopt,
-                    .key_index = std::nullopt};
+    const std::string source = parsed->Expand(values);
+    auto uri = ResolveUri(base_url, source);
+    if (!uri.ok()) {
+      return uri.status();
+    }
+    parameters.init_section = InitSection{.uri = std::move(*uri),
+                                          .byte_range = std::nullopt,
+                                          .key_index = std::nullopt};
   } else if (const Node* initialization =
                  Child(segment_template, "Initialization")) {
     const std::string* source = Attribute(*initialization, "sourceURL");
     if (source != nullptr) {
-      parameters.init_section =
-          InitSection{.uri = ResolveUri(base_url, *source),
-                      .byte_range = std::nullopt,
-                      .key_index = std::nullopt};
+      auto uri = ResolveUri(base_url, *source);
+      if (!uri.ok()) {
+        return uri.status();
+      }
+      parameters.init_section = InitSection{.uri = std::move(*uri),
+                                            .byte_range = std::nullopt,
+                                            .key_index = std::nullopt};
     }
   }
   return absl::OkStatus();
@@ -1729,6 +1764,36 @@ absl::Status ReadTemplateRuns(
 
 std::optional<ByteRange> ParseByteRange(std::string_view text);
 
+absl::Status ReadSegmentBaseInitialization(const Node& segment_base,
+                                           std::string_view base_url,
+                                           IndexLocation& location) {
+  const Node* initialization = Child(segment_base, "Initialization");
+  if (initialization == nullptr) {
+    return absl::OkStatus();
+  }
+  const std::string* source = Attribute(*initialization, "sourceURL");
+  const std::string* range = Attribute(*initialization, "range");
+  std::optional<ByteRange> byte_range;
+  if (range != nullptr) {
+    byte_range = ParseByteRange(*range);
+    if (!byte_range.has_value()) {
+      return InvalidManifest("invalid SegmentBase initialization range");
+    }
+  }
+  std::string init_uri(base_url);
+  if (source != nullptr) {
+    auto uri = ResolveUri(base_url, *source);
+    if (!uri.ok()) {
+      return uri.status();
+    }
+    init_uri = std::move(*uri);
+  }
+  location.init_section = InitSection{.uri = std::move(init_uri),
+                                      .byte_range = byte_range,
+                                      .key_index = std::nullopt};
+  return absl::OkStatus();
+}
+
 absl::StatusOr<SegmentIndexProvider> ParseSegmentBase(
     const Node& mpd, const Node& period, const Node& adaptation,
     const Node& representation, std::string_view base_url,
@@ -1765,21 +1830,10 @@ absl::StatusOr<SegmentIndexProvider> ParseSegmentBase(
     }
     location.presentation_time_offset = static_cast<std::uint64_t>(*parsed);
   }
-  if (const Node* initialization = Child(*segment_base, "Initialization")) {
-    const std::string* source = Attribute(*initialization, "sourceURL");
-    const std::string* range = Attribute(*initialization, "range");
-    std::optional<ByteRange> byte_range;
-    if (range != nullptr) {
-      byte_range = ParseByteRange(*range);
-      if (!byte_range.has_value()) {
-        return InvalidManifest("invalid SegmentBase initialization range");
-      }
-    }
-    location.init_section =
-        InitSection{.uri = source == nullptr ? std::string(base_url)
-                                             : ResolveUri(base_url, *source),
-                    .byte_range = byte_range,
-                    .key_index = std::nullopt};
+  if (absl::Status status =
+          ReadSegmentBaseInitialization(*segment_base, base_url, location);
+      !status.ok()) {
+    return status;
   }
   const std::string* index_range = Attribute(*segment_base, "indexRange");
   if (index_range == nullptr) {
@@ -1845,10 +1899,13 @@ absl::Status ReadListInitialization(
   if (range != nullptr && !byte_range.has_value()) {
     return InvalidManifest("invalid initialization range");
   }
-  parameters.init_sections.push_back(
-      InitSection{.uri = ResolveUri(base_urls.front(), *source),
-                  .byte_range = byte_range,
-                  .key_index = std::nullopt});
+  auto uri = ResolveUri(base_urls.front(), *source);
+  if (!uri.ok()) {
+    return uri.status();
+  }
+  parameters.init_sections.push_back(InitSection{.uri = std::move(*uri),
+                                                 .byte_range = byte_range,
+                                                 .key_index = std::nullopt});
   return absl::OkStatus();
 }
 
@@ -1924,12 +1981,16 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
   if (__builtin_add_overflow(sequence, std::int64_t{1}, &next_sequence)) {
     return InvalidManifest("SegmentList sequence number overflows");
   }
+  auto uri = ResolveUri(base_urls.front(), *media);
+  if (!uri.ok()) {
+    return uri.status();
+  }
   parameters.segments.push_back(Segment{
       .sequence_number = sequence,
       .start =
           period_start + penumbra::TimeDelta::FromMicroseconds(*start_micros),
       .duration = penumbra::TimeDelta::FromMicroseconds(*duration_micros),
-      .uri = ResolveUri(base_urls.front(), *media),
+      .uri = std::move(*uri),
       .byte_range = byte_range,
       .init_index = std::nullopt,
       .key_index = std::nullopt,
@@ -2072,6 +2133,7 @@ struct RootMetadata {
   std::optional<absl::Time> publish_time;
   std::optional<penumbra::TimeDelta> duration;
   std::vector<std::string> base_urls;
+  std::string manifest_url;
 };
 
 void ReadProfiles(const Node& root, DashPresentationExtension& extension);
@@ -2084,7 +2146,8 @@ absl::Status ReadTrackMetadata(const Node& adaptation,
                                DashTrackExtension& extension, Track& track);
 
 absl::StatusOr<RootMetadata> ReadRootMetadata(const Node& root,
-                                              Presentation& presentation) {
+                                              Presentation& presentation,
+                                              std::string_view manifest_url) {
   RootMetadata metadata;
   auto availability = DateTimeAttribute(root, "availabilityStartTime");
   if (!availability.ok()) {
@@ -2100,6 +2163,9 @@ absl::StatusOr<RootMetadata> ReadRootMetadata(const Node& root,
   presentation.type = type != nullptr && *type == "dynamic"
                           ? PresentationType::kDynamic
                           : PresentationType::kStatic;
+  if (presentation.type == PresentationType::kStatic) {
+    metadata.manifest_url = manifest_url;
+  }
   auto duration =
       DurationAttribute(root, "mediaPresentationDuration", metadata.anchor);
   if (!duration.ok()) {
@@ -2125,7 +2191,11 @@ absl::StatusOr<RootMetadata> ReadRootMetadata(const Node& root,
   ReadRootLocations(root, extension);
   ReadUtcTimings(root, extension);
   presentation.dash_extension = std::move(extension);
-  metadata.base_urls = ResolveBaseUrls(root, {});
+  auto base_urls = ResolveBaseUrls(root, {}, metadata.manifest_url);
+  if (!base_urls.ok()) {
+    return base_urls.status();
+  }
+  metadata.base_urls = std::move(*base_urls);
   return metadata;
 }
 
@@ -2216,7 +2286,8 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     const Node& mpd_node, const Node& period_node, const Node& adaptation_node,
     const Node& representation_node, const Period& period,
     const std::optional<penumbra::TimeDelta>& period_duration,
-    const std::vector<std::string>& adaptation_bases, SwitchingSet& set) {
+    const std::vector<std::string>& adaptation_bases,
+    std::string_view manifest_url, SwitchingSet& set) {
   if (HasUnknownEssentialProperty(representation_node)) {
     LUX_LOG(kManifest, kWarning)
         << "DASH Representation excluded for unknown EssentialProperty";
@@ -2227,15 +2298,18 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
   if (adaptation_id == nullptr || representation_id == nullptr) {
     return InvalidManifest("Representation requires id");
   }
-  const std::vector<std::string> bases =
-      ResolveBaseUrls(representation_node, adaptation_bases);
+  auto bases =
+      ResolveBaseUrls(representation_node, adaptation_bases, manifest_url);
+  if (!bases.ok()) {
+    return bases.status();
+  }
   Track track;
   track.id = DashTrackId(*adaptation_id, *representation_id);
   track.bandwidth_bps =
       Integer(representation_node, "bandwidth")
           .value_or(Integer(adaptation_node, "bandwidth").value_or(0));
   DashTrackExtension extension;
-  extension.base_urls = bases;
+  extension.base_urls = *bases;
   ReadTrackFormat(adaptation_node, representation_node, set, track);
   ReadRepresentationDescriptors(representation_node, extension);
   const auto segment_template = InheritedSegmentElement(
@@ -2272,7 +2346,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
   }
   track.timeline.presentation_origin = period.start;
   auto segments = ParseRepresentationIndex(
-      mpd_node, period_node, adaptation_node, representation_node, bases,
+      mpd_node, period_node, adaptation_node, representation_node, *bases,
       period, period_duration, *representation_id,
       track.bandwidth_bps.value_or(0), track.timeline);
   if (!segments.ok()) {
@@ -2328,7 +2402,8 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
     const Node& mpd_node, const Node& period_node, const Node& adaptation_node,
     const Period& period,
     const std::optional<penumbra::TimeDelta>& period_duration,
-    const std::vector<std::string>& period_bases) {
+    const std::vector<std::string>& period_bases,
+    std::string_view manifest_url) {
   if (HasUnknownEssentialProperty(adaptation_node)) {
     LUX_LOG(kManifest, kWarning)
         << "DASH AdaptationSet excluded for unknown EssentialProperty";
@@ -2338,8 +2413,10 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
   if (id == nullptr) {
     return InvalidManifest("AdaptationSet requires id");
   }
-  const std::vector<std::string> bases =
-      ResolveBaseUrls(adaptation_node, period_bases);
+  auto bases = ResolveBaseUrls(adaptation_node, period_bases, manifest_url);
+  if (!bases.ok()) {
+    return bases.status();
+  }
   SwitchingSet set;
   set.id = DashSwitchingSetId(*id);
   set.type = ParseStreamType(adaptation_node);
@@ -2355,7 +2432,7 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
        Children(adaptation_node, "Representation")) {
     auto track = ParseRepresentation(mpd_node, period_node, adaptation_node,
                                      *representation, period, period_duration,
-                                     bases, set);
+                                     *bases, manifest_url, set);
     if (!track.ok()) {
       return track.status();
     }
@@ -2373,7 +2450,7 @@ absl::StatusOr<Period> ParsePeriod(
     const Node& mpd_node, const Node& period_node, std::size_t period_index,
     penumbra::TimeDelta period_start,
     std::optional<penumbra::TimeDelta> period_duration,
-    const std::vector<std::string>& root_bases,
+    const std::vector<std::string>& root_bases, std::string_view manifest_url,
     const std::optional<absl::Time>& anchor,
     const std::optional<absl::Time>& publish_time, bool is_last_period,
     Presentation& presentation) {
@@ -2394,11 +2471,13 @@ absl::StatusOr<Period> ParsePeriod(
     index_duration = penumbra::TimeDelta::FromMicroseconds(elapsed);
   }
   period.duration = model_duration.value_or(penumbra::TimeDelta::Unknown());
-  const std::vector<std::string> bases =
-      ResolveBaseUrls(period_node, root_bases);
+  auto bases = ResolveBaseUrls(period_node, root_bases, manifest_url);
+  if (!bases.ok()) {
+    return bases.status();
+  }
   for (const Node* adaptation : Children(period_node, "AdaptationSet")) {
     auto set = ParseAdaptationSet(mpd_node, period_node, *adaptation, period,
-                                  index_duration, bases);
+                                  index_duration, *bases, manifest_url);
     if (!set.ok()) {
       return set.status();
     }
@@ -2483,10 +2562,10 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
     if (!period_end.ok()) {
       return period_end.status();
     }
-    auto period =
-        ParsePeriod(root, *periods[i], i, period_start, period_duration,
-                    metadata.base_urls, metadata.anchor, metadata.publish_time,
-                    i + 1 == periods.size(), presentation);
+    auto period = ParsePeriod(
+        root, *periods[i], i, period_start, period_duration, metadata.base_urls,
+        metadata.manifest_url, metadata.anchor, metadata.publish_time,
+        i + 1 == periods.size(), presentation);
     if (!period.ok()) {
       return period.status();
     }
@@ -2537,6 +2616,12 @@ absl::Status ReadLiveInfo(const Node& root, const RootMetadata& metadata,
 
 absl::StatusOr<Presentation> ParseDashMpd(std::string_view xml,
                                           std::size_t max_bytes) {
+  return ParseDashMpd(xml, {}, max_bytes);
+}
+
+absl::StatusOr<Presentation> ParseDashMpd(std::string_view xml,
+                                          std::string_view manifest_url,
+                                          std::size_t max_bytes) {
   if (xml.size() > max_bytes) {
     return InvalidManifest("MPD exceeds configured byte limit");
   }
@@ -2550,7 +2635,7 @@ absl::StatusOr<Presentation> ParseDashMpd(std::string_view xml,
   }
   Presentation presentation;
   presentation.protocol = Protocol::kDash;
-  auto metadata = ReadRootMetadata(*root, presentation);
+  auto metadata = ReadRootMetadata(*root, presentation, manifest_url);
   if (!metadata.ok()) {
     return metadata.status();
   }
