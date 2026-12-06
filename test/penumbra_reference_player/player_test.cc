@@ -106,6 +106,10 @@ class SyntheticDecoder final : public Decoder {
     if (!granted_) {
       return absl::FailedPreconditionError("missing grant");
     }
+    if (stream_.info.type() != StreamType::kVideo) {
+      return absl::UnimplementedError(
+          "synthetic audio decoding is unavailable");
+    }
     granted_ = false;
     for (const auto& sample : samples) {
       const auto time = ToMediaTime(sample.pts, Rounding::kNearest);
