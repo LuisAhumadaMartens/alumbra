@@ -31,6 +31,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
@@ -412,6 +413,72 @@ std::vector<uint8_t> ReadFixture(const std::string& name) {
           std::istreambuf_iterator<char>()};
 }
 
+class OpenFailureSink final : public RecordingSink {
+ public:
+  void OnOpenFailed(base::ErrorDetail value) override {
+    RecordingSink::OnOpenFailed(std::move(value));
+    ++failure_count;
+    if (close != nullptr) {
+      close();
+    }
+  }
+  void OnSourceError(base::ErrorDetail value) override {
+    RecordingSink::OnSourceError(std::move(value));
+    ++source_error_count;
+  }
+  size_t failure_count = 0;
+  size_t source_error_count = 0;
+  std::function<void()> close;
+};
+
+TEST(AdaptiveSourceTest, FetcherCreationFailureNotifiesSinkOnce) {
+  for (const int mode : {0, 1, 2}) {
+    for (const bool close_on_failure : {false, true}) {
+      SCOPED_TRACE(mode);
+      SCOPED_TRACE(close_on_failure);
+      base::TestTaskEnvironment environment;
+      AdaptiveSourceConfig config = MakeConfig(environment);
+      auto presentation =
+          std::make_shared<manifest::Presentation>(*config.presentation);
+      if (mode == 1) {
+        presentation->protocol = manifest::Protocol::kHls;
+      } else if (mode == 2) {
+        presentation->type = manifest::PresentationType::kDynamic;
+        presentation->duration = penumbra::TimeDelta::Unknown();
+        manifest::LiveInfo live;
+        live.availability_start_time = absl::UnixEpoch();
+        live.window_start = penumbra::MediaTime::Zero();
+        live.window_end = penumbra::MediaTime::FromSeconds(12);
+        live.time_shift_depth = penumbra::TimeDelta::FromSeconds(10);
+        live.suggested_presentation_delay = penumbra::TimeDelta::FromSeconds(2);
+        live.target_segment_duration = penumbra::TimeDelta::FromSeconds(4);
+        presentation->live = live;
+        config.wall_clock = [] {
+          return absl::UnixEpoch() + absl::Seconds(10);
+        };
+      }
+      config.presentation = std::move(presentation);
+      config.fetch.max_concurrent_requests = 0;
+      const auto runner = config.runner;
+      auto created = AdaptiveSource::Create(std::move(config));
+      ASSERT_TRUE(created.ok()) << created.status();
+      auto source = std::move(*created);
+      auto sink = std::make_shared<OpenFailureSink>();
+      if (close_on_failure) {
+        sink->close = [&source] { source->Close(); };
+      }
+      runner->PostTask([&source, sink] { source->Open(sink); });
+      environment.RunUntilIdle();
+      EXPECT_FALSE(sink->opened);
+      EXPECT_EQ(sink->failure_count, 1U);
+      EXPECT_EQ(sink->source_error_count, 0U);
+      ASSERT_TRUE(sink->error.has_value());
+      EXPECT_EQ(sink->error->code, base::ErrorCode::kManifestInvalid);
+      EXPECT_EQ(sink->error->context.at("status"), "INVALID_ARGUMENT");
+    }
+  }
+}
+
 TEST(AdaptiveSourceTest, HlsLiveSourceExposesFetchedSamplesAndSeekableRange) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
@@ -558,6 +625,39 @@ TEST(AdaptiveSourceTest, DashWithoutBaseUrlResolvesAgainstManifest) {
     EXPECT_EQ(requests[1].url, "https://cdn.example/path/1.m4s");
     EXPECT_FALSE(sink->error.has_value());
   }
+}
+
+TEST(AdaptiveSourceTest, RelativeDashBaseUrlResolvesFetchedSegments) {
+  constexpr auto kMpd =
+      "<MPD type='static' mediaPresentationDuration='PT4S'>"
+      "<BaseURL>../assets/</BaseURL>"
+      "<Period id='p' duration='PT4S'><AdaptationSet id='v' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='1000'>"
+      "<SegmentTemplate initialization='init.mp4' media='$Number$.m4s' "
+      "duration='4'/></Representation></AdaptationSet></Period></MPD>";
+  constexpr auto kManifestUrl = "https://cdn.example/path/manifest.mpd";
+  auto parsed = manifest::ParseDashMpd(kMpd, kManifestUrl);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.manifest_url = kManifestUrl;
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  const auto requests = transport->Requests();
+  ASSERT_EQ(requests.size(), 2U);
+  EXPECT_EQ(requests[0].url, "https://cdn.example/assets/init.mp4");
+  EXPECT_EQ(requests[1].url, "https://cdn.example/assets/1.m4s");
+  EXPECT_FALSE(sink->error.has_value());
 }
 
 TEST(AdaptiveSourceTest, CloseDuringDemuxCallbacksIsSafe) {
@@ -820,7 +920,7 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
   manifest::Presentation presentation = *config.presentation;
-  presentation.duration = penumbra::TimeDelta::FromSeconds(12);
+  presentation.duration = penumbra::TimeDelta::FromSeconds(16);
   manifest::Period first;
   first.id = manifest::PeriodId("first");
   first.start = penumbra::MediaTime::Zero();
@@ -872,7 +972,7 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
   manifest::SwitchingSet second_spanish;
   second_spanish.id = manifest::SwitchingSetId("spanish");
   second_spanish.type = penumbra::StreamType::kAudio;
-  second_spanish.language = "es";
+  second_spanish.language = "ES";
   second_spanish.roles = {manifest::Role::kAlternate};
   second_spanish.tracks.push_back(
       MakeTrackAt("audio-es-second", penumbra::StreamType::kAudio, 4,
@@ -891,9 +991,38 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
       MakeTrackAt("video-third", penumbra::StreamType::kVideo, 8,
                   "https://cdn.example/third-video.m4s"));
   third.switching_sets.push_back(manifest::Freeze(std::move(third_video)));
-  presentation.periods = {manifest::Freeze(std::move(first)),
-                          manifest::Freeze(std::move(second)),
-                          manifest::Freeze(std::move(third))};
+  manifest::SwitchingSet third_english;
+  third_english.id = manifest::SwitchingSetId("english-third");
+  third_english.type = penumbra::StreamType::kAudio;
+  third_english.language = "en";
+  third_english.roles = {manifest::Role::kMain};
+  third_english.tracks.push_back(
+      MakeTrackAt("audio-en-third", penumbra::StreamType::kAudio, 8,
+                  "https://cdn.example/third-english.m4s"));
+  manifest::SwitchingSet third_spanish;
+  third_spanish.id = manifest::SwitchingSetId("spanish-third");
+  third_spanish.type = penumbra::StreamType::kAudio;
+  third_spanish.language = "ES";
+  third_spanish.roles = {manifest::Role::kMain};
+  third_spanish.tracks.push_back(
+      MakeTrackAt("audio-es-third", penumbra::StreamType::kAudio, 8,
+                  "https://cdn.example/third-spanish.m4s"));
+  third.switching_sets.push_back(manifest::Freeze(std::move(third_english)));
+  third.switching_sets.push_back(manifest::Freeze(std::move(third_spanish)));
+  manifest::Period fourth;
+  fourth.id = manifest::PeriodId("fourth");
+  fourth.start = penumbra::MediaTime::FromSeconds(12);
+  fourth.duration = penumbra::TimeDelta::FromSeconds(4);
+  manifest::SwitchingSet fourth_video;
+  fourth_video.id = manifest::SwitchingSetId("video");
+  fourth_video.type = penumbra::StreamType::kVideo;
+  fourth_video.tracks.push_back(
+      MakeTrackAt("video-fourth", penumbra::StreamType::kVideo, 12,
+                  "https://cdn.example/fourth-video.m4s"));
+  fourth.switching_sets.push_back(manifest::Freeze(std::move(fourth_video)));
+  presentation.periods = {
+      manifest::Freeze(std::move(first)), manifest::Freeze(std::move(second)),
+      manifest::Freeze(std::move(third)), manifest::Freeze(std::move(fourth))};
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(presentation));
   config.initial_audio_track = manifest::TrackId("audio-es-first");
@@ -925,13 +1054,18 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
       [&source] { source->Seek(2, penumbra::MediaTime::FromSeconds(8)); });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedVideoTrackId(), "video-third");
+  EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-third");
+  runner->PostTask(
+      [&source] { source->Seek(3, penumbra::MediaTime::FromSeconds(12)); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(source->SelectedVideoTrackId(), "video-fourth");
   EXPECT_TRUE(source->SelectedAudioTrackId().empty());
   runner->PostTask(
-      [&source] { source->Seek(3, penumbra::MediaTime::FromSeconds(4)); });
+      [&source] { source->Seek(4, penumbra::MediaTime::FromSeconds(4)); });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-second");
 
-  runner->PostTask([&source] { source->Seek(4, penumbra::MediaTime::Zero()); });
+  runner->PostTask([&source] { source->Seek(5, penumbra::MediaTime::Zero()); });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedVideoTrackId(), "video-first");
   EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-first");
@@ -1456,6 +1590,64 @@ std::string CmcdLiveMpd() {
         </AdaptationSet>
       </Period>
     </MPD>)";
+}
+
+TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {
+  const std::string initial_xml = R"(
+    <MPD type="dynamic" availabilityStartTime="1970-01-01T00:00:00Z"
+         publishTime="1970-01-01T00:00:08Z" minimumUpdatePeriod="PT1S">
+      <Period id="p" start="PT10S">
+        <AdaptationSet id="v" contentType="video" mimeType="video/mp4">
+          <Representation id="r" bandwidth="1000000" codecs="avc1.42E01E">
+            <SegmentTemplate timescale="1" duration="2"
+                initialization="init.mp4" media="$Number$.m4s"/>
+          </Representation>
+        </AdaptationSet>
+      </Period>
+    </MPD>)";
+  std::string refreshed_xml = initial_xml;
+  refreshed_xml.replace(refreshed_xml.find("00:00:08"), 8, "00:00:12");
+  auto parsed = manifest::ParseDashMpd(initial_xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  base::TestTaskEnvironment environment;
+  auto config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.dash_start_delay_ms = 0;
+  config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(12); };
+  auto transport = std::make_shared<RefreshTransport>();
+  ScriptRefreshMedia(*transport);
+  penumbra::test::HttpScript refresh_script;
+  refresh_script.chunks.push_back(
+      {.data = penumbra::SharedBytes::Adopt(
+           std::vector<uint8_t>(refreshed_xml.begin(), refreshed_xml.end())),
+       .arrival_time = absl::ZeroDuration()});
+  ASSERT_TRUE(transport->manifest->SetScript(std::move(refresh_script)).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(sink->error.has_value());
+  EXPECT_TRUE(transport->media->Requests().empty());
+  EXPECT_FALSE(sink->ended);
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->manifest->Requests().size(), 1U);
+  transport->manifest->Pump();
+  environment.RunUntilIdle();
+  for (int i = 0; i < 3; ++i) {
+    transport->init->Pump();
+    transport->media->Pump();
+    environment.RunUntilIdle();
+  }
+  EXPECT_FALSE(sink->error.has_value());
+  EXPECT_TRUE(sink->opened);
+  EXPECT_FALSE(transport->media->Requests().empty());
+  runner->PostTask([&] { source->Close(); });
+  environment.RunUntilIdle();
 }
 
 TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {

@@ -2,9 +2,11 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -142,6 +144,28 @@ class ByteRecorder final : public ByteStreamCallbacks {
   ByteRecord record_;
 };
 
+bool WaitForByteTerminal(ByteRecorder& recorder, PortHarness& harness,
+                         bool stepped) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (true) {
+    const ByteRecord record = recorder.Snapshot();
+    if (!record.events.empty() && (record.events.back() == ByteEvent::kEnd ||
+                                   record.events.back() == ByteEvent::kError)) {
+      return true;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    if (harness.StepByteStream(1) != 0) {
+      continue;
+    }
+    if (stepped || !recorder.WaitForChange(record.events.size(), deadline)) {
+      return false;
+    }
+  }
+}
+
 }
 
 TEST_P(StreamProviderConformance, CatalogueRegistersWithTheSchemeRegistry) {
@@ -176,27 +200,8 @@ TEST_P(StreamProviderConformance, ByteStreamDeliversFixtureInOrder) {
   });
   ASSERT_TRUE(stream.ok()) << stream.status();
   ASSERT_NE(*stream, nullptr);
-  bool ended = false;
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(60);
-  while (true) {
-    const ByteRecord record = recorder->Snapshot();
-    if (!record.events.empty() && (record.events.back() == ByteEvent::kEnd ||
-                                   record.events.back() == ByteEvent::kError)) {
-      ended = true;
-      break;
-    }
-    if (std::chrono::steady_clock::now() >= deadline) {
-      break;
-    }
-    if (Harness().StepByteStream(1) != 0) {
-      continue;
-    }
-    if (Has(Capability::kByteStreamStep) ||
-        !recorder->WaitForChange(record.events.size(), deadline)) {
-      break;
-    }
-  }
+  const bool ended = WaitForByteTerminal(*recorder, Harness(),
+                                         Has(Capability::kByteStreamStep));
   Run([&] { stream->reset(); });
   ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
   const ByteRecord record = recorder->Snapshot();
@@ -215,6 +220,129 @@ TEST_P(StreamProviderConformance, ByteStreamDeliversFixtureInOrder) {
   for (size_t i = 1; i < record.arrivals.size(); ++i) {
     EXPECT_LE(record.arrivals[i - 1], record.arrivals[i]);
   }
+}
+
+TEST_P(StreamProviderConformance, ByteStreamHonoursRanges) {
+  LUX_PORT_REQUIRE(Capability::kByteStreamRangeFixture);
+  absl::StatusOr<ByteStreamFixture> fixture;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    fixture = Harness().LoadByteStreamRangeFixture();
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_GE(fixture->bytes.size(), 4U);
+  ASSERT_TRUE(fixture->seekable);
+  ASSERT_TRUE(registration.ok()) << registration;
+  const size_t colon = fixture->url.find(':');
+  ASSERT_NE(colon, std::string::npos);
+  const auto* entry = registry.Find(fixture->url.substr(0, colon));
+  ASSERT_NE(entry, nullptr);
+  ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
+  ASSERT_NE(entry->byte_stream, nullptr);
+
+  struct RangeCase {
+    const char* name;
+    uint64_t offset;
+    std::optional<uint64_t> length;
+    size_t begin;
+    size_t count;
+  };
+  const size_t size = fixture->bytes.size();
+  const std::vector<RangeCase> cases = {
+      {"prefix", 0, 2, 0, 2},
+      {"bounded", 1, 3, 1, 3},
+      {"open-ended", 2, std::nullopt, 2, size - 2},
+      {"clipped-at-end", size - 2, 5, size - 2, 2},
+      {"at-end", size, std::nullopt, size, 0},
+      {"past-end", size + 1, 2, size, 0},
+      {"zero-length", 1, 0, 1, 0},
+      {"large-range", 1, std::numeric_limits<uint64_t>::max(), 1, size - 1},
+      {"large-offset", std::numeric_limits<uint64_t>::max(), 2, size, 0},
+  };
+  for (const auto& range : cases) {
+    SCOPED_TRACE(range.name);
+    auto recorder = std::make_shared<ByteRecorder>();
+    absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+    Run([&] {
+      ByteStreamRequest request;
+      request.url = fixture->url;
+      request.offset = range.offset;
+      request.length = range.length;
+      stream = entry->byte_stream->Open(std::move(request), recorder);
+    });
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    ASSERT_NE(*stream, nullptr);
+    const bool ended = WaitForByteTerminal(*recorder, Harness(),
+                                           Has(Capability::kByteStreamStep));
+    Harness().StepByteStream(10);
+    Run([&] { stream->reset(); });
+    ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
+    const ByteRecord record = recorder->Snapshot();
+    ASSERT_GE(record.events.size(), 2U);
+    EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
+    EXPECT_EQ(record.events.back(), ByteEvent::kEnd);
+    for (size_t i = 1; i + 1 < record.events.size(); ++i) {
+      EXPECT_EQ(record.events[i], ByteEvent::kData);
+    }
+    ASSERT_TRUE(record.info.has_value());
+    EXPECT_TRUE(record.info->seekable);
+    EXPECT_EQ(record.info->size, size);
+    EXPECT_EQ(record.info->final_url, fixture->url);
+    const auto expected = std::span<const uint8_t>(fixture->bytes)
+                              .subspan(range.begin, range.count);
+    EXPECT_EQ(record.bytes,
+              std::vector<uint8_t>(expected.begin(), expected.end()));
+    EXPECT_FALSE(record.error.has_value());
+    for (size_t i = 1; i < record.arrivals.size(); ++i) {
+      EXPECT_LE(record.arrivals[i - 1], record.arrivals[i]);
+    }
+  }
+}
+
+TEST_P(StreamProviderConformance, ByteStreamReportsMissingFixtureOnce) {
+  LUX_PORT_REQUIRE(Capability::kByteStreamErrorFixture);
+  absl::StatusOr<std::string> url;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    url = Harness().LoadByteStreamErrorFixture();
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(url.ok()) << url.status();
+  ASSERT_TRUE(registration.ok()) << registration;
+  const size_t colon = url->find(':');
+  ASSERT_NE(colon, std::string::npos);
+  const auto* entry = registry.Find(url->substr(0, colon));
+  ASSERT_NE(entry, nullptr);
+  ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
+  ASSERT_NE(entry->byte_stream, nullptr);
+
+  auto recorder = std::make_shared<ByteRecorder>();
+  absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+  Run([&] {
+    ByteStreamRequest request;
+    request.url = *url;
+    stream = entry->byte_stream->Open(std::move(request), recorder);
+  });
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_NE(*stream, nullptr);
+  const bool ended = WaitForByteTerminal(*recorder, Harness(),
+                                         Has(Capability::kByteStreamStep));
+  Harness().StepByteStream(10);
+  Run([&] { stream->reset(); });
+  ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
+  const ByteRecord record = recorder->Snapshot();
+  ASSERT_FALSE(record.events.empty());
+  EXPECT_EQ(record.events.back(), ByteEvent::kError);
+  EXPECT_LE(record.events.size(), 2U);
+  if (record.events.size() == 2) {
+    EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
+  }
+  ASSERT_TRUE(record.error.has_value());
+  EXPECT_EQ(record.error->code(), absl::StatusCode::kNotFound);
+  EXPECT_TRUE(record.bytes.empty());
 }
 
 }

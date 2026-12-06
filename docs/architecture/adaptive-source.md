@@ -17,7 +17,11 @@ budgets and keeps delivery ordered. Its default load policy uses the supplied
 buffer forward goal and audio/video byte limits; an embedder may supply a
 `LoadPolicy` that also accounts for current port budgets and buffered samples.
 When a DASH manifest declares no base URL, relative segment references use the
-manifest URL, including when recovery is enabled.
+manifest URL, including when recovery is enabled. Static DASH manifests resolve
+relative base URLs against the manifest URL before constructing segment indexes.
+Dynamic manifests retain their existing relative URL identities across refreshes
+and redirects. Resolving their base URLs and alternative-base recovery remain
+follow-up work.
 Static presentations report their declared duration. Dynamic presentations
 report an infinite duration.
 
@@ -62,7 +66,8 @@ or at the nearest boundary when requested.
 For DASH, a seek selects tracks from the destination period, preferring the
 selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
-role is unavailable; otherwise the first available set is used. Track lookup
+role is unavailable; language tags are compared case-insensitively in both
+cases. Otherwise the first available set is used. Track lookup
 and refresh remain scoped to the owning period even when representation
 identifiers are reused. Seeking to a gap fails; a missing previously published
 stream ends for that seek. An initial position at the presentation end may
