@@ -1,6 +1,7 @@
 #include "umbra/text/ttml_parser.h"
 
 #include <array>
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -37,9 +38,9 @@ TEST(TtmlParserTest, RejectsInvalidOffsetTimeExpressions) {
                                                           "dur"};
   for (const std::string_view attribute : attributes) {
     for (const std::string_view value : invalid) {
-      const std::string input = "<tt><body><p " + std::string(attribute) +
-                                "='" + std::string(value) +
-                                "'>x</p></body></tt>";
+      const std::string input =
+          "<tt><body><p " + std::string(attribute) + "='" + std::string(value) +
+          (attribute == "begin" ? "' dur='1s" : "") + "'>x</p></body></tt>";
       EXPECT_FALSE(ParseTtml(input).ok()) << attribute << "=" << value;
     }
   }
@@ -48,12 +49,17 @@ TEST(TtmlParserTest, RejectsInvalidOffsetTimeExpressions) {
 TEST(TtmlParserTest, AcceptsDecimalOffsetTimesWithEachMetric) {
   constexpr std::array<std::string_view, 6> valid = {
       "1.25h", "1.25m", "1.25s", "1.25ms", "1.25f", "1.25t"};
-  for (const std::string_view value : valid) {
+  constexpr std::array<double, 6> seconds = {4500.0,        75.0,        1.25,
+                                             1.25 / 1000.0, 1.25 / 30.0, 1.25};
+  for (std::size_t index = 0; index < valid.size(); ++index) {
+    const std::string_view value = valid.at(index);
     const std::string input = "<tt><body><p begin='" + std::string(value) +
                               "' dur='1s'>x</p></body></tt>";
     const auto parsed = ParseTtml(input);
     ASSERT_TRUE(parsed.ok()) << value << ": " << parsed.status();
     ASSERT_EQ(parsed->text_cues.size(), 1U) << value;
+    EXPECT_DOUBLE_EQ(parsed->text_cues[0].start_time, seconds.at(index))
+        << value;
   }
 }
 
