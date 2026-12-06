@@ -1577,10 +1577,12 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   }
   const std::string* mpd_type = Attribute(mpd, "type");
   const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
-  std::optional<penumbra::TimeDelta> run_duration =
-      is_dynamic && model_period.duration.is_finite()
-          ? std::optional<penumbra::TimeDelta>(model_period.duration)
-          : availability_duration;
+  std::optional<penumbra::TimeDelta> run_duration;
+  if (is_dynamic && model_period.duration.is_finite()) {
+    run_duration.emplace(model_period.duration);
+  } else if (availability_duration.has_value()) {
+    run_duration.emplace(*availability_duration);
+  }
   if (is_dynamic && availability_offset != nullptr &&
       *availability_offset == "INF" && !model_period.duration.is_finite() &&
       run_duration.has_value() && run_duration->is_finite() &&
