@@ -1,4 +1,5 @@
 import argparse
+import ast
 import json
 import pathlib
 import re
@@ -17,14 +18,47 @@ TRIPLET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 def yaml_versions(node):
     if isinstance(node, yaml.MappingNode):
         for key, value in node.value:
-            if isinstance(key, yaml.ScalarNode) and VERSION_KEY.fullmatch(key.value):
+            if isinstance(key, yaml.ScalarNode) and (
+                    VERSION_KEY.fullmatch(key.value)
+                    or key.value in ("node-version", "java-version", "EMSDK_MANAGER_COMMIT")):
                 if not isinstance(value, yaml.ScalarNode) or not value.value:
                     raise ValueError(f"unresolved version for {key.value}")
+                if key.value in ("node-version", "java-version") and not re.fullmatch(
+                        r"\d+(?:\.\d+)+(?:\+\d+)?", value.value):
+                    raise ValueError(f"unresolved version for {key.value}")
+                if key.value == "EMSDK_MANAGER_COMMIT" and not re.fullmatch(r"[0-9a-f]{40}", value.value):
+                    raise ValueError("invalid Emscripten SDK manager commit")
                 yield key.value, value.value
             yield from yaml_versions(value)
     elif isinstance(node, yaml.SequenceNode):
         for child in node.value:
             yield from yaml_versions(child)
+
+
+def pinned_tool_inventory(root):
+    doxygen = root / "tools/cpp-reference/doxygen.py"
+    tree = ast.parse(doxygen.read_text(encoding="utf-8"), filename=str(doxygen))
+    values = [
+        node.value.value for node in tree.body
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "VERSION"
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    ]
+    if len(values) != 1 or not re.fullmatch(r"\d+(?:\.\d+)+", values[0]):
+        raise ValueError(f"invalid Doxygen version in {doxygen}")
+    nvmrc = root / "tools/site/.nvmrc"
+    node_version = nvmrc.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"\d+(?:\.\d+)+", node_version):
+        raise ValueError(f"invalid Node.js version in {nvmrc}")
+    return [
+        {"name": "doxygen", "version": values[0], "source": str(doxygen),
+         "license": "NOASSERTION"},
+        {"name": "nodejs", "version": node_version, "source": str(nvmrc),
+         "license": "NOASSERTION"},
+    ]
 
 
 def workflow_inventory(root):
@@ -110,8 +144,10 @@ def installed_inventory(root):
     return list(packages.values())
 
 
-def make_inventory(workflows, emsdk, swift, installed):
+def make_inventory(workflows, emsdk, swift, installed, root=None):
     actions, tools = workflow_inventory(workflows)
+    if root is not None:
+        tools.extend(pinned_tool_inventory(root))
     emsdk_version = emsdk.read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"\d+(?:\.\d+)+", emsdk_version):
         raise ValueError("invalid emsdk version")
@@ -150,6 +186,13 @@ def custom_scan_input(inventory):
     }
     found = set()
     for tool in inventory["tools"]:
+        if tool["name"] == "EMSDK_MANAGER_COMMIT":
+            commit = tool["version"]
+            if not re.fullmatch(r"[0-9a-f]{40}", commit):
+                raise ValueError("invalid Emscripten SDK manager commit")
+            name = "github.com/emscripten-core/emsdk"
+            packages[(name, commit)] = {"package": {"name": name, "commit": commit}}
+            continue
         if tool["name"] not in mappings:
             continue
         name, ecosystem, prefix = mappings[tool["name"]]
@@ -179,7 +222,8 @@ def main():
         args.output.unlink(missing_ok=True)
         if args.custom_output:
             args.custom_output.unlink(missing_ok=True)
-        inventory = make_inventory(args.workflows, args.emsdk, args.swift, args.installed)
+        inventory = make_inventory(args.workflows, args.emsdk, args.swift, args.installed,
+                                   pathlib.Path("."))
         args.output.write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
         if args.custom_output:
             custom = custom_scan_input(inventory)
@@ -187,7 +231,7 @@ def main():
         for scope in inventory["unscanned"]:
             print(f"unscanned: {scope}", file=sys.stderr)
         return 1 if inventory["unscanned"] else 0
-    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError,
+    except (OSError, ValueError, SyntaxError, TypeError, AttributeError, yaml.YAMLError,
             third_party.InventoryError) as error:
         print(f"inventory failed: {error}", file=sys.stderr)
         return 2

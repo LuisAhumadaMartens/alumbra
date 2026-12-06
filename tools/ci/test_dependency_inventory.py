@@ -42,6 +42,39 @@ class DependencyInventoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             dependency_inventory.workflow_inventory(self.workflows)
 
+    def test_pinned_tool_files_require_literal_versions(self):
+        doxygen = self.root / "tools/cpp-reference/doxygen.py"
+        node = self.root / "tools/site/.nvmrc"
+        doxygen.parent.mkdir(parents=True)
+        node.parent.mkdir(parents=True)
+        doxygen.write_text('VERSION = "1.18.0"\n', encoding="utf-8")
+        node.write_text("26.13.0\n", encoding="utf-8")
+        tools = dependency_inventory.pinned_tool_inventory(self.root)
+        self.assertEqual([(t["name"], t["version"]) for t in tools],
+                         [("doxygen", "1.18.0"), ("nodejs", "26.13.0")])
+        doxygen.write_text("VERSION = get_version()\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            dependency_inventory.pinned_tool_inventory(self.root)
+        doxygen.write_text('VERSION = "1.18.0"\n', encoding="utf-8")
+        node.write_text("latest\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            dependency_inventory.pinned_tool_inventory(self.root)
+
+    def test_setup_action_versions_are_inventoried(self):
+        self.workflow.write_text(
+            "jobs:\n  build:\n    steps:\n"
+            "      - uses: actions/setup-node@" + "a" * 40 + "\n"
+            "        with:\n          node-version: 24.22.2\n"
+            "      - uses: actions/setup-java@" + "b" * 40 + "\n"
+            "        with:\n          java-version: 21.0.13+9\n"
+            "      - env:\n          EMSDK_MANAGER_COMMIT: " + "c" * 40 + "\n",
+            encoding="utf-8"
+        )
+        _, tools = dependency_inventory.workflow_inventory(self.workflows)
+        self.assertEqual([(t["name"], t["version"]) for t in tools],
+                         [("node-version", "24.22.2"), ("java-version", "21.0.13+9"),
+                          ("EMSDK_MANAGER_COMMIT", "c" * 40)])
+
     def test_custom_scan_uses_exact_versions_and_deduplicates_actions(self):
         inventory = {
             "actions": [
@@ -51,15 +84,18 @@ class DependencyInventoryTest(unittest.TestCase):
             "tools": [
                 {"name": "TYPOS_VERSION", "version": "1.0.0"},
                 {"name": "LYCHEE_VERSION", "version": "2.0.0"},
-                {"name": "VALE_VERSION", "version": "3.0.0"}
+                {"name": "VALE_VERSION", "version": "3.0.0"},
+                {"name": "EMSDK_MANAGER_COMMIT", "version": "b" * 40}
             ]
         }
         entries = dependency_inventory.custom_scan_input(inventory)["results"][0]["packages"]
-        self.assertEqual(len(entries), 4)
+        self.assertEqual(len(entries), 5)
         self.assertIn({"package": {"name": "github.com/actions/cache", "commit": "a" * 40}}, entries)
+        self.assertIn({"package": {"name": "github.com/emscripten-core/emsdk",
+                                   "commit": "b" * 40}}, entries)
         self.assertIn({"package": {"name": "github.com/errata-ai/vale",
                                    "ecosystem": "Go", "version": "v3.0.0"}}, entries)
-        inventory["tools"].pop()
+        inventory["tools"] = [t for t in inventory["tools"] if t["name"] != "VALE_VERSION"]
         with self.assertRaises(ValueError):
             dependency_inventory.custom_scan_input(inventory)
 
