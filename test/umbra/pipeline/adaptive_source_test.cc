@@ -819,7 +819,7 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
   manifest::Presentation presentation = *config.presentation;
-  presentation.duration = penumbra::TimeDelta::FromSeconds(12);
+  presentation.duration = penumbra::TimeDelta::FromSeconds(16);
   manifest::Period first;
   first.id = manifest::PeriodId("first");
   first.start = penumbra::MediaTime::Zero();
@@ -871,7 +871,7 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
   manifest::SwitchingSet second_spanish;
   second_spanish.id = manifest::SwitchingSetId("spanish");
   second_spanish.type = penumbra::StreamType::kAudio;
-  second_spanish.language = "es";
+  second_spanish.language = "ES";
   second_spanish.roles = {manifest::Role::kAlternate};
   second_spanish.tracks.push_back(
       MakeTrackAt("audio-es-second", penumbra::StreamType::kAudio, 4,
@@ -890,9 +890,38 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
       MakeTrackAt("video-third", penumbra::StreamType::kVideo, 8,
                   "https://cdn.example/third-video.m4s"));
   third.switching_sets.push_back(manifest::Freeze(std::move(third_video)));
-  presentation.periods = {manifest::Freeze(std::move(first)),
-                          manifest::Freeze(std::move(second)),
-                          manifest::Freeze(std::move(third))};
+  manifest::SwitchingSet third_english;
+  third_english.id = manifest::SwitchingSetId("english-third");
+  third_english.type = penumbra::StreamType::kAudio;
+  third_english.language = "en";
+  third_english.roles = {manifest::Role::kMain};
+  third_english.tracks.push_back(
+      MakeTrackAt("audio-en-third", penumbra::StreamType::kAudio, 8,
+                  "https://cdn.example/third-english.m4s"));
+  manifest::SwitchingSet third_spanish;
+  third_spanish.id = manifest::SwitchingSetId("spanish-third");
+  third_spanish.type = penumbra::StreamType::kAudio;
+  third_spanish.language = "ES";
+  third_spanish.roles = {manifest::Role::kMain};
+  third_spanish.tracks.push_back(
+      MakeTrackAt("audio-es-third", penumbra::StreamType::kAudio, 8,
+                  "https://cdn.example/third-spanish.m4s"));
+  third.switching_sets.push_back(manifest::Freeze(std::move(third_english)));
+  third.switching_sets.push_back(manifest::Freeze(std::move(third_spanish)));
+  manifest::Period fourth;
+  fourth.id = manifest::PeriodId("fourth");
+  fourth.start = penumbra::MediaTime::FromSeconds(12);
+  fourth.duration = penumbra::TimeDelta::FromSeconds(4);
+  manifest::SwitchingSet fourth_video;
+  fourth_video.id = manifest::SwitchingSetId("video");
+  fourth_video.type = penumbra::StreamType::kVideo;
+  fourth_video.tracks.push_back(
+      MakeTrackAt("video-fourth", penumbra::StreamType::kVideo, 12,
+                  "https://cdn.example/fourth-video.m4s"));
+  fourth.switching_sets.push_back(manifest::Freeze(std::move(fourth_video)));
+  presentation.periods = {
+      manifest::Freeze(std::move(first)), manifest::Freeze(std::move(second)),
+      manifest::Freeze(std::move(third)), manifest::Freeze(std::move(fourth))};
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(presentation));
   config.initial_audio_track = manifest::TrackId("audio-es-first");
@@ -924,13 +953,18 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
       [&source] { source->Seek(2, penumbra::MediaTime::FromSeconds(8)); });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedVideoTrackId(), "video-third");
+  EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-third");
+  runner->PostTask(
+      [&source] { source->Seek(3, penumbra::MediaTime::FromSeconds(12)); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(source->SelectedVideoTrackId(), "video-fourth");
   EXPECT_TRUE(source->SelectedAudioTrackId().empty());
   runner->PostTask(
-      [&source] { source->Seek(3, penumbra::MediaTime::FromSeconds(4)); });
+      [&source] { source->Seek(4, penumbra::MediaTime::FromSeconds(4)); });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-second");
 
-  runner->PostTask([&source] { source->Seek(4, penumbra::MediaTime::Zero()); });
+  runner->PostTask([&source] { source->Seek(5, penumbra::MediaTime::Zero()); });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedVideoTrackId(), "video-first");
   EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-first");
