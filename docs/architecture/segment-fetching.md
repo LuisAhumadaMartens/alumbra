@@ -108,7 +108,8 @@ requests do not carry CMCD. Existing URL query arguments and fragments are
 preserved.
 
 Manifest requests, buffer and startup state, integrator-supplied content IDs,
-the web port default and CMSD response hints are not yet connected.
+CMSD response hints are not yet connected. The web player uses query mode as
+its port default, while an explicit setting can select header mode.
 
 ## Cancel on supersede
 
