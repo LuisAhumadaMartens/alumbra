@@ -1850,11 +1850,20 @@ class HlsParser {
       for (const codec::SupplementalCodec& description : *supplemental) {
         if (const auto* dolby =
                 std::get_if<codec::DolbyVisionCodec>(&description.codec)) {
-          format.dolby_vision =
-              penumbra::DolbyVisionConfig{.profile = dolby->profile,
-                                          .level = dolby->level,
-                                          .base_layer_compatibility_id = 0};
-          break;
+          const auto base_id = codec::CodecIdOf(description.codec);
+          if (std::ranges::none_of(track.codecs, [base_id](const auto& base) {
+                return !std::holds_alternative<codec::DolbyVisionCodec>(base) &&
+                       codec::CodecIdOf(base) == base_id;
+              })) {
+            return Failure(line_number_, "EXT-X-STREAM-INF",
+                           "missing supplemental Dolby Vision base codec");
+          }
+          if (!format.dolby_vision.has_value()) {
+            format.dolby_vision =
+                penumbra::DolbyVisionConfig{.profile = dolby->profile,
+                                            .level = dolby->level,
+                                            .base_layer_compatibility_id = 0};
+          }
         }
       }
     }

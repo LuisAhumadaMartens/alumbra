@@ -104,6 +104,8 @@ or profile 10 with AV1, and only when a single `db1p` brand agrees with `VIDEO-R
 brand agrees with `VIDEO-RANGE=HLG`. Other profiles and missing or ambiguous brands do not trigger fallback.
 This conservative policy can exclude valid streams with incomplete or additional
 signalling; it trusts the manifest and does not verify the media bitstream.
+The capability query helper is not yet wired into adaptive playback, so this
+fallback does not yet affect production rendition selection.
 
 The [HLS draft](https://datatracker.ietf.org/doc/html/draft-pantos-hls-rfc8216bis-21#section-4.4.6.2)
 defines supplemental codecs and optional brands. [Dolby's profile specification](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_dovi_profiles_public.html)
