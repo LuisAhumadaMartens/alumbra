@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "penumbra/desktop/desktop_port.h"
+#include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
