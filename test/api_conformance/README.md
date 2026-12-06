@@ -48,10 +48,7 @@ this suite.
 
 ## Known deviations
 
-| Issue | WPT case | Behaviour |
-|-------|----------|-----------|
-| [#408](https://github.com/LuisAhumadaMartens/lux/issues/408) | `error-sequence.html` | `loadstart` is queued synchronously instead of at a stable state. |
-| [#409](https://github.com/LuisAhumadaMartens/lux/issues/409) | `load-removes-queued-error-event.html` | `load()` from a listener cannot remove events already drained for delivery. |
+No known deviations are tracked here.
 
 ## Event traces
 

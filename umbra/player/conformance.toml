@@ -14,10 +14,10 @@ tests = [
   "WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads",
   "WptResourceSelectionInvoke.SettingSrcAfterPlayLeavesTheElementPaused",
   "WptResourceSelectionInvoke.SettingAnEmptySrcAfterPlayLeavesTheElementPaused",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
-]
-deviations = [
-  "WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart: loadstart is queued synchronously instead of at a stable state (#408)",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart",
 ]
 
 [[row]]
@@ -35,11 +35,9 @@ tests = [
   "WptLoadEventsNetworkState.EmptiedIsFiredBeforeTimeupdate",
   "WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied",
   "WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
   "WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty",
   "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove drained events (#409)",
 ]
 
 [[row]]
@@ -371,7 +369,8 @@ tests = [
   "WptErrorCodesError.InitialValueIsNull",
   "WptErrorCodesError.NullAfterSuccessfulLoad",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
-  "WptErrorSequence.EmptySrcQueuesLoadstartThenErrorThenLaterEvents",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
 ]
@@ -492,9 +491,8 @@ tests = [
   "WptEventLoadstart.FiresAfterSettingSrcWithAndWithoutAutoplay",
   "WptEventOrder.LoadstartIsFirstAndProgressFollowsTheData",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart: loadstart is queued synchronously instead of at a stable state (#408)",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.EventsAreHeldUntilResourceSelectionHasRun",
 ]
 
 [[row]]
@@ -545,10 +543,9 @@ tests = [
   "EventsTest.ErrorAfterMetadataKeepsTheCatalogueMapping",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove a drained error event (#409)",
 ]
 
 [[row]]

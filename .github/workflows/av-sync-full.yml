@@ -69,8 +69,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: av-sync-${{ runner.os }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
-          restore-keys: av-sync-${{ runner.os }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
+          key: av-sync-v2-${{ runner.os }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
+          restore-keys: av-sync-v2-${{ runner.os }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Build capture runner
@@ -96,9 +96,9 @@ jobs:
           done
           python3 tools/av_sync/generate_clip.py "$RUNNER_TEMP/av-sync/clips/capture.${CONTAINER}" \
             --container "$CONTAINER" --fps 25 --sample-rate 48000 --duration 8 "${vorbis_args[@]}"
-          build/debug/test/av_sync_capture_runner --require-gpu \
+          (cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner" --require-gpu \
             "$RUNNER_TEMP/av-sync/clips/capture.${CONTAINER}" \
-            "$RUNNER_TEMP/av-sync/capture.json"
+            "$RUNNER_TEMP/av-sync/capture.json")
           python3 tools/av_sync/av_sync.py analyse "$RUNNER_TEMP/av-sync/capture.json" \
             --json "$RUNNER_TEMP/av-sync/report/report.json" \
             --plot "$RUNNER_TEMP/av-sync/report/report.svg" --enforce
