@@ -266,12 +266,12 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
   }
 
   absl::Status OnComplete([[maybe_unused]] HttpMetrics metrics) override {
-    RecordTerminal();
+    RecordTerminal(false);
     return absl::OkStatus();
   }
 
   absl::Status OnError([[maybe_unused]] absl::Status error) override {
-    RecordTerminal();
+    RecordTerminal(true);
     return absl::OkStatus();
   }
 
@@ -295,6 +295,12 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
                              [this] { return !held_; });
   }
 
+  bool WaitForTerminal() {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, std::chrono::seconds(30),
+                             [this] { return terminals_ != 0; });
+  }
+
   void MarkBarrier() {
     const std::scoped_lock lock(mutex_);
     barrier_ = true;
@@ -310,6 +316,11 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
     return terminals_;
   }
 
+  size_t Errors() const {
+    const std::scoped_lock lock(mutex_);
+    return errors_;
+  }
+
   size_t Chunks() const {
     const std::scoped_lock lock(mutex_);
     return chunks_;
@@ -321,10 +332,11 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
     after_barrier_ += barrier_ ? 1 : 0;
   }
 
-  void RecordTerminal() {
+  void RecordTerminal(bool error) {
     {
       const std::scoped_lock lock(mutex_);
       ++terminals_;
+      errors_ += error ? 1 : 0;
       after_barrier_ += barrier_ ? 1 : 0;
     }
     changed_.notify_all();
@@ -334,6 +346,7 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
   std::condition_variable changed_;
   size_t chunks_ = 0;
   size_t terminals_ = 0;
+  size_t errors_ = 0;
   size_t after_barrier_ = 0;
   bool barrier_ = false;
   bool held_ = false;
@@ -480,6 +493,99 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   (*server)->Stop();
 
   EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
+  EXPECT_EQ(recorder.use_count(), 1);
+}
+
+TEST(DesktopHttpTransportConformance,
+     CancelDuringCallbackSuppressesLaterEvents) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  auto harness = std::make_unique<DesktopHarness>(control);
+  absl::StatusOr<std::shared_ptr<HttpTransport>> transport;
+  ASSERT_TRUE(
+      control
+          ->PostTask(
+              [&] { transport = harness->UnderTest().GetHttpTransport(); },
+              absl::ZeroDuration())
+          .ok());
+  environment.RunUntilIdle();
+  ASSERT_TRUE(transport.ok()) << transport.status();
+  ASSERT_NE(*transport, nullptr);
+
+  std::mutex gate_mutex;
+  std::condition_variable gate_changed;
+  bool released = false;
+  bool second_written = false;
+  const std::string first_chunk(4096, 'a');
+  const std::string second_chunk(4096, 'b');
+  const std::vector<ServerHeader> headers = {
+      {.name = "Content-Length", .value = "8192"}};
+  auto server = HttpTestServer::Start(false, [&](ServerConnection& connection,
+                                                 const ServerRequest& request) {
+    if (request.target == "/marker") {
+      SendResponse(connection, 200, {}, "");
+      return;
+    }
+    if (!SendHead(connection, 200, headers) || !connection.Write(first_chunk)) {
+      return;
+    }
+    std::unique_lock lock(gate_mutex);
+    gate_changed.wait(lock, [&] { return released; });
+    lock.unlock();
+    const bool written = connection.Write(second_chunk);
+    {
+      const std::scoped_lock guard(gate_mutex);
+      second_written = written;
+    }
+    gate_changed.notify_all();
+  });
+  ASSERT_TRUE(server.ok()) << server.status();
+  BodyRelease body_release(gate_changed, released, gate_mutex);
+
+  auto recorder = std::make_shared<StopBarrierRecorder>();
+  const CallbackRelease callback_release(*recorder);
+  HttpRequest request;
+  request.url = absl::StrCat((*server)->BaseUrl(), "/live");
+  auto handle = (*transport)->Start(std::move(request), recorder);
+  ASSERT_TRUE(handle.ok()) << handle.status();
+  ASSERT_TRUE(recorder->WaitForHeldCallback());
+  ASSERT_EQ(recorder->Chunks(), 1U);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
+
+  body_release.Release();
+  {
+    std::unique_lock lock(gate_mutex);
+    ASSERT_TRUE(gate_changed.wait_for(lock, std::chrono::seconds(30),
+                                      [&] { return second_written; }));
+  }
+  (*handle)->Cancel();
+  (*handle)->Cancel();
+  EXPECT_EQ((*handle)->Pause().code(), absl::StatusCode::kFailedPrecondition);
+  EXPECT_EQ((*handle)->Resume().code(), absl::StatusCode::kFailedPrecondition);
+  recorder->MarkBarrier();
+  recorder->ReleaseCallback();
+  ASSERT_TRUE(recorder->WaitForCallbackExit());
+  auto marker = std::make_shared<StopBarrierRecorder>();
+  const CallbackRelease marker_release(*marker);
+  marker->ReleaseCallback();
+  HttpRequest marker_request;
+  marker_request.url = absl::StrCat((*server)->BaseUrl(), "/marker");
+  auto marker_handle = (*transport)->Start(std::move(marker_request), marker);
+  ASSERT_TRUE(marker_handle.ok()) << marker_handle.status();
+  ASSERT_TRUE(marker->WaitForTerminal());
+  EXPECT_EQ(marker->Errors(), 0U);
+  ASSERT_TRUE(StopTransport(**transport, *control, environment).ok());
+  handle->reset();
+  marker_handle->reset();
+  transport->reset();
+  harness.reset();
+  (*server)->Stop();
+
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Chunks(), 1U);
   EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
   EXPECT_EQ(recorder.use_count(), 1);
 }
