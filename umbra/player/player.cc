@@ -718,7 +718,10 @@ class Player::Impl {
     RefreshTrackLists();
     const std::weak_ptr<int> alive = alive_;
     const std::shared_ptr<Registry> registry = registry_;
-    for (pipeline::QueueEntry& entry : machine_.Events().Drain()) {
+    pipeline::EventQueue& queue = machine_.Events();
+    std::vector<pipeline::QueueEntry> entries = queue.Drain();
+    const std::uint64_t drop_count = queue.DropCount();
+    for (pipeline::QueueEntry& entry : entries) {
       if (alive.expired()) {
         return;
       }
@@ -726,7 +729,7 @@ class Player::Impl {
         if (completion->callback) {
           completion->callback(std::move(completion->result));
         }
-      } else {
+      } else if (queue.DropCount() == drop_count) {
         Deliver(std::get<pipeline::MediaEvent>(entry), *registry, alive);
       }
     }

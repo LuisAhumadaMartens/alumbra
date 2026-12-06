@@ -1,6 +1,7 @@
 #ifndef UMBRA_PIPELINE_EVENT_QUEUE_H_
 #define UMBRA_PIPELINE_EVENT_QUEUE_H_
 
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <vector>
@@ -25,6 +26,7 @@ class EventQueue {
   void Push(QueueEntry entry);
   [[nodiscard]] std::vector<QueueEntry> Drain();
   void DropEvents();
+  [[nodiscard]] std::uint64_t DropCount() const;
   [[nodiscard]] bool HasPending(MediaEventType type) const;
   [[nodiscard]] bool empty() const;
 
@@ -33,6 +35,7 @@ class EventQueue {
   std::deque<QueueEntry> entries_ ABSL_GUARDED_BY(lock_);
   bool delivery_paused_ ABSL_GUARDED_BY(lock_) = false;
   bool notify_owed_ ABSL_GUARDED_BY(lock_) = false;
+  std::uint64_t drop_count_ ABSL_GUARDED_BY(lock_) = 0;
   NotifyHook hook_ ABSL_GUARDED_BY(lock_);
 };
 
