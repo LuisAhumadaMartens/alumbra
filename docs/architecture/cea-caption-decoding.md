@@ -12,6 +12,9 @@ DTVCC packets, dispatches service blocks, tracks the eight windows and decodes b
 anchors. Unsupported extended C2 and C3 commands and their parameters are skipped within the service block.
 G2/G3 characters and the effects of C2/C3 commands are not yet decoded.
 
+The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
+and other cell styling are not preserved.
+
 The decoder returns snapshots rather than modifying a player track. The source router exposes each channel or
 service as a separate caption track and translates each snapshot into the text cue model. The current cue
 duration is provisional; full edit-based cue lifetime, 608 grid positioning, and styling remain to be implemented.
