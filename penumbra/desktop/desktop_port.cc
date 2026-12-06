@@ -420,7 +420,7 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
   absl::Status OnChunk(HttpChunk chunk) override {
     const CallbackScope scope;
     if (terminal_) {
-      return absl::OkStatus();
+      return absl::AbortedError("HTTP byte stream is already terminal");
     }
     return callbacks_->OnData(
         {.data = std::move(chunk.data), .arrival_time = chunk.arrival_time});
