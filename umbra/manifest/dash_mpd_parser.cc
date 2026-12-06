@@ -423,8 +423,12 @@ std::string ResolveUri(std::string_view base, std::string_view reference) {
   const std::size_t scheme = prefix.find("://");
   const bool has_authority =
       scheme != std::string::npos || prefix.starts_with("//");
-  const std::size_t authority_start =
-      scheme != std::string::npos ? scheme + 3 : (has_authority ? 2 : 0);
+  std::size_t authority_start = 0;
+  if (scheme != std::string::npos) {
+    authority_start = scheme + 3;
+  } else if (has_authority) {
+    authority_start = 2;
+  }
   AddReferenceToPrefix(prefix, reference, has_authority, authority_start);
   prefix.append(reference);
   const std::size_t path_start =
