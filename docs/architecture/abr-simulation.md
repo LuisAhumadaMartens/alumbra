@@ -14,6 +14,10 @@ build/debug/test/umbra/abr/abr_simulator \
   --trace test/umbra/abr/traces/step_drop.csv --format json --compare
 ```
 
+Trace and baseline paths must stay within the working directory after symlinks
+are resolved. Choose a working directory containing any custom inputs and
+outputs; parent traversal and symlink output files are rejected.
+
 The runner accepts CSV traces with the header `time_ms,throughput_bps`, where
 each row changes the available throughput at that time. It also accepts
 Mahimahi packet delivery traces with a `.mahimahi` or `.mm` suffix. Each line is

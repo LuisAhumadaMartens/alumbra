@@ -20,6 +20,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/encoded_sample.h"
@@ -343,6 +344,43 @@ TEST_F(PlayerTest, SettingSrcRunsTheLoadAlgorithm) {
   EXPECT_EQ(player_->network_state(), NetworkState::kLoading);
   Do([this] { player_->Load(); });
   EXPECT_EQ(resolved_.size(), 2U);
+}
+
+TEST_F(PlayerTest, ReplacingTheSourceBeforeSelectionResolvesOnlyTheLastUrl) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    player_->set_src("https://example.test/first.mp4");
+    player_->set_src("https://example.test/second.mp4");
+    EXPECT_TRUE(resolved_.empty());
+    EXPECT_EQ(player_->network_state(), NetworkState::kNoSource);
+  });
+  EXPECT_EQ(resolved_,
+            (std::vector<std::string>{"https://example.test/second.mp4"}));
+  EXPECT_TRUE(source_->opened);
+}
+
+TEST_F(PlayerTest, DestroyingThePlayerCancelsPendingSelection) {
+  Create();
+  Do([this] {
+    player_->set_src("https://example.test/media.mp4");
+    player_.reset();
+  });
+  EXPECT_TRUE(resolved_.empty());
+  EXPECT_EQ(notifications_, 0U);
+}
+
+TEST_F(PlayerTest, PlayBeforeSelectionOpensTheSourceWithPreloadNone) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    player_->set_preload(Preload::kNone);
+    player_->set_src("https://example.test/media.mp4");
+    player_->Play([](const PlayResult&) {});
+    EXPECT_FALSE(source_->opened);
+  });
+  EXPECT_TRUE(source_->opened);
+  EXPECT_EQ(player_->network_state(), NetworkState::kLoading);
 }
 
 TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
@@ -815,9 +853,14 @@ TEST_F(PlayerTest, PublicCreateBuildsAPlayerThatResolvesSourceProviders) {
   };
   const std::unique_ptr<Player> player = Player::Create(std::move(options));
   ASSERT_NE(player, nullptr);
+  player->set_preload(Preload::kNone);
   player->set_src("https://example.test/a.mp4");
+  EXPECT_EQ(player->network_state(), NetworkState::kNoSource);
+  for (auto& task : std::exchange(posted, {})) {
+    task();
+  }
   EXPECT_FALSE(player->error().has_value());
-  EXPECT_EQ(player->network_state(), NetworkState::kLoading);
+  EXPECT_EQ(player->network_state(), NetworkState::kIdle);
   EXPECT_EQ(player->CanPlayType("video/mp4"), CanPlayTypeResult::kMaybe);
 }
 

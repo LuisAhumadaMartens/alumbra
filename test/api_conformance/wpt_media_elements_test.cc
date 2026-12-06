@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "penumbra/interface/port_types.h"
 #include "player_fixture.h"
 #include "umbra/base/error_catalogue.h"
+#include "umbra/pipeline/sample_source.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
@@ -124,22 +126,27 @@ struct VolumeProbe {
   std::optional<MediaErrorCode> code_at_first;
 };
 
-TEST_F(WptErrorSequence, DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart) {
+Subscription ProbeFirstVolumeChange(VolumeProbe& probe) {
+  return probe.player->AddEventListener<VolumeChangeEvent>(
+      [&probe](const VolumeChangeEvent&) {
+        if (++probe.volumechanges == 1) {
+          if (probe.player->error().has_value()) {
+            probe.code_at_first = probe.player->error()->code();
+          }
+          static_cast<void>(probe.player->set_volume(1.0));
+        }
+      });
+}
+
+TEST_F(WptErrorSequence, EmptySrcQueuesVolumechangeBeforeLoadstart) {
   StartElement();
   VolumeProbe probe;
   probe.player = player_.get();
-  const Subscription subscription =
-      player_->AddEventListener<VolumeChangeEvent>(
-          [&probe](const VolumeChangeEvent&) {
-            if (++probe.volumechanges == 1) {
-              if (probe.player->error().has_value()) {
-                probe.code_at_first = probe.player->error()->code();
-              }
-              static_cast<void>(probe.player->set_volume(1.0));
-            }
-          });
+  const Subscription subscription = ProbeFirstVolumeChange(probe);
   Do([this] {
     player_->set_src("");
+    EXPECT_FALSE(player_->error().has_value());
+    EXPECT_EQ(player_->network_state(), NetworkState::kNoSource);
     EXPECT_TRUE(player_->set_volume(0.0));
   });
   Dispatch();
@@ -150,15 +157,49 @@ TEST_F(WptErrorSequence, DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart) {
   EXPECT_EQ(*probe.code_at_first, MediaErrorCode::kSrcNotSupported);
 }
 
-TEST_F(WptErrorSequence, EmptySrcQueuesLoadstartThenErrorThenLaterEvents) {
+TEST_F(WptErrorSequence, UnresolvedSrcQueuesVolumechangeBeforeLoadstart) {
   StartElement();
+  source_factory_ =
+      [](std::string_view) -> std::unique_ptr<pipeline::SampleSource> {
+    return nullptr;
+  };
+  VolumeProbe probe;
+  probe.player = player_.get();
+  const Subscription subscription = ProbeFirstVolumeChange(probe);
+  Do([this] {
+    player_->set_src("https://#fragment");
+    EXPECT_FALSE(player_->error().has_value());
+    EXPECT_EQ(player_->network_state(), NetworkState::kNoSource);
+    EXPECT_TRUE(player_->set_volume(0.0));
+  });
+  Dispatch();
+  Dispatch();
+  EXPECT_EQ(NamesOf(log_->Take()),
+            (Names{"volumechange", "loadstart", "error", "volumechange"}));
+  ASSERT_TRUE(probe.code_at_first.has_value());
+  EXPECT_EQ(*probe.code_at_first, MediaErrorCode::kSrcNotSupported);
+  EXPECT_EQ(resolved_, (std::vector<std::string>{"https://#fragment"}));
+}
+
+TEST_F(WptErrorSequence, EventsAreHeldUntilResourceSelectionHasRun) {
+  StartElement();
+  VolumeProbe probe;
+  probe.player = player_.get();
+  const Subscription subscription = ProbeFirstVolumeChange(probe);
   Do([this] {
     player_->set_src("");
     EXPECT_TRUE(player_->set_volume(0.0));
+    player_->DispatchEvents();
+    EXPECT_EQ(notifications_, 0U);
   });
-  EXPECT_EQ(Pull(), (Names{"loadstart", "error", "volumechange"}));
-  ASSERT_TRUE(player_->error().has_value());
-  EXPECT_EQ(player_->error()->code(), MediaErrorCode::kSrcNotSupported);
+  EXPECT_TRUE(log_->Take().empty());
+  EXPECT_EQ(notifications_, 1U);
+  Dispatch();
+  Dispatch();
+  EXPECT_EQ(NamesOf(log_->Take()),
+            (Names{"volumechange", "loadstart", "error", "volumechange"}));
+  ASSERT_TRUE(probe.code_at_first.has_value());
+  EXPECT_EQ(*probe.code_at_first, MediaErrorCode::kSrcNotSupported);
 }
 
 TEST_F(WptErrorSequence, ErrorAttributeIsSetSynchronouslyOnADecodeError) {
@@ -782,8 +823,7 @@ struct ReloadOnFirstLoadstart {
   }
 };
 
-TEST_F(WptLoadRemovesQueuedErrorEvent,
-       DISABLED_LoadInLoadstartRemovesTheQueuedError) {
+TEST_F(WptLoadRemovesQueuedErrorEvent, LoadInLoadstartRemovesTheQueuedError) {
   StartElement();
   ReloadOnFirstLoadstart reload;
   reload.player = player_.get();
@@ -792,21 +832,25 @@ TEST_F(WptLoadRemovesQueuedErrorEvent,
   SetSrc("");
   Dispatch();
   Dispatch();
-  EXPECT_EQ(NamesOf(log_->Take()), (Names{"loadstart", "loadstart", "error"}));
+  EXPECT_EQ(Only(NamesOf(log_->Take()), {"loadstart", "error"}),
+            (Names{"loadstart", "loadstart", "error"}));
 }
 
-TEST_F(WptLoadRemovesQueuedErrorEvent,
-       DISABLED_ANewSrcInLoadstartLeavesNoPendingError) {
+TEST_F(WptLoadRemovesQueuedErrorEvent, ANewSrcInLoadstartLeavesNoPendingError) {
   StartElement();
   ReloadOnFirstLoadstart reload;
   reload.player = player_.get();
   reload.replace_src = true;
   const Subscription subscription =
       player_->AddEventListener<LoadStartEvent>(std::ref(reload));
-  SetSrc("");
+  SetSrc("", 600);
   Dispatch();
-  Dispatch();
-  EXPECT_EQ(NamesOf(log_->Take()), (Names{"loadstart", "loadstart"}));
+  ASSERT_TRUE(source_->opened);
+  Open();
+  Preroll();
+  FinishPlayback();
+  EXPECT_EQ(Only(Pull(), {"loadstart", "error", "suspend"}),
+            (Names{"loadstart", "loadstart", "suspend"}));
 }
 
 TEST_F(WptResourceSelectionInvoke, SettingSrcInvokesTheLoadAlgorithm) {
@@ -1102,6 +1146,10 @@ TEST(WptPublicPlayer, AnEmptySrcFailsWithSrcNotSupported) {
   std::unique_ptr<Player> player = Player::Create(std::move(options));
   ASSERT_NE(player, nullptr);
   player->set_src("");
+  EXPECT_FALSE(player->error().has_value());
+  for (auto& task : std::exchange(posted, {})) {
+    task();
+  }
   ASSERT_TRUE(player->error().has_value());
   EXPECT_EQ(static_cast<int>(player->error()->code()), 4);
   EXPECT_EQ(player->network_state(), NetworkState::kNoSource);

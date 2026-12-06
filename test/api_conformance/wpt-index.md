@@ -12,7 +12,7 @@ Pinned to web-platform-tests `master` as read on 2 November 2026. Files that are
 | not-applicable | Cannot apply to this API. The Reason column says why. |
 | deferred | Applies, but needs decoded media on a real port. The Reason column says what is missing. |
 
-Totals: 3 adopted, 59 adapted, 4 deviation, 91 not-applicable, 3 deferred (160 entries).
+Totals: 3 adopted, 60 adapted, 3 deviation, 91 not-applicable, 3 deferred (160 entries).
 
 The expected event sequences that the suite replays are recorded in `traces/`; see [README.md](README.md) for their provenance.
 
@@ -37,7 +37,7 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `crashtests/no-blocking-loads-gc-crash.html` | not-applicable | - | Garbage-collection crash test for DOM elements. |
 | `crashtests/reinsert-audio-element-onerror-crash.html` | not-applicable | - | Needs a DOM: elements, document moves or source children, which the C++ API does not have. |
 | `error-codes/error.html` | adapted | `WptErrorCodesError.InitialValueIsNull`<br>`WptErrorCodesError.NullAfterSuccessfulLoad`<br>`WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported`<br>`WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported` | The error event is observed through DispatchEvents. The audio and video variants collapse into one because the C++ API has no tag name. |
-| `error-sequence.html` | deviation | `WptErrorSequence.EmptySrcQueuesLoadstartThenErrorThenLaterEvents`<br>`WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError`<br>`WptErrorSequence.ADecodeErrorDoesNotRejectAPendingPlay`<br>`WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart` | Known deviation #408 (loadstart is queued synchronously). The MediaSource subtests need MSE, which the v1 subset does not have, and are adapted to source errors injected through the fake source. |
+| `error-sequence.html` | adapted | `WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart`<br>`WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart`<br>`WptErrorSequence.EventsAreHeldUntilResourceSelectionHasRun`<br>`WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError`<br>`WptErrorSequence.ADecodeErrorDoesNotRejectAPendingPlay` | The URL that fails to parse becomes a URL no source resolves. The MediaSource subtests need MSE, which the v1 subset does not have, and are adapted to source errors injected through the fake source. |
 | `event_canplay.html` | adapted | `WptEventCanplay.FiresAfterSettingSrcWithAndWithoutAutoplay` | The autoplay and noautoplay files collapse into one loop over the autoplay flag. |
 | `event_canplay_noautoplay.html` | adapted | `WptEventCanplay.FiresAfterSettingSrcWithAndWithoutAutoplay` | The autoplay and noautoplay files collapse into one loop over the autoplay flag. |
 | `event_canplaythrough.html` | adapted | `WptEventCanplaythrough.FiresAfterSettingSrcWithAndWithoutAutoplay` | The autoplay and noautoplay files collapse into one loop over the autoplay flag. |
@@ -73,7 +73,7 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `interfaces/TrackEvent/*` | not-applicable | - | IDL interface tests. They run against the TypeScript binding from M4 (ADR-0023); text tracks are absent in the v1 subset. |
 | `loading-the-media-resource/autoplay-overrides-preload.html` | adapted | `WptAutoplayOverridesPreload.AutoplayStartsPlaybackWhateverThePreloadHint` | The audio resource is the fake source, opened by the harness. |
 | `loading-the-media-resource/load-events-networkState.html` | adapted | `WptLoadEventsNetworkState.LoadFromIdleFiresAbortThenEmptied`<br>`WptLoadEventsNetworkState.EmptiedIsFiredBeforeTimeupdate`<br>`WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied`<br>`WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied` | The four networkState subtests keep their expectations; suspend and the data: URL are replaced by the fake source. |
-| `loading-the-media-resource/load-removes-queued-error-event.html` | deviation | `WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError`<br>`WptLoadRemovesQueuedErrorEvent.DISABLED_ANewSrcInLoadstartLeavesNoPendingError` | Known deviation #409. The source element subtest needs source children. |
+| `loading-the-media-resource/load-removes-queued-error-event.html` | adapted | `WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError`<br>`WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError` | As the handlers of the test do, the two ports look only at `loadstart`, `error` and `suspend`. The usable resource is the fake source, which reaches `suspend` once it is fetched completely. The source element subtest needs source children. |
 | `loading-the-media-resource/media-blob-url-revoked.window.js` | not-applicable | - | Blob URLs belong to the browser URL store. |
 | `loading-the-media-resource/resource-selection-candidate-insert-before.html` | not-applicable | - | Needs source children, which are outside the v1 subset (the conformance table marks currentSrc absent). |
 | `loading-the-media-resource/resource-selection-candidate-moved.html` | not-applicable | - | Needs source children, which are outside the v1 subset (the conformance table marks currentSrc absent). |
