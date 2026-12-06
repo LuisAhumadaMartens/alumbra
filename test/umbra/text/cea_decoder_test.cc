@@ -342,6 +342,69 @@ std::vector<uint8_t> Make708Packet(std::vector<uint8_t> packet) {
   return data;
 }
 
+TEST(CeaDecoderTest, Skips708CommandParametersBeforeFollowingText) {
+  std::vector<std::vector<uint8_t>> commands = {
+      {0x8D, 0x42},
+      {0x90, 0x42, 0x43},
+      {0x91, 0x42, 0x43, 0x44},
+      {0x92, 0x42, 0x43},
+      {0x93},
+      {0x94},
+      {0x95},
+      {0x96},
+      {0x97, 0x42, 0x43, 0x44, 0x45},
+  };
+  for (uint8_t code = 0x11; code <= 0x17; ++code) {
+    commands.push_back({code, 0x42});
+  }
+  for (uint8_t code = 0x19; code <= 0x1F; ++code) {
+    commands.push_back({code, 0x42, 0x43});
+  }
+
+  for (const auto& command : commands) {
+    std::vector<uint8_t> block = {
+        static_cast<uint8_t>(0x20 + command.size() + 1)};
+    block.insert(block.end(), command.begin(), command.end());
+    block.push_back('A');
+    CeaDecoder decoder;
+    const auto output = decoder.Push(Make708Packet(block), 2.0);
+    ASSERT_FALSE(output.empty());
+    EXPECT_EQ(output.back().text, "A");
+  }
+}
+
+TEST(CeaDecoderTest, Decodes708G1Latin1Characters) {
+  const std::vector<uint8_t> block = {0x24, 0xA0, 0xE9, 0xFF, 'A'};
+  CeaDecoder decoder;
+  const auto output = decoder.Push(Make708Packet(block), 2.0);
+  ASSERT_FALSE(output.empty());
+  EXPECT_EQ(output.back().text, "\u00A0\u00E9\u00FFA");
+}
+
+TEST(CeaDecoderTest, Truncated708CommandDoesNotConsumeNextServiceBlock) {
+  const std::vector<std::vector<uint8_t>> commands = {
+      {0x8D},
+      {0x90, 0x42},
+      {0x91, 0x42, 0x43},
+      {0x92, 0x42},
+      {0x97, 0x42, 0x43, 0x44},
+      {0x11},
+      {0x17},
+      {0x19, 0x42},
+      {0x1F, 0x42},
+  };
+  for (const auto& command : commands) {
+    std::vector<uint8_t> packet = {static_cast<uint8_t>(0x20 + command.size())};
+    packet.insert(packet.end(), command.begin(), command.end());
+    packet.insert(packet.end(), {0x41, 'Z'});
+    CeaDecoder decoder;
+    const auto output = decoder.Push(Make708Packet(packet), 2.0);
+    ASSERT_EQ(output.size(), 1U);
+    EXPECT_EQ(output.front().service, 2);
+    EXPECT_EQ(output.front().text, "Z");
+  }
+}
+
 TEST(CeaDecoderTest, SkipsFixedLengthExtendedC3ParametersBeforeText) {
   for (uint8_t code = 0x80; code <= 0x8F; ++code) {
     const size_t count = code < 0x88 ? 4 : 5;
