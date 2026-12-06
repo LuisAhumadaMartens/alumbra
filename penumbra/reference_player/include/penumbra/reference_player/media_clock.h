@@ -40,7 +40,7 @@ class MediaClock {
     int64_t latency_us = 0;
     int64_t offset_us = 0;
     int64_t slew_start_us = 0;
-    int64_t slew_end_us = 0;
+    int64_t slew_duration_us = 0;
     int64_t slew_from_us = 0;
     int64_t slew_to_us = 0;
     double playback_rate = 0.0;
@@ -65,7 +65,7 @@ class MediaClock {
   std::atomic<int64_t> latency_us_{0};
   std::atomic<int64_t> offset_us_{0};
   std::atomic<int64_t> slew_start_us_{0};
-  std::atomic<int64_t> slew_end_us_{0};
+  std::atomic<int64_t> slew_duration_us_{0};
   std::atomic<int64_t> slew_from_us_{0};
   std::atomic<int64_t> slew_to_us_{0};
   std::atomic<double> playback_rate_{0.0};
