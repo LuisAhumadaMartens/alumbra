@@ -56,8 +56,8 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
 
 2. Describe the port with a `PortCase`: a `name` (letters, digits and underscores; it becomes the GoogleTest
    parameter name and the port name in the report), the `factory`, the set of `Capability` values the port
-   claims, and `capability_query_budget`, the longest a repeated capability query may take (1 ms unless the port
-   sets another value).
+   claims, and `capability_query_budget`, the maximum mean repeated-query time for the fastest measured batch
+   (1 ms unless the port sets another value).
 3. Write a test binary that links `penumbra::conformance_kit`, `penumbra::conformance_main` and the port, and
    instantiate every suite with one macro:
 
