@@ -228,6 +228,19 @@ function createModule() {
   return module;
 }
 
+test("player creation supplies the legacy wasm config size", () => {
+  const module = createModule();
+  module.HEAPU8.fill(0xff);
+  const create = module._lux_player_create;
+  module._lux_player_create = function(config, output) {
+    assert.equal(this.HEAPU32[config >>> 2], 12);
+    assert.equal(this.HEAPU32[(config >>> 2) + 3], 0xffffffff);
+    return create.call(this, config, output);
+  };
+  const player = LuxPlayer.create(module);
+  player.dispose();
+});
+
 test("player bindings expose state and dispose every handle", () => {
   const module = createModule();
   const baseline = module.allocations.size;

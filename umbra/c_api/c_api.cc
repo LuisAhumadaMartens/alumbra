@@ -307,14 +307,21 @@ lux_status lux_negotiate_version(lux_version_info* info) {
 lux_status lux_player_create(const lux_player_config* config,
                              lux_handle* player) {
   if (config == nullptr || player == nullptr ||
-      config->struct_size < sizeof(lux_player_config)) {
+      config->struct_size < offsetof(lux_player_config, headless)) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
   *player = 0;
+  const bool has_headless =
+      config->struct_size >=
+      offsetof(lux_player_config, headless) + sizeof(config->headless);
+  if (has_headless && config->headless > 1) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
   auto context = std::make_shared<PlayerContext>();
   context->notify = config->notify;
   context->user_data = config->user_data;
   umbra::player::PlayerOptions options;
+  options.headless = has_headless && config->headless != 0;
   options.post_task = [weak = std::weak_ptr<PlayerContext>(context)](
                           std::function<void()> task,
                           std::chrono::microseconds delay) {

@@ -13,6 +13,11 @@ structure supplied by the caller. A callee checks the fields it uses and does
 not read beyond the supplied size. New fields are appended. Initialise
 structures to zero before setting fields.
 
+Set `lux_player_config::headless` to 1 to request the existing desktop headless
+port, or 0 for normal port selection. Only 0 and 1 are valid. Configurations
+that omit the entire field, including older binaries, retain the previous
+non-headless behaviour. A partially supplied field is ignored.
+
 Player handles are unsigned identifiers, not addresses. Their low 32 bits
 identify a registry slot and their high 32 bits hold its generation. Destroying
 a player advances the slot generation before reuse. Zero and stale handles
@@ -84,6 +89,9 @@ The payload-free event availability hook.
 
 \var lux_player_config::user_data
 The embedder context passed to the notification hook.
+
+\var lux_player_config::headless
+Set to 1 to request the desktop headless port, or 0 for normal port selection.
 
 \struct lux_event
 One event pulled from a player queue.
