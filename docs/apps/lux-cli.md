@@ -42,3 +42,8 @@ The window uses the Antumbra desktop controls. `Space`, `k` and `MediaPlayPause`
 Playback errors are written to stderr. Usage errors return 2; playback errors return 11 through 14, matching the four `MediaError` codes. Normal end of stream returns 0.
 
 Builds without the desktop UI package retain headless playback and argument inspection; they reject windowed playback.
+
+With `LUX_CONFORMANCE_ASSETS=ON`, the generated frame-numbered H.264 conformance clip also runs headlessly
+from a file URL and through loopback HTTP and HTTPS. These tests check successful exit; the network tests also
+check media requests. They do not check frame presentation. Run them with
+`ctest --preset debug -R '^conformance\.desktop_playback\.frame-numbered-h264-mp4\.(file|http|https)$' --output-on-failure`.
