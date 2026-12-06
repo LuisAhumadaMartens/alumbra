@@ -176,7 +176,12 @@ std::optional<manifest::ByteRange> CombineRanges(
   }
   const auto first_end = first.offset + first.length;
   const auto second_end = second.offset + second.length;
-  if (first_end < second.offset || second_end < first.offset) {
+  const auto gap = std::max(
+      {std::int64_t{0}, second.offset - first_end, first.offset - second_end});
+  constexpr std::int64_t kMaxGapBytes = 65'536;
+  if (gap > kMaxGapBytes || static_cast<std::uint64_t>(gap) >
+                                static_cast<std::uint64_t>(first.length) +
+                                    static_cast<std::uint64_t>(second.length)) {
     return std::nullopt;
   }
   const auto start = std::min(first.offset, second.offset);

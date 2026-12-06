@@ -1532,6 +1532,15 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
       {.index = {.offset = 6, .length = 8},
        .init = {.offset = 8, .length = 2},
        .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 14, .length = 4},
+       .init = {.offset = 6, .length = 4},
+       .combined = {.offset = 6, .length = 12}},
+      {.index = {.offset = 6, .length = 4},
+       .init = {.offset = 18, .length = 4},
+       .combined = {.offset = 6, .length = 16}},
+      {.index = {.offset = 131072, .length = 4},
+       .init = {.offset = 0, .length = 65536},
+       .combined = {.offset = 0, .length = 131076}},
   };
   for (const auto& test : cases) {
     Fixture fixture;
@@ -1594,13 +1603,15 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
     const auto index_bytes = fixture.resolver->bodies[0];
     ASSERT_EQ(index_bytes.size(), test.index.length);
     for (size_t i = 0; i < index_bytes.size(); ++i) {
-      EXPECT_EQ(index_bytes.span()[i], test.index.offset + i);
+      EXPECT_EQ(index_bytes.span()[i],
+                static_cast<std::uint8_t>(test.index.offset + i));
     }
     ASSERT_EQ(fixture.sink->init_bytes.size(), 1U);
     const auto init_bytes = fixture.sink->init_bytes[0];
     ASSERT_EQ(init_bytes.size(), test.init.length);
     for (size_t i = 0; i < init_bytes.size(); ++i) {
-      EXPECT_EQ(init_bytes.span()[i], test.init.offset + i);
+      EXPECT_EQ(init_bytes.span()[i],
+                static_cast<std::uint8_t>(test.init.offset + i));
     }
     EXPECT_TRUE(fixture.sink->events[1].from_cache);
     requests = fixture.transport->Requests();
@@ -1611,8 +1622,10 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
                                     }),
               0);
     fixture.Run([&] { fixture.fetcher.reset(); });
-    EXPECT_EQ(index_bytes.span().front(), test.index.offset);
-    EXPECT_EQ(init_bytes.span().front(), test.init.offset);
+    EXPECT_EQ(index_bytes.span().front(),
+              static_cast<std::uint8_t>(test.index.offset));
+    EXPECT_EQ(init_bytes.span().front(),
+              static_cast<std::uint8_t>(test.init.offset));
   }
 }
 
@@ -1758,13 +1771,13 @@ TEST(SegmentFetcherTest, SeparateDashRangesFetchInitializationNormally) {
     manifest::IndexLocation location;
     location.source = manifest::IndexLocation::Source::kDashSegmentBase;
     location.uri = "https://cdn.test/video.mp4";
-    location.byte_range = manifest::ByteRange{.offset = 10, .length = 4};
+    location.byte_range = manifest::ByteRange{.offset = 18, .length = 4};
     location.init_section = manifest::InitSection{
         .uri = different_url ? "https://cdn.test/init.mp4" : location.uri,
         .byte_range = manifest::ByteRange{.offset = 5, .length = 4},
         .key_index = std::nullopt};
     if (different_url) {
-      location.init_section->byte_range->offset = 6;
+      location.init_section->byte_range->offset = 14;
     }
     manifest::ExplicitSegmentIndexParameters parameters;
     parameters.init_sections.push_back(*location.init_section);
@@ -1880,8 +1893,12 @@ TEST(SegmentFetcherTest, DoesNotCombineIneligibleDashRanges) {
   using Source = manifest::IndexLocation::Source;
   const auto max = std::numeric_limits<std::int64_t>::max();
   const std::vector<Case> cases = {
-      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+      {.index = manifest::ByteRange{.offset = 18, .length = 4},
        .init = manifest::ByteRange{.offset = 5, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 131073, .length = 65536},
+       .init = manifest::ByteRange{.offset = 0, .length = 65536},
        .init_uri = "https://cdn.test/video.mp4",
        .source = Source::kDashSegmentBase},
       {.index = manifest::ByteRange{.offset = 10, .length = 4},
