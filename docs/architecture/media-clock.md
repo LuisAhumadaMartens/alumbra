@@ -26,9 +26,11 @@ an explicit interval.
 The clock applies that transition to its anchor as well as to the raw audio
 position, including across audio updates. Retargeting a transition starts
 from the compensation already reached; hard resynchronisation remains
-available after the transition ends. An audio observation older than the
-current audio anchor or reset is ignored, so delayed reports cannot undo newer
-timing or a seek.
+available after the transition ends. Slew progress uses elapsed monotonic time
+and its duration, even when the end would exceed the timestamp range or a
+later observation crosses the signed timestamp boundary. An audio observation
+older than the current audio anchor or reset is ignored, so delayed reports
+cannot undo newer timing or a seek.
 
 The state is published through atomic fields and a sequence counter so readers
 do not take a mutex. Mutations belong to the player's control sequence. A seek

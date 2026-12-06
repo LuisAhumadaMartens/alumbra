@@ -887,8 +887,8 @@ std::optional<penumbra::TimeDelta> SkipOffset(std::string_view value,
       return std::nullopt;
     }
     const long double micros =
-        static_cast<long double>(duration.InMicroseconds()) *
-        static_cast<long double>(percentage) / 100.0L;
+        std::round(static_cast<long double>(duration.InMicroseconds()) *
+                   static_cast<long double>(percentage) / 100.0L);
     if (micros >=
         static_cast<long double>(std::numeric_limits<std::int64_t>::max())) {
       return std::nullopt;
