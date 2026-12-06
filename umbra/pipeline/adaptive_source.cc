@@ -114,9 +114,36 @@ std::shared_ptr<const manifest::Track> FindTrackOfType(
   return nullptr;
 }
 
+bool HasMuxedOnlyHlsAudio(const manifest::Presentation& presentation,
+                          const manifest::Track* video) {
+  if (presentation.protocol != manifest::Protocol::kHls ||
+      !presentation.hls.has_value() || video == nullptr) {
+    return false;
+  }
+  const auto* extension =
+      std::get_if<manifest::HlsTrackExtension>(&video->extension);
+  if (extension == nullptr || !extension->audio_group.has_value()) {
+    return false;
+  }
+  bool found = false;
+  for (const auto& rendition : presentation.hls->renditions) {
+    if (rendition.type == manifest::RenditionType::kAudio &&
+        rendition.group_id == *extension->audio_group) {
+      if (rendition.uri.has_value()) {
+        return false;
+      }
+      found = true;
+    }
+  }
+  return found;
+}
+
 bool IsHlsAudioSelectionAllowed(
     const manifest::Presentation& presentation, const manifest::Track* video,
     const std::shared_ptr<const manifest::Track>& audio) {
+  if (HasMuxedOnlyHlsAudio(presentation, video)) {
+    return false;
+  }
   if (presentation.protocol != manifest::Protocol::kHls || video == nullptr ||
       video->allowed_audio.empty()) {
     return true;
@@ -731,9 +758,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         video_track_(
             PickTrack(*config_.presentation, penumbra::StreamType::kVideo)),
         automatic_video_track_(video_track_),
-        audio_track_(PickTrack(*config_.presentation,
-                               penumbra::StreamType::kAudio,
-                               config_.initial_audio_track)),
+        audio_track_(
+            HasMuxedOnlyHlsAudio(*config_.presentation, video_track_.get())
+                ? nullptr
+                : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
+                            config_.initial_audio_track)),
         bandwidth_estimator_(abr::CreateBandwidthEstimator()),
         abr_policy_(abr::CreateAbrPolicy()) {}
 
@@ -2085,11 +2114,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     for (const auto& set : period.switching_sets) {
       if (set->type == penumbra::StreamType::kAudio &&
           absl::EqualsIgnoreCase(set->language, language) &&
-          !set->tracks.empty()) {
-        return set.get();
+          !set->tracks.empty() &&
+          (selected_set == nullptr ||
+           (audio_set_id_.has_value() && set->id == *audio_set_id_))) {
+        selected_set = set.get();
       }
     }
-    return nullptr;
+    return selected_set;
   }
 
   static const manifest::SwitchingSet* MatchingIdentitySet(
