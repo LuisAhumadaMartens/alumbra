@@ -709,7 +709,7 @@ TEST_F(EventsTest, LoadBetweenDispatchesKeepsTheEventsOfTheNewLoad) {
   EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
 }
 
-TEST_F(EventsTest, ADispatchNestedAfterLoadDeliversOnlyTheNewLoad) {
+TEST_F(EventsTest, ADispatchNestedAfterLoadWaitsForNewSelection) {
   Start("");
   bool reloaded = false;
   const Subscription subscription =
@@ -720,7 +720,8 @@ TEST_F(EventsTest, ADispatchNestedAfterLoadDeliversOnlyTheNewLoad) {
           player_->DispatchEvents();
         }
       });
-  EXPECT_EQ(Pull(), (Names{"loadstart", "emptied", "loadstart", "error"}));
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
   EXPECT_TRUE(Pull().empty());
 }
 
