@@ -121,13 +121,12 @@ retain the original URL; query injection affects only the outgoing request.
 DASH SegmentBase index requests use `ot=o` for the binary index, while HLS
 media-playlist index requests use `ot=m`; both omit bitrate and other unavailable
 metrics. They share the session identifier and current live/VOD classification,
-while remaining `kManifest` requests. The resolver
-receives the original resolved request URL, not the CMCD-annotated URL or the
-response's final URL, even after a redirect; byte ranges and cache identities
-are unchanged. A resolver using that URL as the base for relative HLS media
-references can therefore resolve them incorrectly after a redirect. Existing
-URL query arguments and fragments are preserved, and query mode rejects an
-existing CMCD parameter.
+while remaining `kManifest` requests. For HLS indexes, the resolver and subsequent
+relative media, initialisation and key references use the final playlist URL.
+Query mode removes the injected CMCD value from that URL before using it as a base;
+if it cannot be identified safely, the fetch fails. DASH index resolution retains
+the original URL and byte-range identity. Existing URL query arguments and
+fragments are preserved, and query mode rejects an existing CMCD parameter.
 
 Initial source-router manifest requests do not carry CMCD: the byte-stream
 request contract cannot carry per-request headers, and the source type is not
