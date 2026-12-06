@@ -224,8 +224,9 @@ immutable snapshot. It runs on the parsing sequence, so the control sequence onl
 
 1. Nodes are matched by id: period, switching set, track.
 2. For each matched track, `MergeSegmentIndexes` compares the segments that both indexes list. They must have the
-   same sequence number, start, duration, URI and byte range, or the refresh fails with `ManifestInvalid`. A window
-   that moves backwards or loses segments at its end fails too. Sequence numbers are never renumbered.
+   same sequence number, start, duration, URI, byte range and discontinuity sequence, or the refresh fails with
+   `ManifestInvalid`. A window that moves backwards or loses segments at its end fails too. Sequence numbers are
+   never renumbered.
 3. An explicit index keeps the previous `Segment` for each overlapping sequence number, updates its gap flag from
    the new playlist, fills its missing programme-date-time from the update when available, and appends the new
    segments. When an appended segment has no programme-date-time, it inherits an extrapolated mapping from the
