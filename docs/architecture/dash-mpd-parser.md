@@ -51,6 +51,10 @@ return an invalid-manifest error rather than wrapping or saturating.
 SegmentTemplate initialisation URLs expand representation identifiers,
 bandwidth and escaped dollar signs per representation before URL resolution.
 Segment number and time identifiers are invalid in an initialisation template.
+For SegmentTemplate, SegmentList and SegmentBase, an `Initialization` element
+without `sourceURL` uses the resolved base URL; its optional byte range is
+preserved and validated. An explicit SegmentTemplate `initialization` attribute
+takes precedence over the element.
 The `ffmpeg-static.mpd` parser fixture was generated from
 `test/umbra/demux/fixtures/progressive_faststart.mp4` with
 `ffmpeg -i progressive_faststart.mp4 -c copy -f dash -seg_duration 1 index.mpd`.
