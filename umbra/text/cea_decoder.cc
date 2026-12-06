@@ -454,14 +454,7 @@ class CeaDecoder::Impl {
         Append708(service, code, time, output);
         return true;
       case 0x10:
-        if (offset >= data.size()) {
-          return false;
-        }
-        {
-          const uint8_t extended = data[offset++];
-          return Skip708Bytes(data, offset,
-                              extended <= 0x1F ? extended / 8 : 0);
-        }
+        return Skip708Extension(data, offset);
       case 0x18:
         if (!Skip708Bytes(data, offset, 2)) {
           return false;
@@ -533,6 +526,26 @@ class CeaDecoder::Impl {
       return false;
     }
     offset += count;
+    return true;
+  }
+
+  static bool Skip708Extension(std::span<const uint8_t> data, size_t& offset) {
+    if (!Skip708Bytes(data, offset, 1)) {
+      return false;
+    }
+    const uint8_t extended = data[offset - 1];
+    if (extended <= 0x1F) {
+      return Skip708Bytes(data, offset, extended / 8);
+    }
+    if (extended >= 0x80 && extended <= 0x8F) {
+      return Skip708Bytes(data, offset, extended < 0x88 ? 4 : 5);
+    }
+    if (extended >= 0x90 && extended <= 0x9F) {
+      if (!Skip708Bytes(data, offset, 1)) {
+        return false;
+      }
+      return Skip708Bytes(data, offset, data[offset - 1] & 0x1F);
+    }
     return true;
   }
 
