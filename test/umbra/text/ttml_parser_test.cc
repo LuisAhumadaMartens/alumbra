@@ -88,6 +88,80 @@ TEST(TtmlParserTest, PreservesMixedContentOrderAndStyles) {
   EXPECT_EQ(runs[7].text, " end");
 }
 
+TEST(TtmlParserTest, CollapsesDefaultWhitespaceAcrossInlineBoundaries) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'> \t A \n <span fontStyle='italic'> \tB "
+      "<span/>  C </span>  D \r\n </p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, "A ");
+  EXPECT_EQ(runs[1].text, "B ");
+  EXPECT_TRUE(runs[1].italic);
+  EXPECT_EQ(runs[2].text, "C ");
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_EQ(runs[3].text, "D");
+}
+
+TEST(TtmlParserTest, PreservesWhitespaceAndNormalizesXmlLineEndings) {
+  const auto parsed = ParseTtml(
+      "<tt xml:space='preserve'><body><p dur='1s'> \tA\r\nB\rC&#13;"
+      "<span>  D\n</span><br/>  E </p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, " \tA\nB\nC\r");
+  EXPECT_EQ(runs[1].text, "  D\n");
+  EXPECT_EQ(runs[2].text, "\n");
+  EXPECT_EQ(runs[3].text, "  E ");
+}
+
+TEST(TtmlParserTest, InheritsAndResetsXmlSpace) {
+  const auto parsed = ParseTtml(
+      "<tt xml:space='preserve'><body><div><p dur='1s'> A "
+      "<span xml:space='default'>  B  <span> C </span> D  </span>"
+      "<span xml:space='preserve'>  E\n F  </span> G </p>"
+      "<p dur='1s' xml:space='default'>  H <span xml:space='preserve'>"
+      " I  </span>  J  </p></div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 2U);
+  const auto& first = parsed->text_cues[0].runs;
+  ASSERT_EQ(first.size(), 6U);
+  EXPECT_EQ(first[0].text, " A ");
+  EXPECT_EQ(first[1].text, "B ");
+  EXPECT_EQ(first[2].text, "C ");
+  EXPECT_EQ(first[3].text, "D ");
+  EXPECT_EQ(first[4].text, "  E\n F  ");
+  EXPECT_EQ(first[5].text, " G ");
+  const auto& second = parsed->text_cues[1].runs;
+  ASSERT_EQ(second.size(), 3U);
+  EXPECT_EQ(second[0].text, "H ");
+  EXPECT_EQ(second[1].text, " I  ");
+  EXPECT_EQ(second[2].text, "J");
+  EXPECT_FALSE(ParseTtml("<tt xml:space='invalid'/>").ok());
+}
+
+TEST(TtmlParserTest, TreatsBreaksAndPreservedLinefeedsAsBoundaries) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'>  A <span>  <br/>  B  </span> <br/>"
+      " <span xml:space='preserve'>\n  C \n</span>  D "
+      "<span xml:space='preserve'>\n</span> E  </p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 8U);
+  EXPECT_EQ(runs[0].text, "A");
+  EXPECT_EQ(runs[1].text, "\n");
+  EXPECT_EQ(runs[2].text, "B");
+  EXPECT_EQ(runs[3].text, "\n");
+  EXPECT_EQ(runs[4].text, "\n  C \n");
+  EXPECT_EQ(runs[5].text, "D");
+  EXPECT_EQ(runs[6].text, "\n");
+  EXPECT_EQ(runs[7].text, "E");
+}
+
 TEST(TtmlParserTest, PreservesNestedRubyAnnotationTextInOrder) {
   const auto parsed = ParseTtml(
       "<tt><body><p dur='1s'><span ruby='text'>before "
@@ -95,6 +169,15 @@ TEST(TtmlParserTest, PreservesNestedRubyAnnotationTextInOrder) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   ASSERT_EQ(parsed->text_cues.size(), 1U);
   EXPECT_EQ(parsed->text_cues[0].ruby_annotation, "before nested after\nlast");
+}
+
+TEST(TtmlParserTest, NormalizesRubyAndKeepsNonXmlWhitespace) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'><span ruby='text'>  A&#160;"
+      "  <span> B </span> <br/> C  </span></p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_EQ(parsed->text_cues[0].ruby_annotation, "A\xc2\xa0 B\nC");
 }
 
 TEST(TtmlParserTest, ResolvesEndAndDurationAgainstParentTiming) {
@@ -205,9 +288,10 @@ TEST(TtmlParserTest, DecodesNumericReferencesInTextAndAttributes) {
         std::pair{"&#000000000000000000065;&#x0004a;&#38;#60;&#60;&#34;"
                   "&#38;xxe;",
                   "AJ&#60;<\"&xxe;"}}) {
-    const std::string input = "<tt><body><p dur='1s' xml:lang='" +
-                              std::string(reference) + "'>" +
-                              std::string(reference) + "</p></body></tt>";
+    const std::string input =
+        "<tt><body><p dur='1s' xml:space='preserve' xml:lang='" +
+        std::string(reference) + "'>" + std::string(reference) +
+        "</p></body></tt>";
     const auto parsed = ParseTtml(input);
     ASSERT_TRUE(parsed.ok()) << reference << ": " << parsed.status();
     ASSERT_EQ(parsed->text_cues.size(), 1U);
