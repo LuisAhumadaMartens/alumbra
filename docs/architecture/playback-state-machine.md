@@ -120,8 +120,6 @@ The reset transitions and every row above are exercised by `EveryLegalTransition
 independent copy of this table. Every transition is also reported to `Config::on_transition` as a
 `StateTransition`; #50's trace macros will subscribe to that hook when they land.
 
-## Port contract assumptions
-
 ## Seeking
 
 `currentTime` uses an accurate seek. The sample source resolves the requested presentation time and the decode
