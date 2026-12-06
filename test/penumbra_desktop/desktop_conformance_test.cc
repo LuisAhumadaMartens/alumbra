@@ -28,6 +28,7 @@
 #include "penumbra_conformance/port_harness.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
+#include "umbra/source/file_url.h"
 
 namespace penumbra::desktop::test {
 namespace {
@@ -127,6 +128,22 @@ class DesktopHarness final : public conformance::PortHarness {
                                           .seekable = false};
   }
 
+  absl::StatusOr<conformance::ByteStreamFixture> LoadByteStreamRangeFixture()
+      override {
+    auto clip = LoadFallbackClip();
+    if (!clip.ok()) {
+      return clip.status();
+    }
+    auto url = umbra::source::FileUrlFromPath(
+        absl::StrCat(LUX_FALLBACK_FIXTURE_DIR, "/", clip->name_hint));
+    if (!url.ok()) {
+      return url.status();
+    }
+    return conformance::ByteStreamFixture{.url = std::move(*url),
+                                          .bytes = std::move(clip->bytes),
+                                          .seekable = true};
+  }
+
   absl::StatusOr<std::string> LoadByteStreamErrorFixture() override {
     conformance::HttpFixture response;
     response.status = 404;
@@ -151,6 +168,7 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,
+                        conformance::Capability::kByteStreamRangeFixture,
                         conformance::Capability::kByteStreamErrorFixture},
        .capability_query_budget = absl::Milliseconds(1)}};
   return cases;
