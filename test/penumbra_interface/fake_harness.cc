@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -20,6 +21,7 @@
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/port_harness.h"
@@ -44,8 +46,12 @@ class FakeHarness final : public PortHarness {
 
   absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
       override {
+    auto config = conformance::VideoStream();
+    auto& video = std::get<VideoInfo>(config.info.format);
+    video.coded_width = video.display_width = 2;
+    video.coded_height = video.display_height = 2;
     return conformance::DecoderVideoFixture{
-        .config = conformance::VideoStream(),
+        .config = std::move(config),
         .samples = {conformance::MakeSample(conformance::kVideoTrack, 0),
                     conformance::MakeSample(conformance::kVideoTrack, 1)},
         .presentation_times = {MediaTime::Zero(),
