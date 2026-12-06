@@ -51,7 +51,7 @@ an `.xcresult`; artefact upload still needs a CI canary verification in a throwa
 exists yet. The separate iPhone Address Sanitizer and Thread Sanitizer runs instrument the Swift test
 build; the shared release XCFramework is not sanitizer-instrumented, so these runs do not provide full native
 engine sanitizer coverage. The workflow shares slice build products as an artefact, not a persistent build
-cache. Its vcpkg binary cache is saved by default-branch scheduled or manually dispatched runs.
+cache. It restores the vcpkg binary cache but does not save it for the configured events.
 
 Simulators cannot validate hardware decode, Picture in Picture, AirPlay, or FairPlay. Those require the device
 testing in #216. Branch protection and required checks must be configured separately; path-filtered jobs should
