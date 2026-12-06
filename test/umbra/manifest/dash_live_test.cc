@@ -574,5 +574,137 @@ TEST(DashTimeTemplateRefreshTest, RefresherPublishesSlidingWindow) {
   (*refresher)->Stop();
 }
 
+TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
+  const std::string xml = SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1);
+  auto initial = ParseDashMpd(xml);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  base::TestTaskEnvironment environment;
+  auto transport = std::make_shared<FakeHttpTransport>();
+  std::optional<DashMpdRefreshUpdate> update;
+  std::optional<absl::Status> error;
+  auto refresher = DashMpdRefresher::Create(
+      {.presentation =
+           std::make_shared<const Presentation>(std::move(*initial)),
+       .manifest_url = "https://origin.test/live.mpd?token=1",
+       .transport = transport,
+       .runner =
+           environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .cmcd = DashRefreshCmcd{.query = true, .session_id = "same"},
+       .on_update = [&](absl::StatusOr<DashMpdRefreshUpdate> result) {
+         if (result.ok()) {
+           update = std::move(*result);
+         } else {
+           error = result.status();
+         }
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  (*refresher)->Start();
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 1U);
+  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22";
+  EXPECT_EQ(transport->Requests()[0]->request.url,
+            "https://origin.test/live.mpd?token=1&" + query);
+  penumbra::HttpResponseHead head;
+  head.status = 200;
+  head.final_url = "https://edge.test/new/live.mpd?server=2&" + query + "&x=3";
+  ASSERT_TRUE(
+      transport->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+  transport->Chunk(0, std::vector<std::uint8_t>(xml.begin(), xml.end()));
+  transport->Complete(0, 200, xml.size());
+  environment.RunUntilIdle();
+  ASSERT_TRUE(update.has_value())
+      << (error.has_value() ? error->ToString() : "no update");
+  EXPECT_EQ(update->manifest_url,
+            "https://edge.test/new/live.mpd?server=2&x=3");
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 2U);
+  EXPECT_EQ(transport->Requests()[1]->request.url,
+            "https://edge.test/new/live.mpd?server=2&x=3&" + query);
+  (*refresher)->Stop();
+}
+
+TEST(DashMpdRefresherTest, RejectsExistingCmcdAndInvalidSession) {
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    const bool duplicate = scenario == 2;
+    auto initial = ParseDashMpd(SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1));
+    ASSERT_TRUE(initial.ok()) << initial.status();
+    base::TestTaskEnvironment environment;
+    auto transport = std::make_shared<FakeHttpTransport>();
+    std::optional<absl::Status> error;
+    int notifications = 0;
+    auto refresher = DashMpdRefresher::Create(
+        {.presentation =
+             std::make_shared<const Presentation>(std::move(*initial)),
+         .manifest_url = duplicate ? "https://e.test/live?%43MCD=other"
+                                   : "https://e.test/live",
+         .transport = transport,
+         .runner = environment.CreateSequencedTaskRunner(
+             base::TaskPriority::kControl),
+         .cmcd = DashRefreshCmcd{.query = scenario != 1,
+                                 .session_id =
+                                     duplicate ? "id" : std::string(65, 'x')},
+         .on_update = [&](const absl::StatusOr<DashMpdRefreshUpdate>& result) {
+           ++notifications;
+           if (!result.ok()) {
+             error = result.status();
+           }
+         }});
+    ASSERT_TRUE(refresher.ok()) << refresher.status();
+    (*refresher)->Start();
+    environment.FastForwardBy(absl::Seconds(1));
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->code(), absl::StatusCode::kInvalidArgument);
+    EXPECT_TRUE(IsDashRefreshCmcdError(*error));
+    EXPECT_EQ(notifications, 1);
+    environment.FastForwardBy(absl::Seconds(10));
+    EXPECT_EQ(notifications, 1);
+    EXPECT_TRUE(transport->Requests().empty());
+    (*refresher)->Stop();
+  }
+}
+
+TEST(DashMpdRefresherTest, AmbiguousRedirectCmcdFailureStopsRefresh) {
+  const std::string xml = SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1);
+  auto initial = ParseDashMpd(xml);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  base::TestTaskEnvironment environment;
+  auto transport = std::make_shared<FakeHttpTransport>();
+  int notifications = 0;
+  std::optional<absl::Status> error;
+  auto refresher = DashMpdRefresher::Create(
+      {.presentation =
+           std::make_shared<const Presentation>(std::move(*initial)),
+       .manifest_url = "https://origin.test/live.mpd",
+       .transport = transport,
+       .runner =
+           environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .cmcd = DashRefreshCmcd{.query = true, .session_id = "same"},
+       .on_update = [&](const absl::StatusOr<DashMpdRefreshUpdate>& result) {
+         ++notifications;
+         if (!result.ok()) {
+           error = result.status();
+         }
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  (*refresher)->Start();
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 1U);
+  penumbra::HttpResponseHead head;
+  head.status = 200;
+  head.final_url = "https://edge.test/live.mpd?CMCD=changed&token=1";
+  ASSERT_TRUE(
+      transport->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+  transport->Chunk(0, std::vector<std::uint8_t>(xml.begin(), xml.end()));
+  transport->Complete(0, 200, xml.size());
+  environment.RunUntilIdle();
+  ASSERT_TRUE(error.has_value());
+  EXPECT_TRUE(IsDashRefreshCmcdError(*error));
+  EXPECT_EQ(notifications, 1);
+  transport->Fail(0, absl::UnavailableError("late failure"));
+  environment.FastForwardBy(absl::Seconds(10));
+  EXPECT_EQ(transport->Requests().size(), 1U);
+  EXPECT_EQ(notifications, 1);
+}
+
 }
 }

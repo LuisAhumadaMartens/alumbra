@@ -1054,10 +1054,21 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
          .manifest_url = config_.manifest_url,
          .transport = config_.transport,
          .runner = config_.runner,
+         .cmcd = config_.fetch.cmcd.has_value()
+                     ? std::make_optional(manifest::DashRefreshCmcd{
+                           .query = config_.fetch.cmcd->query,
+                           .session_id = config_.fetch.cmcd->session_id})
+                     : std::nullopt,
          .on_update =
              [weak](absl::StatusOr<manifest::DashMpdRefreshUpdate> update) {
                const std::shared_ptr<Impl> owner = weak.lock();
-               if (owner == nullptr || owner->closed_ || !update.ok()) {
+               if (owner == nullptr || owner->closed_) {
+                 return;
+               }
+               if (!update.ok()) {
+                 if (manifest::IsDashRefreshCmcdError(update.status())) {
+                   owner->Fail(update.status());
+                 }
                  return;
                }
                owner->ApplyDashRefresh(std::move(*update));

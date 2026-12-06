@@ -99,7 +99,9 @@ when the player wires the engine; the fetcher takes a plain struct and reads no 
 
 When `network.cmcd.enabled` is set, the adaptive source assigns a random
 session identifier per load and sends CMCD on initialisation and media segment
-requests. `network.cmcd.mode` selects headers or a query argument. The request
+requests and live DASH MPD refresh requests. `network.cmcd.mode` selects
+headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
+session identifier as its segments. The segment request
 includes the streaming format, session identifier and, for media, the declared
 bitrate when known. DASH video and audio requests identify their object type;
 HLS video requests omit it because the selected variant can be multiplexed.
@@ -107,9 +109,18 @@ Initialisation requests use the initialisation object type. Key and index
 requests do not carry CMCD. Existing URL query arguments and fragments are
 preserved.
 
-Manifest requests, buffer and startup state, integrator-supplied content IDs,
-CMSD response hints are not yet connected. The web player uses query mode as
-its port default, while an explicit setting can select header mode.
+Initial source-router manifest requests do not carry CMCD: the byte-stream
+request contract cannot carry per-request headers. Other manifest requests,
+including HLS playlists, are not connected. Query mode rejects an existing CMCD
+parameter and removes the injected value from the final URL before resolving
+segments or scheduling another refresh, including after redirects; other
+server parameters are preserved. Buffer and startup state, integrator-supplied
+content IDs and CMSD response hints are not yet connected. Redirected CMCD
+values that cannot be identified as the injected value, or multiple identical
+values, fail the refresh rather than being silently removed. CMCD errors are
+reported and stop the refresher; ordinary refresh failures retain their retry
+behaviour. The web player uses query mode as its port default, while an explicit
+setting can select header mode.
 
 ## Cancel on supersede
 

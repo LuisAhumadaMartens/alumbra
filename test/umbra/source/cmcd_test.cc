@@ -155,5 +155,27 @@ TEST(CmcdTest, RejectsInvalidEnums) {
   EXPECT_FALSE(SerializeCmcdQuery(data).ok());
 }
 
+TEST(CmcdTest, QueryInsertionAndRemovalPreserveOtherParameters) {
+  std::string url = "https://example.test/a?token=1#fragment";
+  ASSERT_TRUE(AddCmcdQuery(url, "CMCD=ot%3Dm").ok());
+  EXPECT_EQ(url, "https://example.test/a?token=1&CMCD=ot%3Dm#fragment");
+  auto removed = RemoveInjectedCmcdQuery(
+      "https://edge.test/a?first=1&%43MCD=ot%3dm&last=2#f", "CMCD=ot%3Dm");
+  ASSERT_TRUE(removed.ok()) << removed.status();
+  EXPECT_EQ(*removed, "https://edge.test/a?first=1&last=2#f");
+  removed = RemoveInjectedCmcdQuery(
+      "https://edge.test/a?CMCD=other&CMCD=ot%3Dm&x=1", "CMCD=ot%3Dm");
+  ASSERT_TRUE(removed.ok());
+  EXPECT_EQ(*removed, "https://edge.test/a?CMCD=other&x=1");
+  EXPECT_FALSE(RemoveInjectedCmcdQuery("https://edge.test/a?CMCD=changed&x=1",
+                                       "CMCD=ot%3Dm")
+                   .ok());
+  EXPECT_FALSE(RemoveInjectedCmcdQuery("https://e/a?CMCD=ot%3Dm&CMCD=ot%3Dm",
+                                       "CMCD=ot%3Dm")
+                   .ok());
+  url = "https://example.test/a?%43MCD=other";
+  EXPECT_FALSE(AddCmcdQuery(url, "CMCD=ot%3Dm").ok());
+}
+
 }
 }
