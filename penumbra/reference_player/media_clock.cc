@@ -22,14 +22,32 @@ int64_t Clamp(int64_t value) {
 }
 
 int64_t Advance(int64_t position, int64_t elapsed_us, double rate) {
+  if (elapsed_us == 0) {
+    return Clamp(position);
+  }
   const long double amount = static_cast<long double>(elapsed_us) * rate;
-  if (amount > static_cast<long double>(std::numeric_limits<int64_t>::max())) {
-    return std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  constexpr long double kSignedRange = 0x1p63L;
+  if (amount >= kSignedRange) {
+    if (position >= 0 || amount >= 2 * kSignedRange) {
+      return kMax;
+    }
+    const int64_t base = position - std::numeric_limits<int64_t>::min();
+    const auto remainder = static_cast<int64_t>(amount - kSignedRange);
+    return remainder > kMax - base ? kMax : base + remainder;
   }
-  if (amount < static_cast<long double>(std::numeric_limits<int64_t>::min())) {
-    return std::numeric_limits<int64_t>::min() + 2;
+  if (amount <= -kSignedRange) {
+    return kMin;
   }
-  return Clamp(position + static_cast<int64_t>(amount));
+  const auto delta = static_cast<int64_t>(amount);
+  if (delta > 0 && position > kMax - delta) {
+    return kMax;
+  }
+  if (delta < 0 && position < kMin - delta) {
+    return kMin;
+  }
+  return Clamp(position + delta);
 }
 
 }

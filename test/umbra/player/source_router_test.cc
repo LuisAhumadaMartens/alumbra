@@ -39,6 +39,7 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
+#include "umbra/source/http_byte_stream_provider.h"
 #include "umbra/source/scheme_registry.h"
 #include "umbra/source/source_resolver.h"
 
@@ -203,6 +204,144 @@ TEST_F(SourceRouterTest, DashManifestRespectsConfiguredSizeLimit) {
     EXPECT_EQ(sink->error.has_value(), !test_case.accepted);
     EXPECT_EQ(!transport_->Requests().empty(), test_case.accepted);
     ASSERT_TRUE(runner_->PostTask([&] { routed->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
+TEST_F(SourceRouterTest, HlsDefaultAudioPriorityRespectsGroupAmbiguity) {
+  for (const bool multiple_groups : {false, true}) {
+    SCOPED_TRACE(multiple_groups);
+    const std::string playlist =
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:7\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Autoselect\","
+        "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"audio/auto.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"" +
+        std::string(multiple_groups ? "other" : "aud") +
+        "\",NAME=\"Default\",LANGUAGE=\"fr\",DEFAULT=YES,AUTOSELECT=YES,"
+        "URI=\"audio/default.m3u8\"\n" +
+        (multiple_groups
+             ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Autoselect\","
+               "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"audio/other-auto.m3u8\"\n"
+               "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Default\","
+               "LANGUAGE=\"fr\",DEFAULT=YES,AUTOSELECT=YES,"
+               "URI=\"audio/aud-default.m3u8\"\n"
+             : "") +
+        "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+        "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n"
+        "video/720p.m3u8\n" +
+        (multiple_groups ? "#EXT-X-STREAM-INF:BANDWIDTH=3000000,"
+                           "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"other\"\n"
+                           "video/other.m3u8\n"
+                         : "");
+
+    auto parsed = manifest::ParseHlsPlaylist(
+        playlist, {.base_uri = "https://media.example.test/master.m3u8",
+                   .query_parameters = {},
+                   .imported_variables = {},
+                   .strict = false,
+                   .warning_sink = {}});
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    ASSERT_FALSE(parsed->periods.empty());
+    const auto& switching_sets = parsed->periods.front()->switching_sets;
+    const auto expected_set = std::ranges::find_if(
+        switching_sets, [multiple_groups](const auto& set) {
+          return set->type == penumbra::StreamType::kAudio &&
+                 set->label == (multiple_groups ? "Autoselect" : "Default") &&
+                 !set->tracks.empty();
+        });
+    ASSERT_NE(expected_set, switching_sets.end());
+    ASSERT_EQ((*expected_set)->tracks.size(), multiple_groups ? 2U : 1U);
+    const std::string expected_id = (*expected_set)->tracks.front()->id.Value();
+
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(playlist.begin(), playlist.end()), true, true,
+        4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create = CreateSourceResolver(
+        resolver, runner_,
+        std::static_pointer_cast<penumbra::HttpTransport>(transport_),
+        redactor_);
+    auto routed = create("fake://example.test/master.m3u8", nullptr,
+                         DefaultTextOptions(), {}, false, {},
+                         manifest::kDefaultDashMpdMaxBytes);
+    ASSERT_NE(routed, nullptr);
+
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    std::string selected_id;
+    for (size_t attempt = 0; attempt < 20 && selected_id.empty(); ++attempt) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+      ASSERT_TRUE(runner_->PostTask(
+          [&] { selected_id = routed->SelectedAudioTrackId(); }));
+      environment_.RunUntilIdle();
+    }
+    EXPECT_EQ(selected_id, expected_id);
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
+TEST_F(SourceRouterTest, ResolvesDashRequestsAgainstRedirectedManifestUrl) {
+  constexpr std::string_view origin_url =
+      "https://origin.test/old/manifest.mpd";
+  constexpr std::string_view final_url = "https://edge.test/new/manifest.mpd";
+  for (const bool with_base_url : {false, true}) {
+    SCOPED_TRACE(with_base_url);
+    const std::string manifest =
+        std::string("<MPD type='static' mediaPresentationDuration='PT2S'>") +
+        (with_base_url ? "<BaseURL>assets/</BaseURL>" : "") +
+        "<Period id='p'><AdaptationSet id='v' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='1000'>"
+        "<SegmentTemplate initialization='init.mp4' media='$Number$.m4s' "
+        "duration='2'/></Representation></AdaptationSet></Period></MPD>";
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto provider = source::HttpByteStreamProvider::Create(
+        {.transport = transport_, .runner = runner_, .redactor = redactor_},
+        {});
+    ASSERT_TRUE(provider.ok()) << provider.status();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(*provider).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create(std::string(origin_url), nullptr, DefaultTextOptions(),
+                         {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    environment_.RunUntilIdle();
+    ASSERT_EQ(transport_->Requests().size(), 1U);
+    EXPECT_EQ(transport_->Requests()[0]->request.url, origin_url);
+    penumbra::HttpResponseHead head;
+    head.status = 200;
+    head.final_url = std::string(final_url);
+    head.headers = {
+        {.name = "Content-Type", .value = "application/dash+xml"},
+        {.name = "Content-Length", .value = std::to_string(manifest.size())}};
+    ASSERT_TRUE(
+        transport_->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+    transport_->Chunk(0,
+                      std::vector<uint8_t>(manifest.begin(), manifest.end()));
+    transport_->Complete(0, 200, manifest.size());
+    environment_.RunUntilIdle();
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_EQ(transport_->Requests().size(), 3U);
+    const std::string base_url = with_base_url ? "https://edge.test/new/assets/"
+                                               : "https://edge.test/new/";
+    EXPECT_EQ(transport_->Requests()[1]->request.url, base_url + "init.mp4");
+    EXPECT_EQ(transport_->Requests()[2]->request.url, base_url + "1.m4s");
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
     environment_.RunUntilIdle();
   }
 }

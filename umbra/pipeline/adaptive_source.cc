@@ -728,7 +728,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           });
       return absl::OkStatus();
     }
-    return StartFetcher();
+    const absl::Status status = StartFetcher();
+    if (!status.ok()) {
+      Fail(status);
+    }
+    return status;
   }
 
   const manifest::Period* InitialDashPeriod(
@@ -784,7 +788,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (config_.presentation->protocol == manifest::Protocol::kDash) {
       auto status = SelectInitialDashPeriod(fetch_position);
       if (!status.ok()) {
-        Fail(status);
         return status;
       }
     }
@@ -876,7 +879,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (video_track_ != nullptr) {
       absl::Status status = Select(fetch::StreamKind::kVideo, video_track_);
       if (!status.ok()) {
-        Fail(status);
         return status;
       }
       if (closed_) {
@@ -886,7 +888,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (audio_track_ != nullptr) {
       absl::Status status = Select(fetch::StreamKind::kAudio, audio_track_);
       if (!status.ok()) {
-        Fail(status);
         return status;
       }
       if (closed_) {
@@ -896,7 +897,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (video_track_ == nullptr && audio_track_ == nullptr) {
       const absl::Status status =
           absl::InvalidArgumentError("presentation has no audio or video");
-      Fail(status);
       return status;
     }
     return absl::OkStatus();

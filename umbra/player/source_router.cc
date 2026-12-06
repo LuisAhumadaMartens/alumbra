@@ -528,7 +528,8 @@ class RoutedSource final : public pipeline::SampleSource {
 
     void SelectInitialAudioTrack(
         const std::vector<std::shared_ptr<const manifest::SwitchingSet>>&
-            audio_sets) {
+            audio_sets,
+        bool prefer_hls_default) {
       if (audio_sets.empty()) {
         return;
       }
@@ -547,12 +548,18 @@ class RoutedSource final : public pipeline::SampleSource {
       auto index = FindPreferredAudioTrack(preferred_languages_, languages,
                                            descriptions, prefer_descriptions_);
       if (!index.has_value()) {
-        const auto preferred =
-            std::ranges::find_if(audio_sets, [](const auto& set) {
-              return set->is_default || set->autoselect ||
-                     std::ranges::find(set->roles, manifest::Role::kMain) !=
-                         set->roles.end();
-            });
+        auto preferred = audio_sets.end();
+        if (prefer_hls_default) {
+          preferred = std::ranges::find_if(
+              audio_sets, [](const auto& set) { return set->is_default; });
+        }
+        if (preferred == audio_sets.end()) {
+          preferred = std::ranges::find_if(audio_sets, [](const auto& set) {
+            return set->is_default || set->autoselect ||
+                   std::ranges::find(set->roles, manifest::Role::kMain) !=
+                       set->roles.end();
+          });
+        }
         index = preferred == audio_sets.end()
                     ? 0
                     : static_cast<std::size_t>(preferred - audio_sets.begin());
@@ -573,6 +580,11 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       const std::string_view text(reinterpret_cast<const char*>(result->data()),
                                   result->size());
+      std::string manifest_url = resolved_.url.ToString();
+      if (manifest_type_ == source::SourceType::kDash &&
+          !data_source_->Info().final_url.empty()) {
+        manifest_url = data_source_->Info().final_url;
+      }
       absl::StatusOr<manifest::Presentation> presentation =
           manifest_type_ == source::SourceType::kHls
               ? manifest::ParseHlsPlaylist(
@@ -581,17 +593,36 @@ class RoutedSource final : public pipeline::SampleSource {
                            .imported_variables = {},
                            .strict = false,
                            .warning_sink = {}})
-              : manifest::ParseDashMpd(text, max_mpd_bytes_);
+              : manifest::ParseDashMpd(text, manifest_url, max_mpd_bytes_);
       if (!presentation.ok()) {
         Fail(presentation.status());
         return;
       }
-      SelectInitialAudioTrack(AudioSwitchingSets(*presentation));
+      bool single_audio_group = false;
+      if (presentation->hls.has_value()) {
+        std::optional<std::string_view> first_group;
+        bool multiple_groups = false;
+        for (const manifest::HlsRendition& rendition :
+             presentation->hls->renditions) {
+          if (rendition.type != manifest::RenditionType::kAudio) {
+            continue;
+          }
+          if (!first_group.has_value()) {
+            first_group = rendition.group_id;
+          } else if (*first_group != rendition.group_id) {
+            multiple_groups = true;
+            break;
+          }
+        }
+        single_audio_group = first_group.has_value() && !multiple_groups;
+      }
+      SelectInitialAudioTrack(AudioSwitchingSets(*presentation),
+                              single_audio_group);
       pipeline::AdaptiveSourceConfig config;
       AddManifestTextTracks(*presentation);
       config.presentation =
           std::make_shared<manifest::Presentation>(std::move(*presentation));
-      config.manifest_url = resolved_.url.ToString();
+      config.manifest_url = std::move(manifest_url);
       config.initial_audio_track = initial_audio_track_;
       config.transport = transport_;
       config.runner = runner_;

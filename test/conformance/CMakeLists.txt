@@ -47,6 +47,18 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       LABELS "conformance"
       FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
       TIMEOUT 40)
+  if(LUX_BUILD_UI)
+    add_test(NAME conformance.desktop_playback.frame-numbered-h264-mp4.windowed
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" --windowed)
+    set_tests_properties(conformance.desktop_playback.frame-numbered-h264-mp4.windowed
+      PROPERTIES
+        LABELS "conformance"
+        FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 40)
+  endif()
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)

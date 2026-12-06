@@ -15,6 +15,9 @@ The parser resolves inherited begin times and end bounds, explicit `end` and `du
 frame-rate multipliers, tick rates and `timeBase="media"`. A sample caller supplies its media-time offset through
 `sample_time_offset`, so every sample's cue times are mapped onto the containing media timeline.
 Offset times require a non-negative decimal number and a TTML metric; bare numbers, signs and exponents are rejected.
+Clock times require the TTML field widths and digit syntax. Minutes and seconds are range checked, and frame and
+sub-frame numbers are bounded by their nominal rates. Sub-frames are converted using the effective frame rate.
+The value 60 for seconds is accepted, but leap-second semantics are not interpreted.
 When both `end` and `dur` are present, the earlier bound applies, subject to the parent end. Frame-rate multipliers
 contain two positive integers separated by XML whitespace.
 When no tick rate is specified, the default is one tick per second without an explicit frame rate; otherwise it is
