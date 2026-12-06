@@ -22,7 +22,7 @@ def main():
         return 2
     runner, analyser = sys.argv[1:3]
     rate = sys.argv[3] if len(sys.argv) == 4 else None
-    with tempfile.TemporaryDirectory(prefix="alumbra-av-sync-") as directory:
+    with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
         clip = root / "capture.mp4"
         capture = root / "capture.json"
