@@ -530,7 +530,8 @@ class RoutedSource final : public pipeline::SampleSource {
                     text, {.base_uri = resolved_.url.ToString(),
                            .query_parameters = {},
                            .imported_variables = {},
-                           .strict = false})
+                           .strict = false,
+                           .warning_sink = {}})
               : manifest::ParseDashMpd(text);
       if (!presentation.ok()) {
         Fail(presentation.status());
@@ -773,7 +774,8 @@ class RoutedSource final : public pipeline::SampleSource {
                 manifest::ParseHlsPlaylist(*payload, {.base_uri = playlist_url,
                                                       .query_parameters = {},
                                                       .imported_variables = {},
-                                                      .strict = false});
+                                                      .strict = false,
+                                                      .warning_sink = {}});
             if (!playlist.ok()) {
               return;
             }
