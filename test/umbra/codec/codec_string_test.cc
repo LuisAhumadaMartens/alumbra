@@ -2,6 +2,7 @@
 
 #include <array>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -227,6 +228,18 @@ TEST(CodecStringTest, ParsesHlsAndDashCodecLists) {
   EXPECT_TRUE(ParseCodecList("")->empty());
   EXPECT_FALSE(ParseCodecList("avc1.640020,,ac-3").ok());
   EXPECT_FALSE(ParseCodecList("avc1.640020,bogus").ok());
+}
+
+TEST(CodecStringTest, ParsesSupplementalCodecCompatibilityBrands) {
+  const auto codecs =
+      ParseSupplementalCodecList("dvh1.08.07/db4h/cmfc, avc1.640020");
+  ASSERT_TRUE(codecs.ok()) << codecs.status();
+  ASSERT_EQ(codecs->size(), 2);
+  EXPECT_TRUE(std::holds_alternative<DolbyVisionCodec>(codecs->front()));
+  EXPECT_FALSE(ParseSupplementalCodecList("dvh1.08.07/").ok());
+  EXPECT_FALSE(ParseSupplementalCodecList("dvh1.08.07/db4").ok());
+  EXPECT_FALSE(ParseSupplementalCodecList("dvh1.08.07/db h").ok());
+  EXPECT_FALSE(ParseSupplementalCodecList("dvh1.08.07/db4h,,avc1.640020").ok());
 }
 
 }

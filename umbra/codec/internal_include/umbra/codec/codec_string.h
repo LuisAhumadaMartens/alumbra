@@ -123,6 +123,9 @@ using CodecDescription =
 [[nodiscard]] absl::StatusOr<std::vector<CodecDescription>> ParseCodecList(
     std::string_view attribute);
 
+[[nodiscard]] absl::StatusOr<std::vector<CodecDescription>>
+ParseSupplementalCodecList(std::string_view attribute);
+
 [[nodiscard]] penumbra::CodecId CodecIdOf(const CodecDescription& codec);
 
 }

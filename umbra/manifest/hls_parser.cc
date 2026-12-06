@@ -1840,7 +1840,7 @@ class HlsParser {
     }
     if (extension->supplemental_codecs.has_value()) {
       const auto supplemental =
-          codec::ParseCodecList(*extension->supplemental_codecs);
+          codec::ParseSupplementalCodecList(*extension->supplemental_codecs);
       if (!supplemental.ok()) {
         return Failure(line_number_, "EXT-X-STREAM-INF",
                        "invalid SUPPLEMENTAL-CODECS");

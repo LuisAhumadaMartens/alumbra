@@ -490,6 +490,30 @@ absl::StatusOr<std::vector<CodecDescription>> ParseCodecList(
   return codecs;
 }
 
+absl::StatusOr<std::vector<CodecDescription>> ParseSupplementalCodecList(
+    std::string_view attribute) {
+  std::vector<CodecDescription> codecs;
+  const std::string_view trimmed = absl::StripAsciiWhitespace(attribute);
+  if (trimmed.empty()) {
+    return codecs;
+  }
+  for (std::string_view item : absl::StrSplit(trimmed, ',')) {
+    item = absl::StripAsciiWhitespace(item);
+    const std::vector<std::string_view> fields = absl::StrSplit(item, '/');
+    LUX_ASSIGN_OR_RETURN(CodecDescription codec,
+                         ParseCodecString(fields.front()));
+    for (std::size_t i = 1; i < fields.size(); ++i) {
+      if (fields[i].size() != 4 || !std::ranges::all_of(fields[i], [](char c) {
+            return c >= '!' && c <= '~';
+          })) {
+        return InvalidCodecString("invalid supplemental codec brand");
+      }
+    }
+    codecs.push_back(std::move(codec));
+  }
+  return codecs;
+}
+
 penumbra::CodecId CodecIdOf(const CodecDescription& codec) {
   struct Identifier {
     penumbra::CodecId operator()([[maybe_unused]] const AvcCodec& avc) const {
