@@ -21,10 +21,14 @@ other configurations. Enabled code may still be unreachable in Lux; turned off
 entry points can share internal code with enabled components.
 
 An exemption in this document means a scoped review observation, not an
-automated scanner waiver. The native scan does not accept Git exemptions:
-the same commit can be used by different ports and triplets. Do not waive
-an unverified finding. Recheck these observations after changing versions,
-build features, advisory data, or triplets.
+automated scanner waiver. The native scan supports separate, expiring Git
+exemptions scoped to the advisory, source commit, port, installed version,
+triplet, and exact feature set. Each entry requires a reason and evidence.
+Every installed use of a matched commit must be covered. See
+[the scan documentation](dependency-security.md#exemptions).
+No observation here alone creates a waiver. Do not waive an unverified finding;
+recheck observations after changing versions, build features, advisory data,
+or triplets.
 
 ## FFmpeg priority findings
 
@@ -270,8 +274,22 @@ is unresolved. Its recorded CVSS score is 5.3, medium. It concerns DTLS
 handshake reassembly. OSV associates the 3.5.10 tag commit with a fix, but
 the release notes do not list this CVE. The [backport request](https://github.com/openssl/openssl/pull/33729),
 which names the 3.5 branch, was open when checked on 5 December 2026. Do
-not infer a fix from the tag mapping; confirm the backport and DTLS
-reachability.
+not infer a fix from the tag mapping; confirm the backport.
+
+The locally rebuilt arm64 macOS release and debug configuration dumps list
+`no-dtls`, `no-dtls1-method`, and `no-dtls1_2-method`. Their generated
+headers and the installed header define the corresponding `OPENSSL_NO_*`
+macros. In the release archive, a local probe using the retained generic
+`DTLS_client_method` and `DTLS_server_method` symbols could create contexts,
+but both handshake attempts failed with `no protocols available`. Generic
+DTLS methods and internal DTLS symbols still exist in both archives; the
+flags do not prove all DTLS code was removed. The probe did not exercise a
+crafted network handshake, the debug archive, or other triplets. The
+[upstream advisory](https://osv.dev/vulnerability/CVE-2026-95690) says only
+DTLS endpoints reach the reassembly issue, so this is mitigation evidence
+for the tested release configuration, not proof of an upstream fix or a
+cross-triplet waiver. The local overlay change was uncommitted when assessed;
+verify its final build, integration tests, and each deployed configuration.
 
 ## Further native scan matches
 
