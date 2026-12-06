@@ -398,7 +398,7 @@ export class LuxPlayer extends EventTarget {
       const count = this.module.HEAPU32[countPointer >>> 2];
       for (let index = 0; index < count; index += 1) {
         check(this.module, this.module._lux_player_text_track_at(this.handle, index, trackPointer), "text track lookup");
-        tracks.push(new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3]));
+        tracks.push(new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3], this));
       }
       return tracks;
     } catch (error) {
@@ -435,7 +435,7 @@ export class LuxPlayer extends EventTarget {
       check(this.module, this.module._lux_player_add_text_track(
         this.handle, kind, labelBytes.pointer, labelBytes.size,
         languageBytes.pointer, languageBytes.size, trackPointer), "add text track");
-      return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3]);
+      return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3], this);
     } finally {
       this.module._free(labelBytes.pointer);
       if (languageBytes !== null) {
@@ -588,14 +588,19 @@ export class LuxPlayer extends EventTarget {
 }
 
 export class LuxTextTrack {
-  constructor(module, handle) {
+  constructor(module, handle, player) {
     this.module = module;
     this.handle = handle;
+    this.player = player;
     this.disposed = false;
   }
 
   dispose() {
     if (this.disposed) {
+      return;
+    }
+    if (this.player.disposed) {
+      this.disposed = true;
       return;
     }
     check(this.module, this.module._lux_text_track_release(this.handle), "text track release");
@@ -687,7 +692,7 @@ export class LuxTextTrack {
   }
 
   ensureLive() {
-    if (this.disposed) {
+    if (this.disposed || this.player.disposed) {
       throw new LuxBindingError(2, "disposed text track access");
     }
   }
