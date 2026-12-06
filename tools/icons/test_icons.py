@@ -181,6 +181,34 @@ class IconGoldenTest(unittest.TestCase):
 
 
 class LiteralLintTest(unittest.TestCase):
+    def test_detects_svg_polygon_literals(self):
+        for value in (
+            '<polygon points="0,0 24,0 12,24"/>',
+            "<polyline\n points='-.5,+1e1 2.5,-3 4,5' />",
+            '<polygon points={"0 0 24 0 12 24"} />',
+            '<polyline points={`0,0 12,24`} />',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            '<polygon points={coordinates} />',
+            '<polygon points={makePoints("0,0 24,0")} />',
+            '<polygon points={"0,0 24,0" + extra} />',
+            '<polygon points={`0,0 ${edge}`} />',
+            '<polygon points="0,0 variable" />',
+            '<polygon /><other points="0,0 1,1" />',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_svg_polygon_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('const icon = <svg>\n<polygon points={"0,0 24,0 12,24"}/>\n</svg>')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:2: literal icon path'])
+
     def test_detects_swift_arc_literals(self):
         for value in (
             'path.addArc(center: CGPoint(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)',
