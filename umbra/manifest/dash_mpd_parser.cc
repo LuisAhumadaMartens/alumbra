@@ -1397,7 +1397,7 @@ absl::Status ReadTemplateRuns(
     penumbra::TimeDelta model_period_duration,
     const std::optional<penumbra::TimeDelta>& period_duration,
     std::optional<std::int64_t> segment_limit,
-    TemplateSegmentIndexParameters& parameters, bool is_dynamic);
+    TemplateSegmentIndexParameters& parameters, bool allow_empty_horizon);
 
 absl::Status ApplyTemplateAvailabilityOffset(
     const std::string* availability_offset,
@@ -1555,7 +1555,9 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   }
   if (absl::Status status = ReadTemplateRuns(
           *segment_template, timescale, offset, timeline_duration, run_duration,
-          *segment_limit, parameters, is_dynamic);
+          *segment_limit, parameters,
+          is_dynamic && !model_period.duration.is_finite() &&
+              run_duration.has_value() && run_duration->is_finite());
       !status.ok()) {
     return status;
   }
@@ -1614,10 +1616,10 @@ absl::Status ReadTemplateRuns(
     penumbra::TimeDelta model_period_duration,
     const std::optional<penumbra::TimeDelta>& period_duration,
     std::optional<std::int64_t> segment_limit,
-    TemplateSegmentIndexParameters& parameters, bool is_dynamic) {
+    TemplateSegmentIndexParameters& parameters, bool allow_empty_horizon) {
   if (const Node* timeline = Child(segment_template, "SegmentTimeline")) {
     auto runs = ParseTimelineRuns(*timeline, timescale, model_period_duration,
-                                  offset, segment_limit, is_dynamic);
+                                  offset, segment_limit, allow_empty_horizon);
     if (!runs.ok()) {
       return runs.status();
     }
@@ -1632,7 +1634,7 @@ absl::Status ReadTemplateRuns(
     std::int64_t count = 1;
     if (period_duration.has_value() && period_duration->is_finite()) {
       const std::int64_t micros = period_duration->InMicroseconds();
-      if (is_dynamic && micros <= 0) {
+      if (allow_empty_horizon && micros <= 0) {
         return absl::OkStatus();
       }
       const auto time_base = penumbra::Rational::Create(1, timescale);
