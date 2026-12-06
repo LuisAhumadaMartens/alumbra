@@ -435,6 +435,11 @@ absl::Status internal::SettingsAccess::SetUserFromString(
   return absl::OkStatus();
 }
 
+settings::Snapshot internal::SettingsAccess::Snapshot(
+    const Settings& settings) {
+  return settings.impl_->Store().TakeSnapshot();
+}
+
 class Player::Impl {
  public:
   Impl(PlayerOptions options,
@@ -829,6 +834,9 @@ class Player::Impl {
   Settings& settings() { return settings_; }
   const Settings& settings() const { return settings_; }
   std::shared_ptr<penumbra::Port> GetPort() const { return port_; }
+  bool RunsOnControlSequence() const {
+    return control_ != nullptr && control_->RunsTasksInCurrentSequence();
+  }
 
   void Log(TraceCategory category, LogLevel level, std::string message) const {
     if (!log_sink_ ||
@@ -1121,8 +1129,16 @@ std::shared_ptr<penumbra::Port> PlayerAccess::GetPort(Player& player) {
   return player.impl_->GetPort();
 }
 
+bool PlayerAccess::RunsOnControlSequence(Player& player) {
+  return player.impl_->RunsOnControlSequence();
+}
+
 std::shared_ptr<penumbra::Port> GetPort(Player& player) {
   return PlayerAccess::GetPort(player);
+}
+
+bool RunsOnControlSequence(Player& player) {
+  return PlayerAccess::RunsOnControlSequence(player);
 }
 
 }
