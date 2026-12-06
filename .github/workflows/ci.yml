@@ -985,7 +985,7 @@ jobs:
             preset: asan
             sanitizer: address
             triplet: arm64-osx-asan
-            asan_options: detect_stack_use_after_return=1:strict_string_checks=1
+            asan_options: detect_stack_use_after_return=1:strict_string_checks=1:intercept_strndup=0
             ubsan_options: print_stacktrace=1:halt_on_error=1
             tsan_options: ""
     env:

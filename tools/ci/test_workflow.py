@@ -332,7 +332,8 @@ class WorkflowTest(unittest.TestCase):
                 "print_stacktrace=1:halt_on_error=1")
         self.assertEqual(
             macos_address[0]["asan_options"],
-            "detect_stack_use_after_return=1:strict_string_checks=1")
+            "detect_stack_use_after_return=1:strict_string_checks=1:"
+            "intercept_strndup=0")
         self.assertEqual(
             thread[0]["tsan_options"],
             "halt_on_error=1:second_deadlock_stack=1")
