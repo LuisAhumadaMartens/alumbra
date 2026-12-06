@@ -2082,11 +2082,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     for (const auto& set : period.switching_sets) {
       if (set->type == penumbra::StreamType::kAudio &&
           absl::EqualsIgnoreCase(set->language, language) &&
-          !set->tracks.empty()) {
-        return set.get();
+          !set->tracks.empty() &&
+          (selected_set == nullptr ||
+           (audio_set_id_.has_value() && set->id == *audio_set_id_))) {
+        selected_set = set.get();
       }
     }
-    return nullptr;
+    return selected_set;
   }
 
   static const manifest::SwitchingSet* MatchingIdentitySet(
