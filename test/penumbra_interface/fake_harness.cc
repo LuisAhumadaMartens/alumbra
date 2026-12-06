@@ -21,6 +21,7 @@
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/task_runner.h"
+#include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/port_harness.h"
 
 namespace penumbra::test {
@@ -33,7 +34,10 @@ using conformance::PortHarness;
 class FakeHarness final : public PortHarness {
  public:
   FakeHarness(std::shared_ptr<ControlTaskRunner> control, FakeFaults faults)
-      : port_(std::move(control), faults) {}
+      : port_(std::move(control), faults),
+        elementary_samples_before_streams_(
+            faults.elementary_samples_before_streams),
+        elementary_duplicate_error_(faults.elementary_duplicate_error) {}
 
   Port& UnderTest() override { return port_; }
 
@@ -133,12 +137,48 @@ class FakeHarness final : public PortHarness {
     return std::string("fake://conformance/missing");
   }
 
+  absl::StatusOr<conformance::ElementaryStreamFixture>
+  LoadElementaryStreamFixture() override {
+    conformance::ElementaryStreamFixture fixture;
+    fixture.url = "fakeelem://conformance/fixture";
+    fixture.streams = {conformance::VideoStream().info,
+                       conformance::AudioStream().info};
+    auto video_first = conformance::MakeSample(conformance::kVideoTrack, 0);
+    video_first.data = SharedBytes::Adopt({0x11, 0x12});
+    auto audio = conformance::MakeSample(conformance::kAudioTrack, 0);
+    audio.data = SharedBytes::Adopt({0x21, 0x22, 0x23});
+    auto video_second = conformance::MakeSample(conformance::kVideoTrack, 1);
+    video_second.data = SharedBytes::Adopt({0x31, 0x32, 0x33, 0x34});
+    fixture.samples = {video_first, audio, video_second};
+    ElementaryStreamScript script;
+    script.streams = fixture.streams;
+    script.samples = fixture.samples;
+    script.samples_before_streams = elementary_samples_before_streams_;
+    port_.ElementaryStreams().SetScript(std::move(script));
+    return fixture;
+  }
+
+  absl::StatusOr<std::string> LoadElementaryStreamErrorFixture() override {
+    ElementaryStreamScript script;
+    script.failure = absl::NotFoundError("elementary fixture not found");
+    script.error_before_streams = true;
+    script.duplicate_error = elementary_duplicate_error_;
+    port_.ElementaryStreams().SetScript(std::move(script));
+    return std::string("fakeelem://conformance/missing");
+  }
+
+  size_t StepElementaryStream(size_t max_events) override {
+    return port_.ElementaryStreams().Pump(max_events);
+  }
+
  private:
   static absl::Status NotFake() {
     return absl::InternalError("object was not created by the fake port");
   }
 
   FakePort port_;
+  bool elementary_samples_before_streams_;
+  bool elementary_duplicate_error_;
 };
 
 PortCase MakeCase(std::string name, FakeFaults faults) {
@@ -157,7 +197,10 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
                        Capability::kByteStreamFixture,
                        Capability::kByteStreamRangeFixture,
                        Capability::kByteStreamStep,
-                       Capability::kByteStreamErrorFixture},
+                       Capability::kByteStreamErrorFixture,
+                       Capability::kElementaryStreamFixture,
+                       Capability::kElementaryStreamStep,
+                       Capability::kElementaryStreamErrorFixture},
       .capability_query_budget = absl::Milliseconds(1)};
 }
 
@@ -185,6 +228,10 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.transport_arrival_regresses = true}));
   cases.push_back(MakeCase("broken_fallback_retains_recipients",
                            {.fallback_retains_recipients = true}));
+  cases.push_back(MakeCase("broken_elementary_samples_before_streams",
+                           {.elementary_samples_before_streams = true}));
+  cases.push_back(MakeCase("broken_elementary_duplicate_error",
+                           {.elementary_duplicate_error = true}));
   return cases;
 }
 
