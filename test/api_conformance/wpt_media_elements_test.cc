@@ -21,6 +21,7 @@
 #include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
+#include "umbra/player/tracks.h"
 
 namespace umbra::player::conformance {
 namespace {
@@ -252,7 +253,7 @@ TEST_F(WptOffsetsCurrentTime,
   EXPECT_FALSE(player_->seeking());
 }
 
-TEST_F(WptOffsetsCurrentTime, DISABLED_NumberMaxValueIsKeptAtHaveNothing) {
+TEST_F(WptOffsetsCurrentTime, NumberMaxValueIsKeptAtHaveNothing) {
   StartElement();
   Do([this] {
     EXPECT_TRUE(player_->set_current_time(std::numeric_limits<double>::max()));
@@ -818,8 +819,7 @@ TEST_F(WptResourceSelectionInvoke, AnEmptySrcFiresLoadstartAndNeverLoads) {
   EXPECT_TRUE(resolved_.empty());
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds) {
+TEST_F(WptResourceSelectionInvoke, LoadWithoutSrcIsNoSourceUntilTheTaskEnds) {
   StartElement();
   EXPECT_EQ(player_->network_state(), NetworkState::kEmpty);
   Do([this] {
@@ -829,8 +829,7 @@ TEST_F(WptResourceSelectionInvoke,
   EXPECT_EQ(player_->network_state(), NetworkState::kEmpty);
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds) {
+TEST_F(WptResourceSelectionInvoke, PlayWithoutSrcIsNoSourceUntilTheTaskEnds) {
   StartElement();
   Do([this] {
     player_->Play([](const PlayResult&) {});
@@ -839,8 +838,7 @@ TEST_F(WptResourceSelectionInvoke,
   EXPECT_EQ(player_->network_state(), NetworkState::kEmpty);
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_PauseWithoutSrcIsNoSourceUntilTheTaskEnds) {
+TEST_F(WptResourceSelectionInvoke, PauseWithoutSrcIsNoSourceUntilTheTaskEnds) {
   StartElement();
   Do([this] {
     player_->Pause();
@@ -949,7 +947,7 @@ TEST_F(WptMimeTypesCanPlayType, CodecOrderDoesNotChangeTheAnswer) {
       CanPlayTypeResult::kProbably);
 }
 
-TEST_F(WptMimeTypesCanPlayType, DISABLED_ADanglingParameterIsMaybe) {
+TEST_F(WptMimeTypesCanPlayType, ADanglingParameterIsMaybe) {
   StartElement();
   for (const char* type :
        {"video/mp4;", "video/mp4;codecs", "video/mp4;codecs="}) {
@@ -1049,8 +1047,7 @@ TEST_F(WptResourceSelectionInvoke,
   EXPECT_EQ(Pull(), Names{});
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_SettingSrcAfterPlayLeavesTheElementPaused) {
+TEST_F(WptResourceSelectionInvoke, SettingSrcAfterPlayLeavesTheElementPaused) {
   StartElement();
   PlayWithMarkers();
   EXPECT_FALSE(player_->paused());
@@ -1060,7 +1057,7 @@ TEST_F(WptResourceSelectionInvoke,
 }
 
 TEST_F(WptResourceSelectionInvoke,
-       DISABLED_SettingAnEmptySrcAfterPlayLeavesTheElementPaused) {
+       SettingAnEmptySrcAfterPlayLeavesTheElementPaused) {
   StartElement();
   PlayWithMarkers();
   EXPECT_FALSE(player_->paused());
