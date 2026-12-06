@@ -1107,10 +1107,7 @@ class HlsParser {
   absl::Status UpdateDateRangeAd(const HlsDateRange& range, bool repeated) {
     const std::string& id = range.id;
     const auto klass = Get(range.attributes, "CLASS");
-    const auto end_on_next = Get(range.attributes, "END-ON-NEXT");
-    if (options_.strict && end_on_next &&
-        (*end_on_next != "YES" || !klass || Get(range.attributes, "END-DATE") ||
-         Get(range.attributes, "DURATION"))) {
+    if (options_.strict && !HlsDateRangeEndOnNextValid(range)) {
       return Failure(line_number_, "EXT-X-DATERANGE", "invalid END-ON-NEXT");
     }
     if (!klass) {
