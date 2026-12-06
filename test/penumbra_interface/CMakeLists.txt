@@ -32,7 +32,8 @@ lux_target_options(penumbra_port_test)
 gtest_discover_tests(penumbra_port_test TEST_PREFIX "penumbra_port_test.")
 
 add_executable(penumbra_fake_port_conformance_test
-  fake_harness.cc fake_port_conformance_test.cc)
+  fake_harness.cc fake_port_conformance_test.cc
+  ../penumbra_conformance/report_test.cc)
 target_link_libraries(penumbra_fake_port_conformance_test PRIVATE
   penumbra::conformance_kit penumbra::conformance_main
   lux_test::fake_port penumbra::interface umbra::base_test_support GTest::gtest)
