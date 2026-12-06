@@ -1,5 +1,12 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+add_test(NAME shared_icons_codegen
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/generate.py" --check)
+add_test(NAME shared_icons_golden
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/test_icons.py")
+add_test(NAME shared_icons_literal_lint
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/check_literals.py")
+
 find_program(LUX_NODE_EXECUTABLE NAMES node)
 if(LUX_NODE_EXECUTABLE)
   lux_add_test(NAME web_output_selection_test
@@ -9,6 +16,10 @@ if(LUX_NODE_EXECUTABLE)
   lux_add_test(NAME web_bindings_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
+    LABELS unit)
+  lux_add_test(NAME web_source_buffer_queue_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
     LABELS unit)
   lux_add_test(NAME web_bindings_copy_benchmark
     COMMAND "${LUX_NODE_EXECUTABLE}"
@@ -196,8 +207,13 @@ if(LUX_PORT STREQUAL "desktop")
     "${PROJECT_SOURCE_DIR}/tools/av_sync/capture_runner.cc")
   target_link_libraries(av_sync_capture_runner PRIVATE
     lux::player penumbra::desktop_port umbra::pipeline
-    umbra::observability)
+    umbra::observability absl::strings)
   lux_target_options(av_sync_capture_runner)
+  lux_add_test(NAME av_sync_capture_runner_cli
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_runner_cli_test.py"
+      "$<TARGET_FILE:av_sync_capture_runner>"
+    LABELS unit)
   lux_add_test(NAME av_sync_capture_integration
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_integration.py"
@@ -224,6 +240,7 @@ add_subdirectory(umbra/fetch)
 add_subdirectory(umbra/observability)
 add_subdirectory(umbra/abr)
 add_subdirectory(umbra/player)
+add_subdirectory(umbra/drm)
 add_subdirectory(c_api)
 add_subdirectory(api_conformance)
 
