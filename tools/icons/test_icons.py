@@ -249,6 +249,38 @@ class LiteralLintTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(check_literals.violations(value, 'ui'))
 
+    def test_detects_core_graphics_path_literals(self):
+        for value in (
+            'CGPathMoveToPoint(path, NULL, 12, 12)',
+            'CGPathAddLineToPoint(path, NULL, 12, 20)',
+            'CGPathAddQuadCurveToPoint(path, NULL,\n  -1.5, 2e1, 3, 4)',
+            'CGPathAddCurveToPoint(path, &transform, 1, 2, 3, 4, 5, 6)',
+            'CGContextMoveToPoint(context, 12, 12)',
+            'CGContextAddLineToPoint(context, +1.25f, -.5f)',
+            'CGContextAddQuadCurveToPoint(context, 1, 2, 3, 4)',
+            'CGContextAddCurveToPoint(context, 1, 2, 3, 4, 5, 6)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            'CGPathMoveToPoint(path, NULL, x, 12)',
+            'CGPathAddLineToPoint(path, NULL, 1 * scale, 2)',
+            'CGContextAddCurveToPoint(context, 1, 2, 3, 4, x, 6)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_core_graphics_path_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'penumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Icon.mm').write_text(
+                'CGPathMoveToPoint(path, NULL, 12, 12);\n'
+                'CGContextAddLineToPoint(context, x, 12);'
+            )
+            self.assertEqual(check_literals.check(root), ['penumbra/apple/Icon.mm:1: literal icon path'])
+
     def test_scans_swift_arc_literals(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

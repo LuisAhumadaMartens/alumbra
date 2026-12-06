@@ -26,7 +26,8 @@ separate from those renderers. The source paths are Lux-owned; no third-party ic
 `python3 tools/icons/generate.py --check` detects missing, changed and unexpected generated files. The icon tests
 compare platform paths and token maps to the source, check the atlas silhouette and compare the icon sheet against
 the reviewed golden image. `tools/icons/check_literals.py` checks renderer code for literal vector paths outside
-the generated set. These checks also run in CTest.
+the generated set. The lint heuristically recognises literal Core Graphics path calls; it is not a complete
+language parser and may miss other forms. These checks also run in CTest.
 
 To compile and link the Android resources with the Android SDK, set `LUX_ANDROID_AAPT2` to the `aapt2`
 executable and `LUX_ANDROID_JAR` to a platform `android.jar`, then run
