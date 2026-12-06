@@ -30,6 +30,8 @@ class Settings {
 
   [[nodiscard]] std::optional<base::ErrorDetail> Set(std::string_view key,
                                                      const SettingValue& value);
+  [[nodiscard]] std::optional<base::ErrorDetail> SetUser(
+      std::string_view key, const SettingValue& value);
   [[nodiscard]] std::optional<SettingValue> Get(std::string_view key) const;
 
  private:
