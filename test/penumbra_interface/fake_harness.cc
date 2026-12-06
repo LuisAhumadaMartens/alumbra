@@ -42,6 +42,20 @@ class FakeHarness final : public PortHarness {
 
   Port& UnderTest() override { return port_; }
 
+  absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
+      override {
+    return conformance::DecoderVideoFixture{
+        .config = conformance::VideoStream(),
+        .samples = {conformance::MakeSample(conformance::kVideoTrack, 0),
+                    conformance::MakeSample(conformance::kVideoTrack, 1)},
+        .presentation_times = {MediaTime::Zero(),
+                               MediaTime::FromMicroseconds(33333)},
+        .width = 2,
+        .height = 2,
+        .frame_digests = {},
+        .digest_frame = {}};
+  }
+
   absl::Status RequestData(Player& player, uint32_t track_id,
                            size_t max_samples) override {
     auto* fake = dynamic_cast<FakePlayer*>(&player);
@@ -195,6 +209,7 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
                        Capability::kErrorInjection, Capability::kClockAdvance,
                        Capability::kFragmentInput, Capability::kPunchOutOutput,
                        Capability::kTextureOutput, Capability::kComponents,
+                       Capability::kDecoderVideoFixture,
                        Capability::kVsyncDrive, Capability::kAudioRenderDrive,
                        Capability::kHttpFixture, Capability::kTransportStep,
                        Capability::kByteStreamFixture,
