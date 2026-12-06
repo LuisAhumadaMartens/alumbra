@@ -548,11 +548,11 @@ void ParseUniversalIds(const XmlNode& content, VastAd& ad) {
 bool ReadMediaNumber(const XmlNode& media, std::string_view name,
                      std::uint64_t maximum,
                      std::optional<std::uint64_t>& result) {
-  const std::string value = Attribute(media, name);
-  if (value.empty()) {
+  const auto found = media.attributes.find(name);
+  if (found == media.attributes.end()) {
     return true;
   }
-  result = Number(value);
+  result = Number(found->second);
   return result && *result <= maximum;
 }
 

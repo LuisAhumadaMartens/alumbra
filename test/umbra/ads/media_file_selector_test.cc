@@ -172,6 +172,9 @@ TEST(MediaFileSelectorTest, RejectsUnrepresentableVastMediaMetadata) {
       <MediaFile delivery="progressive" type="video/mp4" height="18446744073709551616">https://example.test/height.mp4</MediaFile>
       <MediaFile delivery="progressive" type="video/mp4" bitrate="18446744073709552">https://example.test/overflow.mp4</MediaFile>
       <MediaFile delivery="progressive" type="video/mp4" bitrate="-1">https://example.test/invalid.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" bitrate="">https://example.test/empty-bitrate.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" width="">https://example.test/empty-width.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" height="">https://example.test/empty-height.mp4</MediaFile>
       <MediaFile delivery="progressive" type="video/mp4" width="2147483648">https://example.test/signed.mp4</MediaFile>
       <MediaFile delivery="progressive" type="video/mp4" bitrate="9223372036854776">https://example.test/bitrate.mp4</MediaFile>
       <MediaFile delivery="progressive" type="video/mp4" bitrate="500" width="640" height="360">https://example.test/valid.mp4</MediaFile>
