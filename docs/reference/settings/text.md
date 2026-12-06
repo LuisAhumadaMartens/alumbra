@@ -187,6 +187,7 @@ Whether the user wants available text captions presented. This is a user-selecta
 |-------|-------|
 | Type | `boolean` |
 | Default | `true` |
+| Explicit state | Whether the user supplied a value |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |

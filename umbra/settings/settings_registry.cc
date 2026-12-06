@@ -4980,7 +4980,7 @@ constexpr std::array<SettingInfo, 175> kSettings{
                     Platform::kWeb,
                 },
             .deprecated = false,
-            .explicitly_set = false,
+            .explicitly_set = true,
             .default_is_unset = false,
             .replacement = "",
             .auto_policy = "",
