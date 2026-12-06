@@ -94,6 +94,9 @@ jobs:
       - name: Check Swift binding coverage
         run: python3 tools/apple/swift_coverage.py --check docs/api/swift/bindings.md
 
+      - name: Check Swift playback example
+        run: python3 -m unittest discover -s tools/apple -p 'test_swift_example.py'
+
       - name: Package the simulator consumer
         run: tar -cf build/apple/consumer.tar -C build/apple/swiftpm-consumer Package.swift Sources Tests Frameworks
 
