@@ -1,9 +1,21 @@
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/stream_provider.h"
 #include "penumbra_conformance/conformance.h"
+#include "penumbra_conformance/port_harness.h"
 #include "umbra/source/scheme_registry.h"
 
 namespace penumbra::conformance {
@@ -59,10 +71,150 @@ TEST(StreamProviderCatalogueTest, ReadsEachProviderListOnce) {
   EXPECT_EQ(catalogue.elementary_calls, 1);
 }
 
+enum class ByteEvent { kOpen, kData, kEnd, kError };
+
+struct ByteRecord {
+  std::vector<ByteEvent> events;
+  std::optional<ByteStreamInfo> info;
+  std::vector<uint8_t> bytes;
+  std::vector<absl::Duration> arrivals;
+  std::optional<absl::Status> error;
+};
+
+class ByteRecorder final : public ByteStreamCallbacks {
+ public:
+  absl::Status OnOpen(ByteStreamInfo info) override {
+    {
+      std::scoped_lock const lock(mutex_);
+      record_.events.push_back(ByteEvent::kOpen);
+      record_.info = std::move(info);
+    }
+    changed_.notify_all();
+    return absl::OkStatus();
+  }
+
+  absl::Status OnData(ByteStreamChunk chunk) override {
+    {
+      std::scoped_lock const lock(mutex_);
+      record_.events.push_back(ByteEvent::kData);
+      const auto bytes = chunk.data.span();
+      record_.bytes.insert(record_.bytes.end(), bytes.begin(), bytes.end());
+      record_.arrivals.push_back(chunk.arrival_time);
+    }
+    changed_.notify_all();
+    return absl::OkStatus();
+  }
+
+  absl::Status OnEnd() override {
+    {
+      std::scoped_lock const lock(mutex_);
+      record_.events.push_back(ByteEvent::kEnd);
+    }
+    changed_.notify_all();
+    return absl::OkStatus();
+  }
+
+  absl::Status OnError(absl::Status error) override {
+    {
+      std::scoped_lock const lock(mutex_);
+      record_.events.push_back(ByteEvent::kError);
+      record_.error = std::move(error);
+    }
+    changed_.notify_all();
+    return absl::OkStatus();
+  }
+
+  ByteRecord Snapshot() const {
+    std::scoped_lock const lock(mutex_);
+    return record_;
+  }
+
+  bool WaitForChange(size_t count,
+                     std::chrono::steady_clock::time_point deadline) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_until(lock, deadline,
+                               [&] { return record_.events.size() != count; });
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::condition_variable changed_;
+  ByteRecord record_;
+};
+
 }
 
 TEST_P(StreamProviderConformance, CatalogueRegistersWithTheSchemeRegistry) {
   Run([&] { ExpectCatalogueRegisters(Harness().UnderTest()); });
+}
+
+TEST_P(StreamProviderConformance, ByteStreamDeliversFixtureInOrder) {
+  LUX_PORT_REQUIRE(Capability::kByteStreamFixture);
+  absl::StatusOr<ByteStreamFixture> fixture;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    fixture = Harness().LoadByteStreamFixture();
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_FALSE(fixture->bytes.empty());
+  ASSERT_TRUE(registration.ok()) << registration;
+  const size_t colon = fixture->url.find(':');
+  ASSERT_NE(colon, std::string::npos);
+  const auto* entry = registry.Find(fixture->url.substr(0, colon));
+  ASSERT_NE(entry, nullptr);
+  ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
+  ASSERT_NE(entry->byte_stream, nullptr);
+
+  auto recorder = std::make_shared<ByteRecorder>();
+  absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+  Run([&] {
+    ByteStreamRequest request;
+    request.url = fixture->url;
+    stream = entry->byte_stream->Open(std::move(request), recorder);
+  });
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_NE(*stream, nullptr);
+  bool ended = false;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (true) {
+    const ByteRecord record = recorder->Snapshot();
+    if (!record.events.empty() && (record.events.back() == ByteEvent::kEnd ||
+                                   record.events.back() == ByteEvent::kError)) {
+      ended = true;
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+    if (Harness().StepByteStream(1) != 0) {
+      continue;
+    }
+    if (Has(Capability::kByteStreamStep) ||
+        !recorder->WaitForChange(record.events.size(), deadline)) {
+      break;
+    }
+  }
+  Run([&] { stream->reset(); });
+  ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
+  const ByteRecord record = recorder->Snapshot();
+  ASSERT_GE(record.events.size(), 3U);
+  EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
+  EXPECT_EQ(record.events.back(), ByteEvent::kEnd);
+  for (size_t i = 1; i + 1 < record.events.size(); ++i) {
+    EXPECT_EQ(record.events[i], ByteEvent::kData);
+  }
+  ASSERT_TRUE(record.info.has_value());
+  EXPECT_EQ(record.info->seekable, fixture->seekable);
+  EXPECT_EQ(record.info->size, fixture->bytes.size());
+  EXPECT_EQ(record.info->final_url, fixture->url);
+  EXPECT_EQ(record.bytes, fixture->bytes);
+  EXPECT_FALSE(record.error.has_value());
+  for (size_t i = 1; i < record.arrivals.size(); ++i) {
+    EXPECT_LE(record.arrivals[i - 1], record.arrivals[i]);
+  }
 }
 
 }

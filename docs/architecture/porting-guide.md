@@ -48,6 +48,8 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `ServeHttp` | Make an `HttpFixture` (a status and body chunks, or an unreachable peer) available to the port's transport and return the URL that requests it. A fake scripts its transport; a real port serves the fixture from a loopback server that the harness owns. | `kHttpFixture` |
    | `StepTransport` | Deliver at most the given number of pending transport callbacks and return how many were delivered. Only for a transport that delivers nothing on its own. | `kTransportStep` |
    | `LoadFallbackClip` | Return the bytes and name hint of a small clip that the port's fallback demuxer plays, with at least one audio or video stream and a few samples in each. | `kFallbackDemuxer` |
+   | `LoadByteStreamFixture` | Make a nonempty, sized byte stream available through a registered provider and return its URL, exact contents and seekability. | `kByteStreamFixture` |
+   | `StepByteStream` | Deliver at most the given number of pending byte stream callbacks. Only for a provider that delivers nothing on its own. | `kByteStreamStep` |
 
    Two more capabilities are declarations without a hook. `kCoarseHttpTiming` says that the transport reports
    `coarse_timing` in its metrics, as a `fetch` transport does; a port that does not claim it must report exact
@@ -114,7 +116,7 @@ port without the fallback-demuxer slot skips on a port that claims `kFallbackDem
 | `OutputConformance` | Bounds only on punch-out video, current frame only on texture video, playback rate and volume validation, initial counters. |
 | `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets and output lifetime after destruction. |
 | `TransportConformance` | One shared transport, invalid requests rejected without a callback, the head before the body and exactly one completion, an HTTP error status as a response, a transport failure as exactly one error, concurrent requests, arrival times that never decrease and metrics ordered from request start to completion, the declared timing precision, idempotent `Cancel`, handle destruction as cancellation, `Pause` and `Resume` without loss or duplication and `kFailedPrecondition` once the request ended, and `Stop` as the barrier after which no callback begins and `Start` is rejected. |
-| `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. |
+| `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. A byte stream fixture is opened through its registered provider and checked for callback order, metadata, exact bytes, and monotonic arrival times. |
 | `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
 
 ### Capability query speed
@@ -183,8 +185,9 @@ Each of these is tracked on #71:
 - **Refresh-rate reporting** ([ADR-0024](../adr/0024-media-clock-and-av-sync.md)). The contract has no refresh-rate
   query: the desktop port reports the rate through its own presenter interface, which the kit cannot reach. A
   conformance case needs a contract addition first.
-- **Stream provider data paths.** The kit checks catalogue registration but does not open or drive streams. The
-  desktop `file` and HTTP providers are covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
+- **Further stream provider data paths.** The kit exercises one byte stream per harness, but does not
+  cover ranges, cancellation, pause, errors, or elementary streams. The desktop `file` and HTTP providers are
+  also covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,

@@ -366,6 +366,7 @@ void PlaybackStateMachine::SetPreload(player::Preload preload) {
   preload_ = preload;
   if (preload != player::Preload::kNone) {
     ResumeDeferredOpen();
+    UpdateState();
   }
 }
 
@@ -449,7 +450,7 @@ void PlaybackStateMachine::UpdateTimers() {
   }
   const bool loading = network_ == NetworkState::kLoading && !fetch_complete_ &&
                        !deferred_open_ && !error_.has_value();
-  if (!progress_armed_ && loading) {
+  if (!progress_armed_ && loading && data_since_progress_) {
     progress_armed_ = true;
     ArmTimer(TimerKind::kProgress, absl::Milliseconds(kProgressIntervalMs));
   }
@@ -1540,6 +1541,7 @@ void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
   }
   track->grant = request.max_samples;
   track->source_grant = request.max_samples;
+  UpdateTimers();
   source_->RequestSamples(ticket_, request.track_id, request.max_samples);
 }
 
