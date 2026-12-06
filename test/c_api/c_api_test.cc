@@ -273,6 +273,193 @@ TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
   }
 }
 
+class CApiTextCueTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    umbra::c_api::testing::SetPlayerCreator(
+        [this](umbra::player::PlayerOptions options) {
+          auto control = std::make_shared<OptionsRunner>(options);
+          port_ = std::make_shared<penumbra::test::FakePort>(control);
+          umbra::player::internal::PlayerDependencies dependencies;
+          dependencies.factory = BorrowFactory(*port_);
+          dependencies.capabilities = BorrowCapabilities(*port_);
+          auto player = umbra::player::internal::PlayerAccess::Create(
+              std::move(options), control, std::move(dependencies));
+          player_ = player.get();
+          return player;
+        });
+    lux_player_config config{};
+    config.struct_size = sizeof(config);
+    ASSERT_EQ(lux_player_create(&config, &handle_), LUX_STATUS_OK);
+    ASSERT_EQ(lux_player_add_text_track(handle_, LUX_TEXT_TRACK_SUBTITLES,
+                                        "English", 7, "en", 2, &track_),
+              LUX_STATUS_OK);
+    text_track_ = player_->text_tracks().item(0);
+    ASSERT_NE(text_track_, nullptr);
+  }
+
+  void TearDown() override {
+    if (handle_ != 0) {
+      EXPECT_EQ(lux_player_destroy(handle_), LUX_STATUS_OK);
+    }
+    umbra::c_api::testing::SetPlayerCreator({});
+  }
+
+  std::shared_ptr<penumbra::test::FakePort> port_;
+  umbra::player::Player* player_ = nullptr;
+  std::shared_ptr<umbra::player::TextTrack> text_track_;
+  lux_handle handle_ = 0;
+  lux_track_handle track_ = 0;
+};
+
+TEST_F(CApiTextCueTest, CopiesOrderedCueMetadataAndTextWithoutOwningCues) {
+  umbra::player::TextCue later;
+  later.id = UINT64_MAX;
+  later.start_time = 1.25;
+  later.end_time = 3.5;
+  umbra::player::StyledTextRun first_run;
+  first_run.text = "Hé";
+  first_run.bold = true;
+  umbra::player::StyledTextRun second_run;
+  second_run.text = std::string("\0\nworld", 7);
+  second_run.italic = true;
+  later.runs = {std::move(first_run), std::move(second_run)};
+  ASSERT_TRUE(text_track_->AddCue(std::move(later)));
+  umbra::player::TextCue earlier;
+  earlier.id = 42;
+  earlier.start_time = 0.5;
+  earlier.end_time = 2.0;
+  ASSERT_TRUE(text_track_->AddCue(std::move(earlier)));
+  text_track_->Update(1.25);
+  size_t count = 99;
+  EXPECT_EQ(lux_text_track_active_cue_count(track_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 0U);
+  ASSERT_EQ(lux_text_track_set_mode(track_, LUX_TEXT_TRACK_HIDDEN),
+            LUX_STATUS_OK);
+  EXPECT_EQ(lux_text_track_active_cue_count(track_, &count), LUX_STATUS_OK);
+  ASSERT_EQ(count, 2U);
+  lux_text_cue cue{};
+  cue.struct_size = sizeof(cue);
+  size_t size = 0;
+  ASSERT_EQ(lux_text_track_active_cue_at(track_, 0, &cue, nullptr, &size),
+            LUX_STATUS_OK);
+  EXPECT_EQ(cue.id, 42U);
+  EXPECT_DOUBLE_EQ(cue.start_time, 0.5);
+  EXPECT_DOUBLE_EQ(cue.end_time, 2.0);
+  EXPECT_EQ(size, 0U);
+  ASSERT_EQ(lux_text_track_active_cue_at(track_, 1, &cue, nullptr, &size),
+            LUX_STATUS_BUFFER_TOO_SMALL);
+  EXPECT_EQ(cue.id, UINT64_MAX);
+  EXPECT_DOUBLE_EQ(cue.start_time, 1.25);
+  EXPECT_DOUBLE_EQ(cue.end_time, 3.5);
+  const std::string expected = std::string("Hé") + std::string("\0\nworld", 7);
+  ASSERT_EQ(size, expected.size());
+  std::vector<char> text(size + 1, '!');
+  size_t capacity = size - 1;
+  EXPECT_EQ(
+      lux_text_track_active_cue_at(track_, 1, &cue, text.data(), &capacity),
+      LUX_STATUS_BUFFER_TOO_SMALL);
+  EXPECT_EQ(capacity, size);
+  EXPECT_EQ(text, std::vector<char>(size + 1, '!'));
+  capacity = size;
+  ASSERT_EQ(
+      lux_text_track_active_cue_at(track_, 1, &cue, text.data(), &capacity),
+      LUX_STATUS_OK);
+  EXPECT_EQ(std::string(text.data(), capacity), expected);
+  EXPECT_EQ(text.back(), '!');
+  text_track_->Update(2.0);
+  ASSERT_EQ(lux_text_track_active_cue_count(track_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 1U);
+  text_track_->Update(3.5);
+  EXPECT_EQ(lux_text_track_active_cue_count(track_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 0U);
+  text_track_->Update(2.0);
+  text_track_->RemoveCue(UINT64_MAX);
+  EXPECT_EQ(lux_text_track_active_cue_count(track_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 0U);
+  ASSERT_EQ(lux_text_track_release(track_), LUX_STATUS_OK);
+  ASSERT_EQ(lux_player_destroy(handle_), LUX_STATUS_OK);
+  handle_ = 0;
+  EXPECT_EQ(std::string(text.data(), capacity), expected);
+  EXPECT_EQ(cue.id, UINT64_MAX);
+}
+
+TEST_F(CApiTextCueTest, RejectsInvalidOutputsHandlesAndWrongThreads) {
+  umbra::player::TextCue value;
+  value.id = 9;
+  value.end_time = 2.0;
+  umbra::player::StyledTextRun run;
+  run.text = "cue";
+  value.runs = {std::move(run)};
+  ASSERT_TRUE(text_track_->AddCue(std::move(value)));
+  ASSERT_EQ(lux_text_track_set_mode(track_, LUX_TEXT_TRACK_SHOWING),
+            LUX_STATUS_OK);
+  lux_text_cue cue{};
+  cue.struct_size = sizeof(cue);
+  cue.id = 123;
+  size_t size = 0;
+  size_t count = 123;
+  EXPECT_EQ(lux_text_track_active_cue_count(0, &count),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(count, 123U);
+  EXPECT_EQ(lux_text_track_active_cue_count(track_, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_text_track_active_cue_at(track_, 1, &cue, nullptr, &size),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_text_track_active_cue_at(track_, 0, nullptr, nullptr, &size),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_text_track_active_cue_at(track_, 0, &cue, nullptr, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  cue.struct_size = sizeof(cue) - 1;
+  EXPECT_EQ(lux_text_track_active_cue_at(track_, 0, &cue, nullptr, &size),
+            LUX_STATUS_INVALID_ARGUMENT);
+  cue.struct_size = sizeof(cue);
+  size = 1;
+  EXPECT_EQ(lux_text_track_active_cue_at(track_, 0, &cue, nullptr, &size),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(size, 1U);
+  size = 0;
+  lux_status count_status = LUX_STATUS_OK;
+  lux_status cue_status = LUX_STATUS_OK;
+  std::thread other([&] {
+    count_status = lux_text_track_active_cue_count(track_, &count);
+    cue_status = lux_text_track_active_cue_at(track_, 0, &cue, nullptr, &size);
+  });
+  other.join();
+  EXPECT_EQ(count_status, LUX_STATUS_WRONG_THREAD);
+  EXPECT_EQ(cue_status, LUX_STATUS_WRONG_THREAD);
+  EXPECT_EQ(cue.id, 123U);
+  EXPECT_EQ(size, 0U);
+  EXPECT_EQ(count, 123U);
+  struct ExtendedCue {
+    lux_text_cue cue;
+    uint64_t trailing;
+  } extended{};
+  extended.cue.struct_size = sizeof(extended);
+  extended.trailing = 456;
+  EXPECT_EQ(
+      lux_text_track_active_cue_at(track_, 0, &extended.cue, nullptr, &size),
+      LUX_STATUS_BUFFER_TOO_SMALL);
+  EXPECT_EQ(extended.cue.struct_size, sizeof(extended));
+  EXPECT_EQ(extended.trailing, 456U);
+  EXPECT_EQ(extended.cue.id, 9U);
+  ASSERT_EQ(lux_text_track_release(track_), LUX_STATUS_OK);
+  EXPECT_EQ(lux_text_track_active_cue_count(track_, &count),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_text_track_active_cue_at(track_, 0, &cue, nullptr, &size),
+            LUX_STATUS_INVALID_HANDLE);
+  lux_track_handle another = 0;
+  ASSERT_EQ(lux_player_text_track_at(handle_, 0, &another), LUX_STATUS_OK);
+  ASSERT_EQ(lux_text_track_active_cue_count(another, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 1U);
+  ASSERT_EQ(lux_player_destroy(handle_), LUX_STATUS_OK);
+  handle_ = 0;
+  EXPECT_EQ(lux_text_track_active_cue_count(another, &count),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_text_track_active_cue_at(another, 0, &cue, nullptr, &size),
+            LUX_STATUS_INVALID_HANDLE);
+}
+
 TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
   std::shared_ptr<penumbra::test::FakePort> port;
   umbra::player::Player* player = nullptr;

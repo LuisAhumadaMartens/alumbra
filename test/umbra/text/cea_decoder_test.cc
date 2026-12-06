@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -342,6 +344,55 @@ std::vector<uint8_t> Make708Packet(std::vector<uint8_t> packet) {
   return data;
 }
 
+TEST(CeaDecoderTest, DecodesDefined708G2CharactersAsUnicode) {
+  const std::array<std::pair<uint8_t, std::string>, 26> characters = {{
+      {0x20, " "},      {0x21, "\u00A0"}, {0x25, "\u2026"}, {0x2A, "\u0160"},
+      {0x2C, "\u0152"}, {0x30, "\u2588"}, {0x31, "\u2018"}, {0x32, "\u2019"},
+      {0x33, "\u201C"}, {0x34, "\u201D"}, {0x35, "\u2022"}, {0x39, "\u2122"},
+      {0x3A, "\u0161"}, {0x3C, "\u0153"}, {0x3D, "\u2120"}, {0x3F, "\u0178"},
+      {0x76, "\u215B"}, {0x77, "\u215C"}, {0x78, "\u215D"}, {0x79, "\u215E"},
+      {0x7A, "\u2502"}, {0x7B, "\u2510"}, {0x7C, "\u2514"}, {0x7D, "\u2500"},
+      {0x7E, "\u2518"}, {0x7F, "\u250C"},
+  }};
+  for (const auto& [code, character] : characters) {
+    CeaDecoder decoder;
+    const auto output =
+        decoder.Push(Make708Packet({0x23, 0x10, code, 0x41}), 2.0);
+    ASSERT_EQ(output.size(), 2U) << "G2 code " << static_cast<int>(code);
+    EXPECT_EQ(output.back().text, character + "A")
+        << "G2 code " << static_cast<int>(code);
+  }
+}
+
+TEST(CeaDecoderTest, SkipsReserved708G2AndUnsupportedG3Characters) {
+  constexpr std::array<std::array<uint8_t, 2>, 8> kReservedG2Ranges = {{
+      {0x22, 0x24},
+      {0x26, 0x29},
+      {0x2B, 0x2B},
+      {0x2D, 0x2F},
+      {0x36, 0x38},
+      {0x3B, 0x3B},
+      {0x3E, 0x3E},
+      {0x40, 0x75},
+  }};
+  const auto expect_skipped_and_continued = [](uint8_t code) {
+    CeaDecoder decoder;
+    const auto output =
+        decoder.Push(Make708Packet({0x23, 0x10, code, 0x41}), 2.0);
+    ASSERT_EQ(output.size(), 1U) << "EXT1 code " << static_cast<int>(code);
+    EXPECT_EQ(output.front().text, "A")
+        << "EXT1 code " << static_cast<int>(code);
+  };
+  for (const auto& [first, last] : kReservedG2Ranges) {
+    for (uint8_t code = first; code <= last; ++code) {
+      expect_skipped_and_continued(code);
+    }
+  }
+  for (unsigned int code = 0xA0; code <= 0xFF; ++code) {
+    expect_skipped_and_continued(static_cast<uint8_t>(code));
+  }
+}
+
 TEST(CeaDecoderTest, Skips708CommandParametersBeforeFollowingText) {
   std::vector<std::vector<uint8_t>> commands = {
       {0x8D, 0x42},
@@ -452,6 +503,90 @@ TEST(CeaDecoderTest, TruncatedExtendedC3DoesNotConsumeNextServiceBlock) {
     EXPECT_EQ(output.front().service, 2);
     EXPECT_EQ(output.front().text, "Z");
   }
+}
+
+TEST(CeaDecoderTest, Isolates708ActiveWindowsAcrossServices) {
+  CeaDecoder decoder;
+  const auto output =
+      decoder.Push(Make708Packet({0x22, 0x81, 'A', 0x41, 'B', 0xE2, 0x3F, 0x87,
+                                  'C', 0x21, 'D', 0x41, 'E', 0xE1, 0x3F, 'F'}),
+                   2.0);
+  ASSERT_EQ(output.size(), 6U);
+  EXPECT_EQ(output[0].service, 1);
+  EXPECT_EQ(output[0].text, "A");
+  EXPECT_EQ(output[1].service, 2);
+  EXPECT_EQ(output[1].text, "B");
+  EXPECT_EQ(output[2].service, 63);
+  EXPECT_EQ(output[2].text, "C");
+  EXPECT_EQ(output[3].service, 1);
+  EXPECT_EQ(output[3].text, "AD");
+  EXPECT_EQ(output[4].service, 2);
+  EXPECT_EQ(output[4].text, "BE");
+  EXPECT_EQ(output[5].service, 63);
+  EXPECT_EQ(output[5].text, "CF");
+}
+
+TEST(CeaDecoderTest, Isolates708WindowDefinitionsAndMasks) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x28, 0x98, 0x20, 0x01, 0x02, 0x00, 0x00, 0x00, 'A',
+                     0x48, 0x98, 0x20, 0x03, 0x04, 0x00, 0x00, 0x00, 'B',
+                     0x42, 0x8A, 0x01, 0x21, 'C',  0x42, 0x8B, 0x01}),
+      2.0);
+  ASSERT_EQ(output.size(), 6U);
+  EXPECT_EQ(output[1].service, 1);
+  EXPECT_EQ(output[1].text, "A");
+  EXPECT_EQ(output[1].row, 1);
+  EXPECT_EQ(output[1].column, 2);
+  EXPECT_EQ(output[3].service, 2);
+  EXPECT_EQ(output[3].text, "B");
+  EXPECT_EQ(output[3].row, 3);
+  EXPECT_EQ(output[3].column, 4);
+  EXPECT_EQ(output[4].service, 1);
+  EXPECT_EQ(output[4].text, "AC");
+  EXPECT_EQ(output[4].row, 1);
+  EXPECT_EQ(output[5].service, 2);
+  EXPECT_EQ(output[5].text, "B");
+}
+
+TEST(CeaDecoderTest, Isolates708ServiceClearAndResetCommands) {
+  for (const uint8_t command : {0x0C, 0x8F}) {
+    CeaDecoder decoder;
+    const auto output =
+        decoder.Push(Make708Packet({0x21, 'A', 0x41, 'B', 0x21, command, 0x41,
+                                    'C', 0x21, 'D'}),
+                     2.0);
+    ASSERT_EQ(output.size(), 4U) << static_cast<int>(command);
+    EXPECT_EQ(output[2].service, 2);
+    EXPECT_EQ(output[2].text, "BC");
+    EXPECT_EQ(output[3].service, 1);
+    EXPECT_EQ(output[3].text, "D");
+  }
+}
+
+TEST(CeaDecoderTest, ResetClearsAll708ServicesAndActiveWindows) {
+  CeaDecoder decoder;
+  const auto before = decoder.Push(
+      Make708Packet({0x22, 0x81, 'A', 0xE2, 0x3F, 0x87, 'B'}), 1.0);
+  ASSERT_EQ(before.size(), 2U);
+  decoder.Reset();
+  const auto after =
+      decoder.Push(Make708Packet({0x21, 'C', 0xE1, 0x3F, 'D', 0x22, 0x81, 'E',
+                                  0xE2, 0x3F, 0x87, 'F'}),
+                   2.0);
+  ASSERT_EQ(after.size(), 6U);
+  EXPECT_EQ(after[0].service, 1);
+  EXPECT_EQ(after[0].text, "C");
+  EXPECT_EQ(after[1].service, 63);
+  EXPECT_EQ(after[1].text, "D");
+  EXPECT_EQ(after[2].service, 1);
+  EXPECT_EQ(after[2].text, "C");
+  EXPECT_EQ(after[3].service, 1);
+  EXPECT_EQ(after[3].text, "E");
+  EXPECT_EQ(after[4].service, 63);
+  EXPECT_EQ(after[4].text, "D");
+  EXPECT_EQ(after[5].service, 63);
+  EXPECT_EQ(after[5].text, "F");
 }
 
 TEST(CeaDecoderTest, DecodesDtvccServiceTextAndWindowAnchor) {
