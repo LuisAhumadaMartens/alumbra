@@ -208,11 +208,16 @@ class LiteralLintTest(unittest.TestCase):
                       'path.move(to: .init(x: 1, y: 2))',
                       'path.addLine(to: CGPoint(x: 2, y: 3))',
                       'path.addQuadCurve(to: CGPoint(x: 2, y: 3), control: point)',
-                      'path.addCurve(to: CGPoint(x: 2, y: 3), control1: a, control2: b)'):
+                      'path.addCurve(to: CGPoint(x: 2, y: 3), control1: a, control2: b)',
+                      'path.addLines([CGPoint(x: 1, y: 2), CGPoint(x: 3, y: 4)])',
+                      'path.addLines([\n  .init(x: -1, y: .5),\n  CGPoint(x: 3e1, y: 4),\n])',
+                      'path.addLines([position, CGPoint(x: 2, y: 3)])'):
             with self.subTest(value=value):
                 self.assertTrue(check_literals.violations(value, 'ui'))
         for value in ('context.moveTo(x, y)', 'path.move(to: position)',
-                      'path.move(to: CGPoint(x: x, y: y))'):
+                      'path.move(to: CGPoint(x: x, y: y))',
+                      'path.addLines([CGPoint(x: x, y: y), position])',
+                      'path.addLines(points)\nother([CGPoint(x: 1, y: 2)])'):
             with self.subTest(value=value):
                 self.assertFalse(check_literals.violations(value, 'ui'))
 
