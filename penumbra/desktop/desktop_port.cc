@@ -1,5 +1,7 @@
 #include "penumbra/desktop/desktop_port.h"
 
+#include <SDL3/SDL_video.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,6 +30,7 @@
 #include "penumbra/desktop/capability_provider.h"
 #include "penumbra/desktop/curl_http_transport.h"
 #include "penumbra/desktop/desktop_component_factory.h"
+#include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/ffmpeg_fallback_demuxer.h"
 #include "penumbra/desktop/file_byte_stream_provider.h"
 #include "penumbra/desktop/software_decoder_probe.h"
@@ -258,8 +261,7 @@ class CapturingVideoSink final : public VideoSink {
           std::chrono::duration_cast<std::chrono::microseconds>(
               now - playback_anchor);
       const auto due = frames_->TakeDueFrame(
-          anchored ? MediaTime::FromMicroseconds(elapsed.count())
-                   : MediaTime::Zero());
+          anchored ? capture_->PlaybackMediaTime(elapsed) : MediaTime::Zero());
       PresentRequest request;
       request.frame = due.has_value() ? &*due : nullptr;
       request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
@@ -535,13 +537,17 @@ class DesktopPort final : public Port,
  public:
   static absl::StatusOr<std::unique_ptr<DesktopPort>> Create(
       DesktopPortOptions options) {
+    auto log_sink = std::make_shared<StderrLogSink>();
     auto transport = CurlHttpTransport::Create(
-        {.ca_bundle_path = std::move(options.ca_bundle_path)});
+        {.ca_bundle_path = std::move(options.ca_bundle_path),
+         .log = [log_sink](LogLevel level, std::string_view message) {
+           static_cast<void>(log_sink->Log(level, message));
+         }});
     if (!transport.ok()) {
       return transport.status();
     }
-    return std::unique_ptr<DesktopPort>(
-        new DesktopPort(std::move(options), std::move(*transport)));
+    return std::unique_ptr<DesktopPort>(new DesktopPort(
+        std::move(options), std::move(*transport), std::move(log_sink)));
   }
 
   ~DesktopPort() override { static_cast<void>(transport_->Stop()); }
@@ -594,7 +600,16 @@ class DesktopPort final : public Port,
       return absl::FailedPreconditionError(
           "create a control task runner before creating a player");
     }
-    config.decoder = options_.decoder_settings;
+    DecoderSettings decoder = options_.decoder_settings;
+    decoder.blocklist_extra_decoders.insert(
+        decoder.blocklist_extra_decoders.end(),
+        config.decoder.blocklist_extra_decoders.begin(),
+        config.decoder.blocklist_extra_decoders.end());
+    decoder.blocklist_ignored_entries.insert(
+        decoder.blocklist_ignored_entries.end(),
+        config.decoder.blocklist_ignored_entries.begin(),
+        config.decoder.blocklist_ignored_entries.end());
+    config.decoder = std::move(decoder);
     auto player = CreateReferencePlayer(std::move(config), std::move(callbacks),
                                         *this, control_runner_);
     if (!player.ok()) {
@@ -659,6 +674,7 @@ class DesktopPort final : public Port,
         .offscreen_pixel_density = 1.0F,
         .scaling_filter = ScalingFilter::kLinear,
         .frames_in_flight = 1,
+        .display_rate_match = options_.display_rate_match,
         .debug_mode = false};
     auto presenter = GpuPresenter::Create(presenter_options);
     if (!presenter.ok()) {
@@ -900,10 +916,11 @@ class DesktopPort final : public Port,
   };
 
   DesktopPort(DesktopPortOptions options,
-              std::shared_ptr<CurlHttpTransport> transport)
+              std::shared_ptr<CurlHttpTransport> transport,
+              std::shared_ptr<StderrLogSink> log_sink)
       : options_(std::move(options)),
         transport_(std::move(transport)),
-        log_sink_(std::make_shared<StderrLogSink>()),
+        log_sink_(std::move(log_sink)),
         file_provider_(std::make_shared<FileByteStreamProvider>()),
         http_provider_(
             std::make_shared<HttpByteStreamProvider>(transport_, options_)),
