@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shlex
 import unittest
 
 import yaml
@@ -212,6 +213,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(
             '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
             commands)
+        analysis = next(line for line in commands.replace("\\\n", " ").splitlines()
+                        if "python3 tools/av_sync/av_sync.py analyse" in line)
+        arguments = shlex.split(analysis)
+        self.assertIn("--enforce", arguments)
+        self.assertIn("--require-steady-state", arguments)
         for fps in ("23.976", "25", "29.97", "50", "59.94"):
             self.assertIn(fps, commands)
         for sample_rate in ("44100", "48000"):
