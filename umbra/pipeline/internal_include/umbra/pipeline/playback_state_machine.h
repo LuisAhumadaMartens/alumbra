@@ -150,6 +150,8 @@ class PlaybackStateMachine {
     bool eos_written = false;
     bool source_ended = false;
     size_t grant = 0;
+    size_t source_grant = 0;
+    std::vector<penumbra::EncodedSample> pending_samples;
   };
 
   struct Anchor {
@@ -216,6 +218,7 @@ class PlaybackStateMachine {
   void OnSourceDuration(penumbra::MediaTime duration);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  bool WritePendingSamples(TrackState& track);
   void OnSourceEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id);
   void OnSourceError(base::ErrorDetail detail);
 
