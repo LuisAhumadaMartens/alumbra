@@ -266,9 +266,9 @@ TEST_F(SourceRouterTest, HlsDefaultAudioPriorityRespectsGroupAmbiguity) {
         resolver, runner_,
         std::static_pointer_cast<penumbra::HttpTransport>(transport_),
         redactor_);
-    auto routed = create("fake://example.test/master.m3u8", nullptr,
-                         DefaultTextOptions(), {}, false, {},
-                         manifest::kDefaultDashMpdMaxBytes);
+    auto routed =
+        create("fake://example.test/master.m3u8", nullptr, DefaultTextOptions(),
+               {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
     ASSERT_NE(routed, nullptr);
 
     auto sink = std::make_shared<RecordingSink>();
