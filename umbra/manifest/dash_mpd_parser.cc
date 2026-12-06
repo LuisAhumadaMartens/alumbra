@@ -2,6 +2,7 @@
 
 #include <absl/status/status.h>
 #include <absl/status/statusor.h>
+#include <absl/strings/ascii.h>
 #include <absl/strings/numbers.h>
 #include <absl/time/civil_time.h>
 
@@ -28,6 +29,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/codec/codec_string.h"
+#include "umbra/codec/pssh.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/manifest_error.h"
 #include "umbra/manifest/presentation.h"
@@ -724,12 +726,20 @@ int HexDigit(char value) {
 }
 
 std::optional<SystemId> ParseSystemId(std::string_view value) {
+  if (value.size() != 36 || value[8] != '-' || value[13] != '-' ||
+      value[18] != '-' || value[23] != '-') {
+    return std::nullopt;
+  }
   std::array<std::uint8_t, 16> result{};
   std::size_t output = 0;
   bool high = true;
   std::uint8_t byte = 0;
-  for (char const c : value) {
+  for (std::size_t i = 0; i < value.size(); ++i) {
+    const char c = value[i];
     if (c == '-') {
+      if (i != 8 && i != 13 && i != 18 && i != 23) {
+        return std::nullopt;
+      }
       continue;
     }
     const int digit = HexDigit(c);
@@ -748,32 +758,125 @@ std::optional<SystemId> ParseSystemId(std::string_view value) {
                                          : std::nullopt;
 }
 
+bool AppendBase64Quartet(const std::array<int, 4>& quartet,
+                         std::vector<std::uint8_t>& output) {
+  if (quartet[0] < 0 || quartet[1] < 0 || (quartet[2] < 0 && quartet[3] >= 0) ||
+      (quartet[2] < 0 && (quartet[1] & 15) != 0) ||
+      (quartet[3] < 0 && quartet[2] >= 0 && (quartet[2] & 3) != 0)) {
+    return false;
+  }
+  output.push_back(
+      static_cast<std::uint8_t>((quartet[0] << 2) | (quartet[1] >> 4)));
+  if (quartet[2] >= 0) {
+    output.push_back(
+        static_cast<std::uint8_t>((quartet[1] << 4) | (quartet[2] >> 2)));
+  }
+  if (quartet[3] >= 0) {
+    output.push_back(static_cast<std::uint8_t>((quartet[2] << 6) | quartet[3]));
+  }
+  return output.size() <= kMaxInitDataBytes;
+}
+
 std::optional<std::vector<std::uint8_t>> DecodeBase64(std::string_view text) {
   constexpr std::string_view alphabet =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::vector<std::uint8_t> output;
-  std::uint32_t accumulator = 0;
-  int bits = 0;
+  std::array<int, 4> quartet{};
+  std::size_t count = 0;
+  bool finished = false;
   for (char const value : text) {
-    if (value == '=' || value == ' ' || value == '\n' || value == '\r' ||
-        value == '\t') {
+    if (value == ' ' || value == '\n' || value == '\r' || value == '\t') {
       continue;
     }
-    const std::size_t digit = alphabet.find(value);
-    if (digit == std::string_view::npos) {
+    if (finished) {
       return std::nullopt;
     }
-    accumulator = (accumulator << 6) | static_cast<std::uint32_t>(digit);
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      output.push_back(static_cast<std::uint8_t>(accumulator >> bits));
-      if (output.size() > kMaxInitDataBytes) {
+    const std::size_t digit = alphabet.find(value);
+    if (value != '=' && digit == std::string_view::npos) {
+      return std::nullopt;
+    }
+    quartet.at(count++) = value == '=' ? -1 : static_cast<int>(digit);
+    if (count == quartet.size()) {
+      if (!AppendBase64Quartet(quartet, output)) {
         return std::nullopt;
       }
+      finished = quartet[2] < 0 || quartet[3] < 0;
+      count = 0;
     }
   }
-  return output;
+  return count == 0 ? std::optional<std::vector<std::uint8_t>>(output)
+                    : std::nullopt;
+}
+
+bool IsKnownSystemId(const SystemId& id) {
+  constexpr std::array<SystemId, 4> known = {{
+      {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce, 0xa3, 0xc8, 0x27, 0xdc,
+       0xd5, 0x1d, 0x21, 0xed},
+      {0x9a, 0x04, 0xf0, 0x79, 0x98, 0x40, 0x42, 0x86, 0xab, 0x92, 0xe6, 0x5b,
+       0xe0, 0x88, 0x5f, 0x95},
+      {0x94, 0xce, 0x86, 0xfb, 0x07, 0xff, 0x4f, 0x43, 0xad, 0xb8, 0x93, 0xd2,
+       0xfa, 0x96, 0x8c, 0xa2},
+      {0x10, 0x77, 0xef, 0xec, 0xc0, 0xb2, 0x4d, 0x02, 0xac, 0xe3, 0x3c, 0x1e,
+       0x52, 0xe2, 0xfb, 0x4b},
+  }};
+  return std::ranges::find(known, id) != known.end();
+}
+
+std::uint32_t ReadBigEndian32(std::span<const std::uint8_t> bytes,
+                              std::size_t offset) {
+  return (static_cast<std::uint32_t>(bytes[offset]) << 24) |
+         (static_cast<std::uint32_t>(bytes[offset + 1]) << 16) |
+         (static_cast<std::uint32_t>(bytes[offset + 2]) << 8) |
+         bytes[offset + 3];
+}
+
+std::optional<SystemId> ParsePssh(std::span<const std::uint8_t> bytes) {
+  if (bytes.size() < 32 || bytes[4] != 'p' || bytes[5] != 's' ||
+      bytes[6] != 's' || bytes[7] != 'h') {
+    return std::nullopt;
+  }
+  const std::uint32_t size = ReadBigEndian32(bytes, 0);
+  std::size_t header = 8;
+  if (size == 1) {
+    if (bytes.size() < 40 || ReadBigEndian32(bytes, 8) != 0 ||
+        ReadBigEndian32(bytes, 12) != bytes.size()) {
+      return std::nullopt;
+    }
+    header = 16;
+  } else if (size != bytes.size()) {
+    return std::nullopt;
+  }
+  const auto parsed = codec::ParseProtectionSystemHeader(bytes.subspan(header));
+  if (!parsed.ok() || parsed->version > 1) {
+    return std::nullopt;
+  }
+  return parsed->system_id;
+}
+
+std::string DecodeXmlText(std::string_view text) {
+  constexpr std::array<std::pair<std::string_view, char>, 5> entities = {{
+      {"&amp;", '&'},
+      {"&lt;", '<'},
+      {"&gt;", '>'},
+      {"&quot;", '"'},
+      {"&apos;", '\''},
+  }};
+  std::string result;
+  for (std::size_t i = 0; i < text.size();) {
+    bool matched = false;
+    for (const auto& [entity, character] : entities) {
+      if (text.substr(i).starts_with(entity)) {
+        result.push_back(character);
+        i += entity.size();
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      result.push_back(text[i++]);
+    }
+  }
+  return result;
 }
 
 void AddProtectionSystemId(std::optional<SystemId> system_id,
@@ -784,49 +887,127 @@ void AddProtectionSystemId(std::optional<SystemId> system_id,
   }
 }
 
-void ReadProtectionInitData(const Node& node, ProtectionInfo& info) {
-  for (const Node* pssh : Children(node, "pssh")) {
-    const auto decoded = DecodeBase64(pssh->text);
-    if (!decoded.has_value() || decoded->size() < 24) {
-      continue;
-    }
-    SystemId system_id;
-    const std::span<const std::uint8_t> pssh_bytes(*decoded);
-    const auto system_id_bytes = pssh_bytes.subspan(4, system_id.size());
-    std::ranges::copy(system_id_bytes, system_id.begin());
-    AddProtectionSystemId(system_id, info);
-    info.init_data.push_back(
-        InitData{.system_id = system_id, .data = *decoded});
+absl::Status ReadProtectionInitData(
+    const Node& pssh, ProtectionInfo& info,
+    const std::optional<SystemId>& declared_id) {
+  const auto decoded = DecodeBase64(pssh.text);
+  if (!decoded.has_value()) {
+    LUX_LOG(kManifest, kWarning) << "DASH PSSH has invalid base64";
+    return absl::OkStatus();
   }
+  const auto system_id = ParsePssh(*decoded);
+  if (!system_id.has_value()) {
+    LUX_LOG(kManifest, kWarning) << "DASH PSSH is invalid or unsupported";
+    return absl::OkStatus();
+  }
+  if (declared_id.has_value() && *declared_id != *system_id) {
+    LUX_LOG(kManifest, kWarning) << "DASH PSSH system ID does not match";
+    return absl::OkStatus();
+  }
+  if (!IsKnownSystemId(*system_id)) {
+    LUX_LOG(kManifest, kWarning) << "DASH PSSH has unknown system ID";
+    return absl::OkStatus();
+  }
+  AddProtectionSystemId(system_id, info);
+  InitData init_data{.system_id = *system_id, .data = *decoded};
+  if (std::ranges::find(info.init_data, init_data) == info.init_data.end()) {
+    if (info.init_data.size() >= kMaxProtectionEntries) {
+      return InvalidManifest(
+          "a switching set lists too many protection entries");
+    }
+    info.init_data.push_back(std::move(init_data));
+  }
+  return absl::OkStatus();
 }
 
-void ReadProtectionEntry(const Node& node, ProtectionInfo& info) {
-  const std::string* scheme = Attribute(node, "schemeIdUri");
-  const std::string* value = Attribute(node, "value");
-  if (scheme != nullptr && *scheme == "urn:mpeg:dash:mp4protection:2011" &&
-      value != nullptr && *value == "cbcs") {
+absl::Status ReadMp4ProtectionScheme(const std::string* value,
+                                     ProtectionInfo& info) {
+  if (value == nullptr) {
+    return absl::OkStatus();
+  }
+  const std::string normalized = absl::AsciiStrToLower(*value);
+  if (normalized == "cbcs") {
     info.scheme = penumbra::EncryptionScheme::kCbcs;
+  } else if (normalized == "cenc") {
+    info.scheme = penumbra::EncryptionScheme::kCenc;
+  } else {
+    return InvalidManifest("unsupported DASH encryption scheme");
   }
-  if (scheme != nullptr && scheme->starts_with("urn:uuid:")) {
-    AddProtectionSystemId(ParseSystemId(std::string_view(*scheme).substr(9)),
-                          info);
-  }
+  return absl::OkStatus();
+}
+
+absl::Status ReadProtectionDetails(const Node& node, ProtectionInfo& info,
+                                   const std::optional<SystemId>& system_id) {
   if (const std::string* key_id = Attribute(node, "default_KID")) {
     const auto parsed = ParseSystemId(*key_id);
     if (parsed.has_value()) {
       info.default_key_id = *parsed;
+    } else {
+      LUX_LOG(kManifest, kWarning) << "DASH default key ID is invalid";
     }
   }
-  ReadProtectionInitData(node, info);
+  for (const Node* pssh : Children(node, "pssh")) {
+    auto status = ReadProtectionInitData(*pssh, info, system_id);
+    if (!status.ok()) {
+      return status;
+    }
+  }
+  for (const Node* laurl : Children(node, "Laurl")) {
+    const std::string* url = Attribute(*laurl, "licenseUrl");
+    if (url != nullptr && !url->empty()) {
+      info.key_uri = DecodeXmlText(*url);
+    } else if (!laurl->text.empty()) {
+      info.key_uri = DecodeXmlText(laurl->text);
+    }
+  }
+  return absl::OkStatus();
 }
 
-void ReadProtection(const Node& node, SwitchingSet& set) {
-  for (const Node* protection : Children(node, "ContentProtection")) {
-    if (!set.protection.has_value()) {
-      set.protection.emplace();
-    }
-    ReadProtectionEntry(*protection, *set.protection);
+absl::StatusOr<bool> ReadProtectionEntry(const Node& node,
+                                         ProtectionInfo& info) {
+  const std::string* scheme = Attribute(node, "schemeIdUri");
+  if (scheme == nullptr) {
+    return false;
   }
+  const std::string normalized_scheme = absl::AsciiStrToLower(*scheme);
+  std::optional<SystemId> system_id;
+  if (normalized_scheme == "urn:mpeg:dash:mp4protection:2011") {
+    auto status = ReadMp4ProtectionScheme(Attribute(node, "value"), info);
+    if (!status.ok()) {
+      return status;
+    }
+  } else if (normalized_scheme.starts_with("urn:uuid:")) {
+    system_id = ParseSystemId(std::string_view(normalized_scheme).substr(9));
+    if (!system_id.has_value() || !IsKnownSystemId(*system_id)) {
+      LUX_LOG(kManifest, kWarning)
+          << "DASH ContentProtection has unknown system ID";
+      return false;
+    }
+    AddProtectionSystemId(system_id, info);
+  } else {
+    LUX_LOG(kManifest, kWarning) << "DASH ContentProtection has unknown scheme";
+    return false;
+  }
+  auto status = ReadProtectionDetails(node, info, system_id);
+  if (!status.ok()) {
+    return status;
+  }
+  return true;
+}
+
+absl::Status ReadProtection(const Node& node, SwitchingSet& set) {
+  for (const Node* protection : Children(node, "ContentProtection")) {
+    ProtectionInfo info;
+    auto parsed = ReadProtectionEntry(
+        *protection, set.protection.has_value() ? *set.protection : info);
+    if (!parsed.ok()) {
+      return parsed.status();
+    }
+    if (*parsed && !set.protection.has_value()) {
+      set.protection = std::move(info);
+    }
+  }
+  return absl::OkStatus();
 }
 
 struct DurationParts {
@@ -1884,7 +2065,10 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
       }
     }
   }
-  ReadProtection(representation_node, set);
+  if (absl::Status status = ReadProtection(representation_node, set);
+      !status.ok()) {
+    return status;
+  }
   if (absl::Status status = ReadTrackMetadata(
           adaptation_node, representation_node, extension, track);
       !status.ok()) {
@@ -1967,7 +2151,10 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
     set.language = *lang;
   }
   ReadDescriptors(adaptation_node, set);
-  ReadProtection(adaptation_node, set);
+  if (absl::Status status = ReadProtection(adaptation_node, set);
+      !status.ok()) {
+    return status;
+  }
   for (const Node* representation :
        Children(adaptation_node, "Representation")) {
     auto track = ParseRepresentation(mpd_node, period_node, adaptation_node,
