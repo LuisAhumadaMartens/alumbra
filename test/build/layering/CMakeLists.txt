@@ -70,7 +70,7 @@ _lux_layering_fixture(links cli_cross_directory pass "")
 _lux_layering_fixture(links cli_links_internal_target fail
   "lux-cli: edge lux-cli -> umbra::player is not allowed")
 _lux_layering_fixture(links cli_links_other_abseil fail
-  "lux-cli: edge lux-cli -> absl::base is not allowed")
+  "lux-cli: edge lux-cli -> absl::strings is not allowed")
 _lux_layering_fixture(links cli_system_link fail
   "lux-cli: edge lux-cli -> -pthread is not allowed")
 _lux_layering_fixture(links cli_conditional_active fail

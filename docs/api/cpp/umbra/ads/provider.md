@@ -209,7 +209,7 @@ Pauses the active creative.
 Resumes the active creative.
 
 \fn ProviderResult umbra::ads::BuiltInAdProvider::SkipAd()
-Emits `adskip` for the active creative.
+Emits `adskip` only when the active creative is currently skippable; otherwise returns an error.
 
 \fn ProviderResult umbra::ads::BuiltInAdProvider::Resize(AdSize size)
 Validates a non-negative viewport size.
@@ -227,7 +227,7 @@ Sets the normalised event callback.
 Clears loaded breaks and the event callback.
 
 \fn void umbra::ads::BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed)
-Emits ad progress and each newly crossed 25, 50 or 75 per cent quartile.
+Emits ad progress, enables skipping at the configured offset and emits each newly crossed 25, 50 or 75 per cent quartile.
 
 \fn void umbra::ads::BuiltInAdProvider::ReportClick()
 Emits a click event for the active creative.
