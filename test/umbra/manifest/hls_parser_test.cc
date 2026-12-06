@@ -641,6 +641,62 @@ TEST(HlsParserTest, MapsInterstitialDateBeforeTheFirstAnchor) {
             penumbra::MediaTime::FromMicroseconds(1'250'000));
 }
 
+TEST(HlsParserTest, MapsSegmentsBeforeTheFirstProgramDateTime) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:2.125,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:1.500,second\nb.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.000Z\n"
+      "#EXTINF:4,third\nc.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:10.000Z\n"
+      "#EXTINF:4,fourth\nd.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(
+      ProgramDateTimeAt(*parsed, penumbra::MediaTime::FromMicroseconds(0)),
+      absl::FromUnixMillis(1'704'067'200'375));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed,
+                              penumbra::MediaTime::FromMicroseconds(2'250'000)),
+            absl::FromUnixMillis(1'704'067'202'625));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed,
+                              penumbra::MediaTime::FromMicroseconds(3'625'000)),
+            absl::FromUnixMillis(1'704'067'204'000));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed,
+                              penumbra::MediaTime::FromMicroseconds(7'625'000)),
+            absl::FromUnixMillis(1'704'067'210'000));
+}
+
+TEST(HlsParserTest, LeavesProgramDateTimeAbsentWithoutAnAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_FALSE(
+      ProgramDateTimeAt(*parsed, penumbra::MediaTime::FromMicroseconds(0)));
+}
+
+TEST(HlsParserTest, RefreshFillsMissingProgramDateTimesFromLaterAnchor) {
+  const auto initial = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n");
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto previous = RefreshPresentation(nullptr, *initial);
+  ASSERT_TRUE(previous.ok()) << previous.status();
+  const auto update = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.500Z\n"
+      "#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(update.ok()) << update.status();
+  const auto refreshed = RefreshPresentation(*previous, *update);
+  ASSERT_TRUE(refreshed.ok()) << refreshed.status();
+  EXPECT_EQ(ProgramDateTimeAt(**refreshed,
+                              penumbra::MediaTime::FromMicroseconds(125'000)),
+            absl::FromUnixMillis(1'704'067'200'625));
+}
+
 TEST(HlsParserTest, CarriesActiveKeyIntoInitialisationSection) {
   HlsParserOptions options;
   options.base_uri = "https://example.test/media/list.m3u8";

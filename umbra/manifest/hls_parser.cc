@@ -1411,6 +1411,21 @@ class HlsParser {
     if (pending_duration_) {
       return Failure(line_number_, "EXTINF", "segment URI missing");
     }
+    const auto first_anchor =
+        std::ranges::find_if(segments_, [](const Segment& segment) {
+          return segment.program_date_time.has_value();
+        });
+    if (first_anchor != segments_.end()) {
+      const auto anchor_time = first_anchor->program_date_time;
+      if (anchor_time.has_value()) {
+        for (auto it = segments_.begin(); it != first_anchor; ++it) {
+          it->program_date_time =
+              *anchor_time -
+              absl::Microseconds(
+                  (first_anchor->start - it->start).InMicroseconds());
+        }
+      }
+    }
     hls_.trailing_parts = std::move(pending_parts_);
     ExplicitSegmentIndexParameters parameters;
     parameters.segments = std::move(segments_);
