@@ -66,12 +66,15 @@ def assess(report, paths, exemptions):
             )
             if ecosystem == "GIT":
                 commit = package.get("commit")
-                if not isinstance(name, str) or not re.fullmatch(r"github\.com/[\w.-]+/[\w.-]+", name):
+                if not isinstance(name, str) or not re.fullmatch(
+                        r"(?:github\.com|gitlab\.freedesktop\.org)/[\w.-]+/[\w.-]+", name):
                     raise ScanError("invalid Git package source")
                 if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
                     raise ScanError("invalid Git package commit")
                 version = commit
-                purl = f"pkg:github/{name.removeprefix('github.com/')}@{commit}"
+                purl = (f"pkg:github/{name.removeprefix('github.com/')}@{commit}"
+                        if name.startswith("github.com/")
+                        else f"pkg:generic/{name}@{commit}")
             if not all(isinstance(value, str) and value for value in (name, version, ecosystem, purl)):
                 raise ScanError(f"incomplete package in {source}")
             component = components.setdefault(purl, {
@@ -161,6 +164,7 @@ def main():
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--exemptions", type=pathlib.Path, required=True)
     parser.add_argument("--custom", action="store_true")
+    parser.add_argument("--no-git-exemptions", action="store_true")
     parser.add_argument("lockfiles", nargs="+", type=pathlib.Path)
     args = parser.parse_args()
     try:
@@ -168,6 +172,8 @@ def main():
         for name in ("results.json", "lockfiles.cdx.json"):
             (args.output / name).unlink(missing_ok=True)
         exemptions = load_exemptions(args.exemptions, datetime.date.today())
+        if args.no_git_exemptions:
+            exemptions = {entry for entry in exemptions if entry[0] != "GIT"}
         return int(scan(args.scanner, args.lockfiles, exemptions, args.output, args.custom))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ScanError) as error:
         print(f"dependency scan failed: {error}", file=sys.stderr)

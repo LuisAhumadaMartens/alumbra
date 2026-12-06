@@ -1,6 +1,7 @@
 import datetime
 import json
 import pathlib
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -61,6 +62,12 @@ class DependencyScanTest(unittest.TestCase):
         self.package["package"]["commit"] = "main"
         with self.assertRaises(dependency_scan.ScanError):
             dependency_scan.assess(self.report, [self.path], set())
+        self.package["package"]["name"] = "gitlab.freedesktop.org/freetype/freetype"
+        self.package["package"]["commit"] = "b" * 40
+        _, blocked, components = dependency_scan.assess(self.report, [self.path], set())
+        self.assertTrue(blocked)
+        self.assertEqual(components[0]["purl"],
+                         "pkg:generic/gitlab.freedesktop.org/freetype/freetype@" + "b" * 40)
 
     def test_custom_scan_rejects_missing_package(self):
         with tempfile.TemporaryDirectory(dir=".") as directory:
@@ -74,6 +81,18 @@ class DependencyScanTest(unittest.TestCase):
             with mock.patch("dependency_scan.subprocess.run", return_value=mock.Mock(returncode=1)):
                 with self.assertRaises(dependency_scan.ScanError):
                     dependency_scan.scan("scanner", [input_path], set(), output, custom=True)
+
+    def test_native_scan_does_not_apply_cross_triplet_git_exemptions(self):
+        git = ("GIT", "github.com/example/project", "a" * 40, "CVE-1")
+        npm = ("npm", "example", "1.0", "GHSA-1")
+        with tempfile.TemporaryDirectory(dir=".") as directory, \
+                mock.patch.object(sys, "argv", ["dependency_scan.py", "--scanner", "scanner",
+                           "--output", directory, "--exemptions", "exemptions.json",
+                           "--no-git-exemptions", "--custom", "source.json"]), \
+                mock.patch.object(dependency_scan, "load_exemptions", return_value={git, npm}), \
+                mock.patch.object(dependency_scan, "scan", return_value=False) as scan:
+            self.assertEqual(dependency_scan.main(), 0)
+            self.assertEqual(scan.call_args.args[2], {npm})
 
     def test_exemptions_require_reason_and_unexpired_date(self):
         with tempfile.TemporaryDirectory(dir=".") as directory:
