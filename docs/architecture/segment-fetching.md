@@ -4,7 +4,7 @@
 every request through the HTTP transport of the [port contract](port-contract.md). It follows the split of Shaka's
 `StreamingEngine` and Media3's `LoadControl`: a policy says whether to load, and the loaders decide how. The module
 is engine-internal. Its headers are in `umbra/fetch/internal_include/umbra/fetch/` and are not installed, and it
-includes no platform header. It depends on `umbra::base`, `umbra::manifest`, `umbra::source` (URL resolution only)
+includes no platform header. It depends on `umbra::base`, `umbra::manifest`, `umbra::source` (URL resolution and CMCD)
 and the Penumbra interface, so it builds and tests against the fake transport and needs no libcurl.
 
 Retries, backoff and failover belong to the error ladder of [ADR-0018](../adr/0018-error-model-and-recovery.md),
@@ -99,9 +99,9 @@ when the player wires the engine; the fetcher takes a plain struct and reads no 
 ## CMCD
 
 When `network.cmcd.enabled` is set, the adaptive source assigns a random
-session identifier per load and sends CMCD on HLS encryption-key, initialisation and media segment
-requests and live DASH MPD refresh requests. `network.cmcd.mode` selects
-headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
+session identifier per load and sends CMCD on HLS deferred media-playlist index,
+encryption-key, initialisation and media segment requests, DASH SegmentBase deferred index requests and live DASH MPD refresh
+requests. `network.cmcd.mode` selects headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
 session identifier as its segments. The segment request
 includes the streaming format, session identifier and, for media, the declared
 bitrate when known. Segment requests also identify the presentation as live
@@ -116,8 +116,16 @@ Initialisation requests use the initialisation object type. HLS encryption-key
 requests use `ot=k`, omit segment bitrate, and share the segment session identifier
 and current live/VOD classification. The key cache and shared-request identity
 retain the original URL; query injection affects only the outgoing request.
-Index requests do not carry CMCD. Existing URL query arguments and fragments are
-preserved.
+DASH SegmentBase index requests use `ot=o` for the binary index, while HLS
+media-playlist index requests use `ot=m`; both omit bitrate and other unavailable
+metrics. They share the session identifier and current live/VOD classification,
+while remaining `kManifest` requests. The resolver
+receives the original resolved request URL, not the CMCD-annotated URL or the
+response's final URL, even after a redirect; byte ranges and cache identities
+are unchanged. A resolver using that URL as the base for relative HLS media
+references can therefore resolve them incorrectly after a redirect. Existing
+URL query arguments and fragments are preserved, and query mode rejects an
+existing CMCD parameter.
 
 Initial source-router manifest requests do not carry CMCD: the byte-stream
 request contract cannot carry per-request headers, and the source type is not
@@ -125,9 +133,9 @@ known until the response is sniffed. A query-only extension would not support
 header mode; fetching again after sniffing would add another download rather
 than annotate the initial request. Replacing this path with HTTP must preserve
 custom byte-stream providers and progressive reads. Other manifest requests,
-including HLS playlists, are not connected. Query mode rejects an existing CMCD
-parameter and removes the injected value from the final URL before resolving
-segments or scheduling another refresh, including after redirects; other
+including HLS playlist refreshes, are not connected. For DASH refreshes, query
+mode removes the injected value from the final URL before resolving segments or scheduling
+another refresh, including after redirects; other
 server parameters are preserved. Buffer and startup state, integrator-supplied
 content IDs and CMSD response hints are not yet connected. Redirected CMCD
 values that cannot be identified as the injected value, or multiple identical
@@ -167,7 +175,13 @@ response is accepted only when it contains exactly 16 bytes.
 A track whose provider is deferred makes the loader fetch the index through `IndexResolver::ParseIndex`. The adaptive
 source supplies a DASH resolver by default and permits callers to provide another resolver. The loader keeps the
 resolved provider (`WithIndex`) and reports it through `SegmentSink::OnIndexResolved`. The fetcher never mutates a
-presentation.
+presentation. If an update changes the deferred location or the resolved index or initialisation URL, the loader
+cancels queued work from the old index before requesting the replacement.
+
+The adaptive source retains the most recently resolved DASH index for each stream for fast-seek snapping. It uses
+the index only for the same period, track, index location and resolved URL; a destination whose index is not
+available falls back to the requested position. This cache does not fetch indexes for other periods or retain all
+previously selected renditions.
 
 `umbra/pipeline/dash_index_resolver.h` exposes `CreateDashIndexResolver()`. It accepts DASH SegmentBase
 locations, not HLS playlists. The supplied bytes must be the complete requested range (or the complete resource when
