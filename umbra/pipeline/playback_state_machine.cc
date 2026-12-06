@@ -1541,6 +1541,7 @@ void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
   }
   track->grant = request.max_samples;
   track->source_grant = request.max_samples;
+  UpdateTimers();
   source_->RequestSamples(ticket_, request.track_id, request.max_samples);
 }
 
