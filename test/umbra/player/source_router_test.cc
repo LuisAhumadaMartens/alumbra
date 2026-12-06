@@ -738,9 +738,10 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
   spec.frames = 10;
   spec.audio = false;
   spec.captions = true;
-  spec.caption_data = {0xFC, 0x14, 0x20, 0xFC, 0x14, 0x20, 0xFC,
-                       0x48, 0x49, 0xFC, 0x14, 0x2F, 0xFC, 0x14,
-                       0x2F, 0xFF, 0x02, 0x21, 0xFE, 0x41, 0x00};
+  spec.caption_data = {0xFC, 0x14, 0x20, 0xFC, 0x14, 0x20, 0xFC, 0x48, 0x49,
+                       0xFC, 0x14, 0x2F, 0xFC, 0x14, 0x2F, 0xFF, 0x06, 0x29,
+                       0xFE, 0x41, 0x90, 0xFE, 0x12, 0xC5, 0xFE, 0x91, 0x9C,
+                       0xFE, 0x40, 0x03, 0xFE, 0x42, 0x00};
   const demux::test::Synthetic synthetic = demux::test::BuildSynthetic(spec);
   const std::vector<uint8_t> bytes = demux::test::Flatten(synthetic.packets);
   provider_ = std::make_shared<source::test::FakeStreamProvider>(bytes, true,
@@ -782,10 +783,90 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
   }
   ASSERT_TRUE(captions.contains("CC1"));
   ASSERT_TRUE(captions.contains("SERVICE1"));
-  ASSERT_EQ(captions.at("CC1")->cues().size(), 1U);
+  ASSERT_FALSE(captions.at("CC1")->cues().empty());
   EXPECT_EQ(captions.at("CC1")->cues().front().runs.front().text, "HI");
-  ASSERT_EQ(captions.at("SERVICE1")->cues().size(), 1U);
-  EXPECT_EQ(captions.at("SERVICE1")->cues().front().runs.front().text, "A");
+  const auto digital_cues = captions.at("SERVICE1")->cues();
+  ASSERT_FALSE(digital_cues.empty());
+  ASSERT_EQ(digital_cues.front().runs.size(), 2U);
+  EXPECT_EQ(digital_cues.front().runs.front().text, "A");
+  const auto& run = digital_cues.front().runs[1];
+  EXPECT_EQ(run.text, "B");
+  EXPECT_TRUE(run.italic);
+  EXPECT_TRUE(run.underline);
+  EXPECT_TRUE(run.has_foreground_color);
+  EXPECT_EQ(run.foreground_argb, 0x8055FF00U);
+  const auto caption_track = captions.at("SERVICE1");
+  caption_track->set_mode(TextTrackMode::kShowing);
+  caption_track->Update(digital_cues.back().start_time);
+  ASSERT_FALSE(caption_track->active_cues().empty());
+  ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
+  environment_.RunUntilIdle();
+  EXPECT_TRUE(caption_track->active_cues().empty());
+  EXPECT_TRUE(caption_track->cues().empty());
+}
+
+TEST_F(SourceRouterTest, ProcessesOutOfOrderCaptionMetadata) {
+  demux::test::TsWriter writer;
+  std::vector<demux::test::Bytes> packets;
+  const auto append = [&](const std::vector<demux::test::Bytes>& items) {
+    packets.insert(packets.end(), items.begin(), items.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, 0x101, {{0x1B, 0x101, {}}}));
+  const std::vector<uint64_t> offsets = {7200,  14400, 10800, 18000,
+                                         21600, 25200, 28800, 32400};
+  for (size_t i = 0; i < offsets.size(); ++i) {
+    demux::test::Bytes sei;
+    if (i < 3) {
+      sei = demux::test::H264CaptionSei(
+          {0xFF, 0x02, 0x21, 0xFE, static_cast<uint8_t>('A' + i), 0x00});
+    }
+    demux::test::PesOptions options;
+    options.dts = 900000 + i * 3600;
+    options.pts = 900000 + offsets[i];
+    options.random_access = i == 0;
+    if (i == 0) {
+      options.pcr = 900000 * 300;
+    }
+    append(writer.Pes(0x101, demux::test::H264AccessUnit(i == 0, 1500, sei),
+                      options));
+  }
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      demux::test::Flatten(packets), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto create = CreateSourceResolver(
+      resolver, runner_,
+      std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
+  TextTrackList tracks;
+  auto routed =
+      create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+  ASSERT_NE(routed, nullptr);
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  for (size_t i = 0; i < 30 && !sink->description.has_value(); ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_TRUE(sink->description.has_value());
+  ASSERT_TRUE(runner_->PostTask(
+      [source = routed.get()] { source->RequestSamples(1, 0x101, 100); }));
+  for (size_t i = 0; i < 30; ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_EQ(tracks.length(), 1U);
+  const auto cues = tracks.item(0)->cues();
+  ASSERT_EQ(cues.size(), 3U);
+  EXPECT_EQ(cues[0].runs[0].text, "A");
+  EXPECT_EQ(cues[1].runs[0].text, "ABC");
+  EXPECT_EQ(cues[2].runs[0].text, "AB");
+  EXPECT_DOUBLE_EQ(cues[0].end_time, cues[1].start_time);
+  EXPECT_DOUBLE_EQ(cues[1].end_time, cues[2].start_time);
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
 }

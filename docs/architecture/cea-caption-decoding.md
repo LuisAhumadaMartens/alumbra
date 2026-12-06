@@ -11,14 +11,30 @@ return, PAC positioning, tab offsets, special characters and repeated controls. 
 DTVCC packets, dispatches service blocks, tracks the eight windows and decodes basic characters, window
 anchors, and defined G2 characters from EXT1. Reserved G2 values and unsupported G3 characters are ignored;
 the G3 CC-logo has no faithful Unicode mapping here and is not substituted with a visually different glyph.
-The G2 transparent-space and non-breaking transparent-space characters are approximated as U+0020 and U+00A0.
-Because snapshots contain plain text, this approximation cannot preserve their transparent pen/background
-styling semantics. Unsupported extended C2 and C3 commands and their parameters are still skipped within the
-service block; their effects are not decoded.
+The G2 transparent-space and non-breaking transparent-space characters are approximated as U+0020 and U+00A0;
+their special transparency semantics are not preserved. Unsupported extended C2 and C3 commands and their
+parameters are still skipped within the service block; their effects are not decoded.
+
+708 SPA (two bytes) and SPC (three bytes) update the current window pen for subsequent characters.
+Snapshots retain their raw parameters per styled run, including background, edge, font, size and offset;
+previous characters keep their existing style. Truncated commands are discarded. Clear preserves the pen;
+delete and reset discard it. Defining a window selects it; reset selects window zero. Predefined pen styles are
+not applied. The decoder currently shares windows and
+the current window across 708 services, so interleaved services can contaminate text and pen state.
+The cue adapter maps explicit italic, underline and foreground colour to the cue model; other
+pen fields are not yet represented there. Foreground 2-bit RGB components expand to 8 bits, and opacity
+maps to opaque, half-transparent or transparent. Flashing is approximated as opaque; this approximation is
+provisional and reversible pending a rendering decision.
 
 The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
 and other cell styling are not preserved.
 
 The decoder returns snapshots rather than modifying a player track. The source router exposes each channel or
-service as a separate caption track and translates each snapshot into the text cue model. The current cue
-duration is provisional; full edit-based cue lifetime, 608 grid positioning, and styling remain to be implemented.
+service as a separate caption track and translates each snapshot into the text cue model. Each screen or
+window snapshot replaces its preceding cue at the snapshot time, and remains visible until another snapshot
+clears or replaces it. Snapshots at the same time collapse to the last state per window. Seek and source close
+clear generated caption cues and reset the decoder. Cue insertion failures are logged. Out-of-order snapshots
+are inserted into the cue timeline, but their text
+still reflects decoder arrival order; correct B-frame decoding requires metadata reordering. Cue-budget eviction
+also limits retrospective updates to retained history. Full edit-based layout, 608 grid positioning, and styling
+remain to be implemented.

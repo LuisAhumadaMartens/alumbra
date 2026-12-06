@@ -310,7 +310,7 @@ class RoutedSource final : public pipeline::SampleSource {
     }
 
     void OnMetadataStream(const demux::MetadataStreamInfo& stream) override {
-      if (stream.kind != demux::MetadataKind::kCaptions ||
+      if (closed_ || stream.kind != demux::MetadataKind::kCaptions ||
           text_tracks_ == nullptr) {
         return;
       }
@@ -323,19 +323,21 @@ class RoutedSource final : public pipeline::SampleSource {
 
     void OnTimedMetadata(demux::TimedMetadataItem item) override {
       const auto source_track = caption_streams_.find(item.stream_id);
-      if (source_track == caption_streams_.end() || text_tracks_ == nullptr) {
+      if (closed_ || source_track == caption_streams_.end() ||
+          text_tracks_ == nullptr) {
         return;
       }
       const auto decoder = caption_decoders_.find(source_track->second);
       if (decoder == caption_decoders_.end()) {
         return;
       }
+      const double time = TimestampSeconds(item.time);
       const std::vector<text::CaptionSnapshot> snapshots =
-          decoder->second->Push(item.payload.span(),
-                                TimestampSeconds(item.time));
+          decoder->second->Push(item.payload.span(), time);
       for (const text::CaptionSnapshot& snapshot : snapshots) {
-        auto track = caption_tracks_.find(std::make_tuple(
-            source_track->second, snapshot.digital, snapshot.service));
+        const auto key = std::make_tuple(source_track->second, snapshot.digital,
+                                         snapshot.service);
+        auto track = caption_tracks_.find(key);
         if (track == caption_tracks_.end()) {
           const auto language = source_languages_.find(source_track->second);
           const std::string language_value =
@@ -362,17 +364,7 @@ class RoutedSource final : public pipeline::SampleSource {
                            std::move(created))
                   .first;
         }
-        TextCue cue;
-        cue.start_time = snapshot.time;
-        cue.end_time = item.duration.value == 0
-                           ? snapshot.time + 2.0
-                           : snapshot.time + TimestampSeconds(item.duration);
-        cue.line = snapshot.row;
-        cue.position = snapshot.column;
-        StyledTextRun run;
-        run.text = snapshot.text;
-        cue.runs.push_back(std::move(run));
-        track->second->AddCue(std::move(cue));
+        caption_timelines_[key].Apply(*track->second, snapshot);
       }
     }
 
@@ -993,9 +985,21 @@ class RoutedSource final : public pipeline::SampleSource {
     }
 
     void Seek(penumbra::SeekTicket ticket,
-              penumbra::MediaTime decode_position) const {
+              penumbra::MediaTime decode_position) {
+      ResetCaptions();
       if (active_ != nullptr) {
         active_->Seek(ticket, decode_position);
+      }
+    }
+
+    void ResetCaptions() {
+      for (auto& [key, timeline] : caption_timelines_) {
+        timeline.Reset(*caption_tracks_.at(key));
+      }
+      caption_timelines_.clear();
+      for (auto& [track_id, decoder] : caption_decoders_) {
+        static_cast<void>(track_id);
+        decoder->Reset();
       }
     }
 
@@ -1011,6 +1015,7 @@ class RoutedSource final : public pipeline::SampleSource {
         return;
       }
       closed_ = true;
+      ResetCaptions();
       if (open_request_ != nullptr) {
         open_request_->Cancel();
         open_request_.reset();
@@ -1063,6 +1068,8 @@ class RoutedSource final : public pipeline::SampleSource {
     std::map<uint32_t, std::unique_ptr<text::CeaDecoder>> caption_decoders_;
     std::map<std::tuple<uint32_t, bool, uint8_t>, std::shared_ptr<TextTrack>>
         caption_tracks_;
+    std::map<std::tuple<uint32_t, bool, uint8_t>, CaptionCueTimeline>
+        caption_timelines_;
     std::map<std::pair<bool, uint8_t>, std::weak_ptr<TextTrack>>
         caption_service_tracks_;
     source::SourceType manifest_type_ = source::SourceType::kHls;

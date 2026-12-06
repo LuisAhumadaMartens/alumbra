@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,9 +19,11 @@
 #include "penumbra/interface/stream_info.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/observability/log.h"
 #include "umbra/player/ass_parser.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/webvtt_parser.h"
+#include "umbra/text/cea_decoder.h"
 #include "umbra/text/ttml_parser.h"
 
 namespace umbra::player::internal {
@@ -27,6 +31,15 @@ namespace {
 
 constexpr std::uint64_t kMpegTsModulus = std::uint64_t{1} << 33;
 constexpr double kMpegTsRate = 90000.0;
+
+uint32_t CaptionForeground(uint8_t color) {
+  const uint32_t opacity = color >> 6;
+  const uint32_t alpha = opacity == 3 ? 0 : (opacity == 2 ? 128 : 255);
+  const uint32_t red = ((color >> 4) & 3) * 85;
+  const uint32_t green = ((color >> 2) & 3) * 85;
+  const uint32_t blue = (color & 3) * 85;
+  return (alpha << 24) | (red << 16) | (green << 8) | blue;
+}
 
 std::string_view Trim(std::string_view value) {
   while (!value.empty() && (value.front() == ' ' || value.front() == '\t' ||
@@ -139,6 +152,111 @@ bool ParseTimestampMapField(std::string_view field,
   return true;
 }
 
+}
+
+void CaptionCueTimeline::Apply(TextTrack& track,
+                               const text::CaptionSnapshot& snapshot) {
+  if (!std::isfinite(snapshot.time) || snapshot.time < 0.0) {
+    return;
+  }
+  const uint8_t window = snapshot.digital ? snapshot.window : 0;
+  auto& edits = edits_[window];
+  auto next = edits.lower_bound(snapshot.time);
+  const bool replace = next != edits.end() && next->first == snapshot.time;
+  TextCue cue;
+  cue.start_time = snapshot.time;
+  const auto following = replace ? std::next(next) : next;
+  cue.end_time = following == edits.end() ? std::numeric_limits<double>::max()
+                                          : following->first;
+  cue.line = snapshot.row;
+  cue.position = snapshot.column;
+  if (!snapshot.text.empty() && snapshot.runs.empty()) {
+    StyledTextRun run;
+    run.text = snapshot.text;
+    cue.runs.push_back(std::move(run));
+  } else {
+    for (const text::CaptionRun& caption_run : snapshot.runs) {
+      StyledTextRun run;
+      run.text = caption_run.text;
+      if (caption_run.style.has_attributes) {
+        run.italic = (caption_run.style.attributes[1] & 0x80) != 0;
+        run.underline = (caption_run.style.attributes[1] & 0x40) != 0;
+      }
+      if (caption_run.style.has_colors) {
+        run.foreground_argb = CaptionForeground(caption_run.style.colors[0]);
+        run.has_foreground_color = true;
+      }
+      cue.runs.push_back(std::move(run));
+    }
+  }
+  if (replace && next->second.has_value()) {
+    if (!snapshot.text.empty() &&
+        TextTrackCueIdAllocator::MatchesCaption(track, *next->second, cue)) {
+      return;
+    }
+    track.RemoveCue(*next->second);
+  }
+  if (replace) {
+    next = edits.erase(next);
+  }
+  const auto previous = next == edits.begin() ? edits.end() : std::prev(next);
+  if (previous != edits.end() && previous->second.has_value()) {
+    TextTrackCueIdAllocator::End(track, *previous->second, snapshot.time);
+  }
+  uint64_t id = 0;
+  const bool added = !snapshot.text.empty() &&
+                     TextTrackCueIdAllocator::Add(track, std::move(cue), &id);
+  if (!added) {
+    if (!snapshot.text.empty()) {
+      LUX_LOG(kText, kWarning) << "Caption cue allocation or insertion failed";
+    }
+    edits.emplace(snapshot.time, std::nullopt);
+    Prune(track);
+    return;
+  }
+  edits.emplace(snapshot.time, id);
+  owned_.push_back(id);
+  Prune(track);
+}
+
+void CaptionCueTimeline::Prune(TextTrack& track) {
+  if (++changes_ == 256) {
+    changes_ = 0;
+    std::set<uint64_t> present;
+    for (const TextCue& item : track.cues()) {
+      present.insert(item.id);
+    }
+    std::erase_if(
+        owned_, [&present](uint64_t item) { return !present.contains(item); });
+    for (auto& [window_id, history] : edits_) {
+      static_cast<void>(window_id);
+      auto last_clear = history.end();
+      for (auto item = history.begin(); item != history.end();) {
+        if (item->second.has_value() && !present.contains(*item->second)) {
+          item = history.erase(item);
+        } else {
+          if (item->second.has_value()) {
+            last_clear = history.end();
+          } else {
+            if (last_clear != history.end()) {
+              history.erase(last_clear);
+            }
+            last_clear = item;
+          }
+          ++item;
+        }
+      }
+    }
+  }
+}
+
+void CaptionCueTimeline::Reset(TextTrack& track) {
+  for (const uint64_t id : owned_) {
+    track.RemoveCue(id);
+  }
+  edits_.clear();
+  owned_.clear();
+  changes_ = 0;
 }
 
 std::optional<TextFormat> SniffTextFormat(std::string_view bytes) {

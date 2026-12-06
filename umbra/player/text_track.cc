@@ -283,7 +283,8 @@ bool TextTrack::AddCue(TextCue cue) {
   return true;
 }
 
-bool internal::TextTrackCueIdAllocator::Add(TextTrack& track, TextCue cue) {
+bool internal::TextTrackCueIdAllocator::Add(TextTrack& track, TextCue cue,
+                                            uint64_t* assigned_id) {
   auto& next_id = track.impl_->next_generated_cue_id;
   while (next_id.has_value()) {
     const uint64_t id = *next_id;
@@ -301,10 +302,51 @@ bool internal::TextTrackCueIdAllocator::Add(TextTrack& track, TextCue cue) {
         });
     if (!used) {
       cue.id = id;
-      return track.AddCue(std::move(cue));
+      if (!track.AddCue(std::move(cue))) {
+        return false;
+      }
+      if (assigned_id != nullptr) {
+        *assigned_id = id;
+      }
+      return true;
     }
   }
   return false;
+}
+
+void internal::TextTrackCueIdAllocator::End(TextTrack& track, uint64_t id,
+                                            double time) {
+  const auto found = std::ranges::find(track.impl_->text, id, &TextCue::id);
+  if (found == track.impl_->text.end()) {
+    return;
+  }
+  if (time <= found->start_time) {
+    track.RemoveCue(id);
+    return;
+  }
+  if (time < found->end_time) {
+    found->end_time = time;
+    track.Update(track.impl_->playhead);
+  }
+}
+
+bool internal::TextTrackCueIdAllocator::MatchesCaption(const TextTrack& track,
+                                                       uint64_t id,
+                                                       const TextCue& cue) {
+  const auto found = std::ranges::find(track.impl_->text, id, &TextCue::id);
+  if (found == track.impl_->text.end() || found->line != cue.line ||
+      found->position != cue.position ||
+      found->runs.size() != cue.runs.size()) {
+    return false;
+  }
+  return std::ranges::equal(
+      found->runs, cue.runs,
+      [](const StyledTextRun& left, const StyledTextRun& right) {
+        return left.text == right.text && left.italic == right.italic &&
+               left.underline == right.underline &&
+               left.has_foreground_color == right.has_foreground_color &&
+               left.foreground_argb == right.foreground_argb;
+      });
 }
 
 bool TextTrack::AddBitmapCue(BitmapCue cue) {

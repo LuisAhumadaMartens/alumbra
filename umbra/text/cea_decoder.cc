@@ -192,6 +192,11 @@ struct Last608Control {
   bool pending = false;
 };
 
+struct Cell708 {
+  uint32_t value = 0;
+  CaptionPenStyle style;
+};
+
 struct Window {
   bool defined = false;
   bool visible = false;
@@ -199,7 +204,8 @@ struct Window {
   uint8_t column = 0;
   uint8_t rows = 1;
   uint8_t columns = 32;
-  std::vector<uint32_t> cells;
+  CaptionPenStyle pen;
+  std::vector<Cell708> cells;
 };
 
 }
@@ -519,8 +525,8 @@ class CeaDecoder::Impl {
         Append708(service, code, time, output);
         return true;
       case 0x0C:
+        Clear708Snapshots(service, time, output);
         windows_.assign(kWindows, Window{});
-        Emit708(service, time, output);
         return true;
       case 0x0D:
         Append708(service, code, time, output);
@@ -537,9 +543,13 @@ class CeaDecoder::Impl {
             time, output);
         return true;
       case 0x8F:
+        Clear708Snapshots(service, time, output);
         windows_.assign(kWindows, Window{});
-        Emit708(service, time, output);
+        active_window_ = 0;
         return true;
+      case 0x90:
+      case 0x91:
+        return Set708Pen(code, data, offset);
       default:
         return Process708ExtendedCommand(code, data, offset);
     }
@@ -554,7 +564,13 @@ class CeaDecoder::Impl {
     const uint8_t mask = data[offset - 1];
     for (size_t window = 0; window < kWindows; ++window) {
       if ((mask & (1U << window)) != 0) {
-        Apply708WindowCommand(windows_[window], code);
+        const bool was_visible =
+            windows_.at(window).defined && windows_.at(window).visible;
+        Apply708WindowCommand(windows_.at(window), code);
+        if (was_visible &&
+            (!windows_.at(window).defined || !windows_.at(window).visible)) {
+          Emit708Clear(service, window, time, output);
+        }
       }
     }
     Emit708(service, time, output);
@@ -562,14 +578,16 @@ class CeaDecoder::Impl {
   }
 
   static void Apply708WindowCommand(Window& window, uint8_t code) {
-    if (code == 0x88 || code == 0x89) {
+    if (code == 0x88) {
       window.cells.clear();
-    }
-    if (code == 0x8A || code == 0x89) {
-      window.visible = false;
-    }
-    if (code == 0x8B) {
+    } else if (code == 0x89) {
       window.visible = true;
+    } else if (code == 0x8A) {
+      window.visible = false;
+    } else if (code == 0x8B) {
+      window.visible = !window.visible;
+    } else if (code == 0x8C) {
+      window = Window{};
     }
   }
 
@@ -579,7 +597,11 @@ class CeaDecoder::Impl {
     if (data.size() - offset < 6) {
       return false;
     }
-    Window& window = windows_[code & 7];
+    active_window_ = code & 7;
+    Window& window = windows_.at(active_window_);
+    if (window.defined && window.visible && (data[offset] & 0x20) == 0) {
+      Emit708Clear(service, code & 7, time, output);
+    }
     window.defined = true;
     window.visible = (data[offset] & 0x20) != 0;
     window.row = data[offset + 1] & 0x0F;
@@ -596,6 +618,23 @@ class CeaDecoder::Impl {
                            size_t count) {
     if (count > data.size() - offset) {
       return false;
+    }
+    offset += count;
+    return true;
+  }
+
+  bool Set708Pen(uint8_t code, std::span<const uint8_t> data, size_t& offset) {
+    const size_t count = code == 0x90 ? 2 : 3;
+    if (count > data.size() - offset) {
+      return false;
+    }
+    CaptionPenStyle& pen = windows_.at(active_window_).pen;
+    if (code == 0x90) {
+      pen.has_attributes = true;
+      std::ranges::copy(data.subspan(offset, count), pen.attributes);
+    } else {
+      pen.has_colors = true;
+      std::ranges::copy(data.subspan(offset, count), pen.colors);
     }
     offset += count;
     return true;
@@ -634,9 +673,7 @@ class CeaDecoder::Impl {
                                         std::span<const uint8_t> data,
                                         size_t& offset) {
     size_t skip = 0;
-    if (code >= 0x90 && code <= 0x91) {
-      skip = 2;
-    } else if (code >= 0x92 && code <= 0x97) {
+    if (code >= 0x92 && code <= 0x97) {
       skip = 3;
     } else if (code == 0xA0) {
       skip = 4;
@@ -659,7 +696,7 @@ class CeaDecoder::Impl {
 
   void Append708(uint8_t service, uint32_t value, double time,
                  std::vector<CaptionSnapshot>& output) {
-    Window& window = windows_[active_window_];
+    Window& window = windows_.at(active_window_);
     if (!window.defined) {
       window.defined = true;
       window.visible = true;
@@ -668,36 +705,56 @@ class CeaDecoder::Impl {
       if (!window.cells.empty()) {
         window.cells.pop_back();
       }
-    } else if (value == 0x0D) {
-      window.cells.push_back('\n');
-    } else if (value >= 0x20 && window.cells.size() < 1024) {
-      window.cells.push_back(value);
+    } else if ((value == 0x0D || value >= 0x20) && window.cells.size() < 1024) {
+      window.cells.push_back({value == 0x0D ? '\n' : value, window.pen});
     }
     Emit708(service, time, output);
   }
 
   void Emit708(uint8_t service, double time,
                std::vector<CaptionSnapshot>& output) {
-    for (const Window& window : windows_) {
+    for (size_t index = 0; index < windows_.size(); ++index) {
+      const Window& window = windows_[index];
       if (!window.defined || !window.visible) {
         continue;
       }
       CaptionSnapshot cue;
       cue.service = service;
       cue.digital = true;
+      cue.window = static_cast<uint8_t>(index);
       cue.row = window.row;
       cue.column = window.column;
       cue.rows = window.rows;
       cue.columns = window.columns;
       cue.time = time;
-      for (const uint32_t value : window.cells) {
-        if (value == '\n') {
-          cue.text.push_back('\n');
-        } else {
-          cue.text += Utf8(value);
+      for (const Cell708& cell : window.cells) {
+        const std::string character = Utf8(cell.value);
+        cue.text += character;
+        if (cue.runs.empty() || !(cue.runs.back().style == cell.style)) {
+          cue.runs.push_back({{}, cell.style});
         }
+        cue.runs.back().text += character;
       }
       output.push_back(std::move(cue));
+    }
+  }
+
+  static void Emit708Clear(uint8_t service, size_t index, double time,
+                           std::vector<CaptionSnapshot>& output) {
+    CaptionSnapshot cue;
+    cue.digital = true;
+    cue.service = service;
+    cue.window = static_cast<uint8_t>(index);
+    cue.time = time;
+    output.push_back(std::move(cue));
+  }
+
+  void Clear708Snapshots(uint8_t service, double time,
+                         std::vector<CaptionSnapshot>& output) {
+    for (size_t index = 0; index < windows_.size(); ++index) {
+      if (windows_[index].defined && windows_[index].visible) {
+        Emit708Clear(service, index, time, output);
+      }
     }
   }
 
