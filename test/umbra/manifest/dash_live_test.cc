@@ -1,5 +1,6 @@
 #include "umbra/manifest/dash_live.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <functional>
@@ -409,8 +410,8 @@ TEST(DashAvailabilityTest, FuturePeriodTemplatesRespectPublishHorizon) {
        {"duration='2'/>",
         "><SegmentTimeline><S t='10' d='2' r='-1'/>"
         "</SegmentTimeline></SegmentTemplate>"}) {
-    for (const auto& [publish, offset, expected] :
-         std::vector<std::tuple<std::string_view, std::string_view, size_t>>{
+    for (const auto& [publish, offset, expected] : std::vector<
+             std::tuple<std::string_view, std::string_view, std::size_t>>{
              {"00:00:08", "0", 0},
              {"00:00:10", "0", 0},
              {"00:00:08", "3", 0},

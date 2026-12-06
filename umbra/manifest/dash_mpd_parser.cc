@@ -1627,38 +1627,38 @@ absl::Status ReadTemplateRuns(
     return absl::OkStatus();
   }
   const auto duration = Integer(segment_template, "duration");
-  if (duration.has_value()) {
-    if (*duration <= 0) {
-      return InvalidManifest("SegmentTemplate duration is invalid");
-    }
-    std::int64_t count = 1;
-    if (period_duration.has_value() && period_duration->is_finite()) {
-      const std::int64_t micros = period_duration->InMicroseconds();
-      if (allow_empty_horizon && micros <= 0) {
-        return absl::OkStatus();
-      }
-      const auto time_base = penumbra::Rational::Create(1, timescale);
-      const auto ticks =
-          time_base.has_value()
-              ? penumbra::Rescale(micros, penumbra::kMicrosecondTimeBase,
-                                  *time_base, penumbra::Rounding::kUp)
-              : std::nullopt;
-      if (!ticks.has_value()) {
-        return InvalidManifest("SegmentTemplate duration range overflows");
-      }
-      count = (*ticks / *duration) + (*ticks % *duration == 0 ? 0 : 1);
-      if (segment_limit.has_value()) {
-        count = std::min(count, *segment_limit);
-      }
-    }
-    if (count < 1 || count > kMaxSegmentsPerIndex) {
-      return InvalidManifest("SegmentTemplate exceeds segment limit");
-    }
-    parameters.runs.push_back(TimelineRun{
-        .start_ticks = offset, .duration_ticks = *duration, .count = count});
-    return absl::OkStatus();
+  if (!duration.has_value()) {
+    return InvalidManifest("SegmentTemplate needs SegmentTimeline or duration");
   }
-  return InvalidManifest("SegmentTemplate needs SegmentTimeline or duration");
+  if (*duration <= 0) {
+    return InvalidManifest("SegmentTemplate duration is invalid");
+  }
+  std::int64_t count = 1;
+  if (period_duration.has_value() && period_duration->is_finite()) {
+    const std::int64_t micros = period_duration->InMicroseconds();
+    if (allow_empty_horizon && micros <= 0) {
+      return absl::OkStatus();
+    }
+    const auto time_base = penumbra::Rational::Create(1, timescale);
+    const auto ticks =
+        time_base.has_value()
+            ? penumbra::Rescale(micros, penumbra::kMicrosecondTimeBase,
+                                *time_base, penumbra::Rounding::kUp)
+            : std::nullopt;
+    if (!ticks.has_value()) {
+      return InvalidManifest("SegmentTemplate duration range overflows");
+    }
+    count = (*ticks / *duration) + (*ticks % *duration == 0 ? 0 : 1);
+    if (segment_limit.has_value()) {
+      count = std::min(count, *segment_limit);
+    }
+  }
+  if (count < 1 || count > kMaxSegmentsPerIndex) {
+    return InvalidManifest("SegmentTemplate exceeds segment limit");
+  }
+  parameters.runs.push_back(TimelineRun{
+      .start_ticks = offset, .duration_ticks = *duration, .count = count});
+  return absl::OkStatus();
 }
 
 std::optional<ByteRange> ParseByteRange(std::string_view text);
