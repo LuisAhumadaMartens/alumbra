@@ -22,6 +22,11 @@ desktop GPU and display. Configure with `-DLUX_CONFORMANCE_ASSETS=ON`, then run
 `LUX_RUN_WINDOWED_CONFORMANCE=1 ctest --preset debug -R '^conformance\.desktop_playback\.frame-numbered-h264-mp4\.windowed$' --output-on-failure`.
 The smoke test checks successful windowed playback and exit, not whether every frame was presented.
 
+For extensionless HLS and DASH manifests served as `text/plain`, run
+`LUX_RUN_WINDOWED_CONFORMANCE=1 ctest --preset debug -R '^lux_cli_windowed_(hls|dash)_plain$' --output-on-failure`.
+These smoke tests invoke the CLI without flags and check media requests and successful exit;
+they do not verify frame presentation.
+
 `--ca-bundle <path>` selects a PEM CA bundle for this player's HTTPS requests, replacing the default trust bundle. On macOS it bypasses SecTrust and the Keychain trust store. Certificate chain and hostname verification remain enabled. This creation-time transport option is not a runtime setting and has no effect on file or HTTP sources.
 
 The HTTPS integration test generates a short-lived localhost-only certificate with the `openssl` command, checks that
