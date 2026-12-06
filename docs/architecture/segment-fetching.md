@@ -175,7 +175,13 @@ response is accepted only when it contains exactly 16 bytes.
 A track whose provider is deferred makes the loader fetch the index through `IndexResolver::ParseIndex`. The adaptive
 source supplies a DASH resolver by default and permits callers to provide another resolver. The loader keeps the
 resolved provider (`WithIndex`) and reports it through `SegmentSink::OnIndexResolved`. The fetcher never mutates a
-presentation.
+presentation. If an update changes the deferred location or the resolved index or initialisation URL, the loader
+cancels queued work from the old index before requesting the replacement.
+
+The adaptive source retains the most recently resolved DASH index for each stream for fast-seek snapping. It uses
+the index only for the same period, track, index location and resolved URL; a destination whose index is not
+available falls back to the requested position. This cache does not fetch indexes for other periods or retain all
+previously selected renditions.
 
 `umbra/pipeline/dash_index_resolver.h` exposes `CreateDashIndexResolver()`. It accepts DASH SegmentBase
 locations, not HLS playlists. The supplied bytes must be the complete requested range (or the complete resource when

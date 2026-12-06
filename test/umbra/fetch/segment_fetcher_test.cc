@@ -1071,6 +1071,119 @@ TEST(SegmentFetcherTest, DeferredIndexIsResolvedThroughTheResolver) {
               ElementsAre(0, 1));
 }
 
+TEST(SegmentFetcherTest, ReplacesAnInFlightIndexWhenItsLocationChanges) {
+  Fixture fixture;
+  fixture.resolver->index = MakeIndex(IndexOptions().Count(1).NoInit());
+  fixture.Create();
+  const auto original = MakeDeferredTrack("v1", "https://cdn.test/old.mpd");
+  fixture.Select(StreamKind::kVideo, original);
+  fixture.Run([&] {
+    EXPECT_TRUE(
+        fixture.fetcher->UpdateTrack(StreamKind::kVideo, original, false).ok());
+  });
+  EXPECT_THAT(fixture.Log(), ElementsAre("manifest https://cdn.test/old.mpd"));
+  const auto updated = MakeDeferredTrack("v1", "https://cdn.test/new.mpd");
+  fixture.Run([&] {
+    EXPECT_TRUE(
+        fixture.fetcher->UpdateTrack(StreamKind::kVideo, updated, false).ok());
+  });
+  EXPECT_THAT(fixture.Log(), ElementsAre("manifest https://cdn.test/old.mpd",
+                                         "manifest https://cdn.test/new.mpd"));
+  fixture.Settle();
+  EXPECT_THAT(fixture.resolver->urls, ElementsAre("https://cdn.test/new.mpd"));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kIndex), 1U);
+}
+
+TEST(SegmentFetcherTest, BaseChangeCancelsMediaFromTheOldDeferredIndex) {
+  Fixture fixture;
+  const auto original = MakeDeferredTrack("v1", "index.mpd");
+  fixture.resolver->indexes["https://old.test/index.mpd"] =
+      MakeIndex(IndexOptions().Base("https://old.test").Count(1).NoInit());
+  fixture.resolver->indexes["https://new.test/index.mpd"] =
+      MakeIndex(IndexOptions().Base("https://new.test").Count(1).NoInit());
+  fixture.Create();
+  fixture.Run([&] {
+    StreamSelection selection;
+    selection.track = original;
+    selection.base_url = "https://old.test/manifest.mpd?token=1";
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+  });
+  for (int i = 0; i < 10 && fixture.resolver->urls.empty(); ++i) {
+    fixture.transport->Pump(1);
+    fixture.env.RunUntilIdle();
+  }
+  ASSERT_THAT(fixture.resolver->urls,
+              ElementsAre("https://old.test/index.mpd"));
+  ASSERT_EQ(fixture.sink->Count(Event::Kind::kMedia), 0U);
+  ASSERT_TRUE(
+      std::ranges::any_of(fixture.transport->Requests(), [](const auto& r) {
+        return r.url.starts_with("https://old.test/") &&
+               r.request_class == penumbra::RequestClass::kMedia;
+      }));
+  const auto count_before_refresh = fixture.transport->Requests().size();
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo, original, false,
+                                  "https://old.test/manifest.mpd?token=2")
+                    .ok());
+  });
+  EXPECT_EQ(fixture.transport->Requests().size(), count_before_refresh);
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo, original, false,
+                                  "https://new.test/manifest.mpd")
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(
+      fixture.resolver->urls,
+      ElementsAre("https://old.test/index.mpd", "https://new.test/index.mpd"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo), ElementsAre(0));
+  EXPECT_TRUE(
+      std::ranges::any_of(fixture.transport->Requests(), [](const auto& r) {
+        return r.url.starts_with("https://new.test/") &&
+               r.request_class == penumbra::RequestClass::kMedia;
+      }));
+}
+
+TEST(SegmentFetcherTest, ReplacingDeferredIndexCancelsItsQueuedMedia) {
+  Fixture fixture;
+  fixture.resolver->index =
+      MakeIndex(IndexOptions().Base("https://old.test").Count(1).NoInit());
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://old.test/index.mpd"));
+  for (int i = 0; i < 10 && fixture.resolver->urls.empty(); ++i) {
+    fixture.transport->Pump(1);
+    fixture.env.RunUntilIdle();
+  }
+  ASSERT_THAT(fixture.resolver->urls,
+              ElementsAre("https://old.test/index.mpd"));
+  ASSERT_TRUE(
+      std::ranges::any_of(fixture.transport->Requests(), [](const auto& r) {
+        return r.url.starts_with("https://old.test/") &&
+               r.request_class == penumbra::RequestClass::kMedia;
+      }));
+  const auto replacement = MakeTrack(
+      "v1", StreamKind::kVideo,
+      MakeIndex(IndexOptions().Base("https://new.test").Count(1).NoInit()));
+  fixture.Run([&] {
+    EXPECT_TRUE(
+        fixture.fetcher->UpdateTrack(StreamKind::kVideo, replacement, false)
+            .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo), ElementsAre(0));
+  EXPECT_TRUE(
+      std::ranges::any_of(fixture.transport->Requests(), [](const auto& r) {
+        return r.url.starts_with("https://new.test/") &&
+               r.request_class == penumbra::RequestClass::kMedia;
+      }));
+}
+
 std::shared_ptr<const manifest::Track> MakeDashDeferredTrack(
     const std::string& uri, bool ranged) {
   manifest::Track track = *MakeDeferredTrack("v1", uri);
