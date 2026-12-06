@@ -284,8 +284,20 @@ absl::StatusOr<std::string> ResolveUrl(const std::string& base,
   return resolved->ToString();
 }
 
+std::optional<std::int64_t> CmcdDuration(penumbra::TimeDelta duration) {
+  if (!duration.is_finite() || duration.InMicroseconds() < 0) {
+    return std::nullopt;
+  }
+  const auto micros = duration.InMicroseconds();
+  const auto millis = (micros / 1000) + (micros % 1000 >= 500 ? 1 : 0);
+  if (millis > source::kCmcdMaxInteger) {
+    return std::nullopt;
+  }
+  return millis;
+}
+
 absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
-                     StreamKind kind, ItemKind item_kind,
+                     StreamKind kind, const Item& item,
                      std::optional<std::int64_t> bandwidth, bool dynamic) {
   source::CmcdData data;
   data.session_id = config.session_id;
@@ -294,13 +306,13 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                               : source::CmcdStreamingFormat::kHls;
   data.stream_type =
       dynamic ? source::CmcdStreamType::kLive : source::CmcdStreamType::kVod;
-  if (item_kind == ItemKind::kIndex) {
+  if (item.kind == ItemKind::kIndex) {
     data.object_type = config.format == CmcdFormat::kHls
                            ? source::CmcdObjectType::kManifest
                            : source::CmcdObjectType::kOther;
-  } else if (item_kind == ItemKind::kKey) {
+  } else if (item.kind == ItemKind::kKey) {
     data.object_type = source::CmcdObjectType::kKey;
-  } else if (item_kind == ItemKind::kInit) {
+  } else if (item.kind == ItemKind::kInit) {
     data.object_type = source::CmcdObjectType::kInitialization;
   } else {
     if (kind == StreamKind::kAudio) {
@@ -312,6 +324,7 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
       data.bitrate_kbps =
           (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
     }
+    data.duration_ms = CmcdDuration(item.segment.duration);
   }
   if (config.query) {
     auto query = source::SerializeCmcdQuery(data);
@@ -351,7 +364,7 @@ absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
       return absl::OkStatus();
     }
   }
-  return AddCmcd(request, *config, kind, item.kind, bandwidth, dynamic);
+  return AddCmcd(request, *config, kind, item, bandwidth, dynamic);
 }
 
 absl::Status HttpStatusError(int status) {

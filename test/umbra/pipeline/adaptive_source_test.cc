@@ -899,7 +899,7 @@ TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   const auto id = requests[0].url.substr(session + 9, 32);
   EXPECT_EQ(id.size(), 32U);
   EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string::npos);
-  EXPECT_NE(requests[0].url.find("br%3D1000%2Cot%3Dv%2Csf%3Dd"),
+  EXPECT_NE(requests[0].url.find("br%3D1000%2Cd%3D4000%2Cot%3Dv%2Csf%3Dd"),
             std::string::npos);
   EXPECT_NE(requests[0].url.find("%2Cst%3Dv"), std::string::npos);
   EXPECT_NE(requests[1].url.find("sid%3D%22" + id + "%22"), std::string::npos);
