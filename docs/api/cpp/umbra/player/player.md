@@ -167,9 +167,10 @@ Returns whether playback is paused.
 HTML counterpart: `paused`. It changes at once when Player::Play() or Player::Pause() is called.
 
 \fn bool umbra::player::Player::ended() const
-Returns whether playback has reached the end of the media.
+Returns true when playback has reached the end of the media and looping is off.
 
-HTML counterpart: `ended`.
+HTML counterpart: `ended`. Setting Player::set_loop() to true on an element that has ended makes this false at once;
+the position stays at the end and Player::paused() stays true.
 
 \fn bool umbra::player::Player::autoplay() const
 Returns whether playback starts as soon as enough data is buffered.
@@ -362,6 +363,12 @@ Lux extension for side-loaded text tracks. The track's kind, label and language 
 \fn void umbra::player::Player::DispatchEvents()
 Delivers the queued events to their listeners and the queued play results to their callbacks, in the order they
 were queued.
+
+A listener or play callback that calls Load() or set_src() removes the events that are still waiting in this
+dispatch, as the HTML load algorithm removes the element's pending event tasks. The event being delivered still
+reaches its remaining listeners, the events queued before the call are skipped, and play results are still
+delivered in order. The events of the new load are delivered by a subsequent dispatch, including one called
+from the listener.
 
 Lux extension, the "pull" of ADR-0015's notify-then-pull delivery. Call it from the task that
 PlayerOptions::on_events_available posts. Listeners and callbacks may call any method, including destroying the
