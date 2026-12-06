@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -111,6 +112,7 @@ struct Item {
   manifest::IndexLocation location;
   std::string url;
   std::string cache_key;
+  std::optional<manifest::ByteRange> combined_init_range;
   std::optional<manifest::ByteRange> range;
   uint64_t estimated_bytes = 0;
   uint64_t request_id = 0;
@@ -128,6 +130,7 @@ struct Stream {
   MediaTime delivered_until;
   std::deque<Item> queue;
   std::optional<std::string> last_init_key;
+  std::optional<std::pair<std::string, penumbra::SharedBytes>> combined_init;
   absl::Status error;
   bool end_reported = false;
   bool waiting = false;
@@ -159,6 +162,40 @@ struct KeyTarget {
   std::string uri;
   std::string cache_key;
 };
+
+bool ValidRange(const manifest::ByteRange& range) {
+  return range.offset >= 0 && range.length > 0 &&
+         range.offset <=
+             std::numeric_limits<std::int64_t>::max() - range.length;
+}
+
+std::optional<manifest::ByteRange> CombineRanges(
+    const manifest::ByteRange& first, const manifest::ByteRange& second) {
+  if (!ValidRange(first) || !ValidRange(second)) {
+    return std::nullopt;
+  }
+  const auto first_end = first.offset + first.length;
+  const auto second_end = second.offset + second.length;
+  if (first_end < second.offset || second_end < first.offset) {
+    return std::nullopt;
+  }
+  const auto start = std::min(first.offset, second.offset);
+  return manifest::ByteRange{.offset = start,
+                             .length = std::max(first_end, second_end) - start};
+}
+
+std::optional<penumbra::SharedBytes> SliceRange(
+    const penumbra::SharedBytes& bytes, const manifest::ByteRange& outer,
+    const manifest::ByteRange& inner) {
+  if (!ValidRange(outer) || !ValidRange(inner) || inner.offset < outer.offset ||
+      inner.offset + inner.length > outer.offset + outer.length ||
+      !std::in_range<size_t>(inner.offset - outer.offset) ||
+      !std::in_range<size_t>(inner.length)) {
+    return std::nullopt;
+  }
+  return bytes.Slice(static_cast<size_t>(inner.offset - outer.offset),
+                     static_cast<size_t>(inner.length));
+}
 
 std::vector<std::uint8_t> SequenceIv(std::int64_t sequence_number) {
   std::vector<std::uint8_t> iv(16, 0);
@@ -624,6 +661,7 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
   stream.selection = std::move(selection);
   stream.provider = stream.selection.track->segments;
   stream.last_init_key.reset();
+  stream.combined_init.reset();
   stream.error = absl::OkStatus();
   stream.end_reported = false;
   stream.waiting = false;
@@ -774,11 +812,27 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
     const uint64_t generation = stream.generation;
     switch (item.kind) {
       case ItemKind::kIndex: {
+        std::optional<penumbra::SharedBytes> init_bytes;
+        if (item.combined_init_range.has_value()) {
+          auto index_bytes =
+              SliceRange(item.bytes, *item.range, *item.location.byte_range);
+          init_bytes =
+              SliceRange(item.bytes, *item.range, *item.combined_init_range);
+          if (!index_bytes.has_value() || !init_bytes.has_value()) {
+            Fail(kind, absl::DataLossError("invalid combined index response"));
+            return true;
+          }
+          item.bytes = std::move(*index_bytes);
+        }
         auto parsed =
             deps_.resolver->ParseIndex(item.location, item.url, item.bytes);
         if (!parsed.ok()) {
           Fail(kind, parsed.status());
           return true;
+        }
+        if (init_bytes.has_value()) {
+          stream.combined_init.emplace(item.cache_key, *init_bytes);
+          cache_.Insert(item.cache_key, std::move(*init_bytes));
         }
         stream.provider = stream.provider.WithIndex(*std::move(parsed));
         deps_.sink->OnIndexResolved(kind, stream.selection.track->id,
@@ -796,6 +850,11 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
         data.bytes = std::move(item.bytes);
         data.from_cache = item.from_cache;
         deps_.sink->OnInitSegment(std::move(data));
+        if (stream.generation == generation &&
+            stream.combined_init.has_value() &&
+            stream.combined_init->first == item.cache_key) {
+          stream.combined_init.reset();
+        }
         break;
       }
       case ItemKind::kMedia: {
@@ -867,6 +926,22 @@ bool SegmentFetcher::Impl::PlanIndexFetch(StreamKind kind, Stream& stream) {
   item.location = *location;
   item.url = *std::move(url);
   item.range = location->byte_range;
+  if ((location->source == manifest::IndexLocation::Source::kDashSegmentBase ||
+       location->source ==
+           manifest::IndexLocation::Source::kDashSegmentIndexBox) &&
+      location->byte_range.has_value() && location->init_section.has_value() &&
+      location->init_section->byte_range.has_value() &&
+      !location->init_section->key_index.has_value()) {
+    auto init_url =
+        ResolveUrl(stream.selection.base_url, location->init_section->uri);
+    auto combined = CombineRanges(*location->byte_range,
+                                  *location->init_section->byte_range);
+    if (init_url.ok() && *init_url == item.url && combined.has_value()) {
+      item.range = *combined;
+      item.combined_init_range = *location->init_section->byte_range;
+      item.cache_key = InitCacheKey(*init_url, item.combined_init_range);
+    }
+  }
   stream.queue.push_back(std::move(item));
   return true;
 }
@@ -1005,7 +1080,12 @@ absl::Status SegmentFetcher::Impl::QueueMedia(
       init.url = *std::move(url);
       init.range = section.byte_range;
       init.cache_key = key;
-      if (auto cached = cache_.Find(key)) {
+      if (stream.combined_init.has_value() &&
+          stream.combined_init->first == key) {
+        init.state = ItemState::kDone;
+        init.from_cache = true;
+        init.bytes = stream.combined_init->second;
+      } else if (auto cached = cache_.Find(key)) {
         init.state = ItemState::kDone;
         init.from_cache = true;
         init.bytes = *std::move(cached);
@@ -1192,6 +1272,9 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   tracked.stream_media =
       item.kind == ItemKind::kMedia && deps_.sink->SupportsStreamingMedia();
   if (item.range.has_value()) {
+    if (!ValidRange(*item.range)) {
+      return absl::InvalidArgumentError("invalid byte range");
+    }
     request.range = penumbra::ByteRange{
         .offset = static_cast<uint64_t>(item.range->offset),
         .length = static_cast<uint64_t>(item.range->length)};
@@ -1337,6 +1420,15 @@ void SegmentFetcher::Impl::HandleChunk(uint64_t id, penumbra::HttpChunk chunk) {
     return;
   }
   Request& request = found->second;
+  if (chunk.data.size() >
+          std::numeric_limits<uint64_t>::max() - request.bytes ||
+      (request.expected_length.has_value() &&
+       (request.bytes > *request.expected_length ||
+        chunk.data.size() > *request.expected_length - request.bytes))) {
+    FailRequest(id,
+                absl::DataLossError("the response body has the wrong size"));
+    return;
+  }
   request.bytes += chunk.data.size();
   request.chunks.push_back(ChunkTiming{.bytes = chunk.data.size(),
                                        .arrival_time = chunk.arrival_time});
