@@ -69,7 +69,8 @@ std::int64_t FirstSequenceOf(const ExplicitSegmentIndexParameters& parameters) {
 bool SameIdentity(const Segment& a, const Segment& b) {
   return a.sequence_number == b.sequence_number && a.start == b.start &&
          a.duration == b.duration && a.uri == b.uri &&
-         a.byte_range == b.byte_range;
+         a.byte_range == b.byte_range &&
+         a.discontinuity_sequence == b.discontinuity_sequence;
 }
 
 std::size_t PositionOf(const SegmentIndex& index, std::int64_t sequence) {
