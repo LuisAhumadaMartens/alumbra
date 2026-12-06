@@ -158,9 +158,10 @@ Segments are delivered strictly in order per stream, even when concurrent reques
 ## Initialisation segment cache
 
 The init cache is keyed by URL and byte range, holds `init_cache_max_entries` entries (default 16, range 1 to 256) and
-evicts the least recently used. An init segment is fetched once per representation. After a seek, or a switch back to
-a track, the init segment is delivered again from the cache with `from_cache` set, because a demuxer that was
-reset needs it. A cached delivery makes no request and no timing sample.
+evicts the least recently used. When an init segment is cached, a seek or switch back to a
+track delivers it again with `from_cache` set, because a reset demuxer needs it. A cached delivery makes no request
+and no timing sample. A combined DASH index and init response retains its init slice until delivery even if its cache
+entry is evicted.
 
 The key cache is shared by the audio and video loaders and holds at most 64 entries. Its identity combines the
 resolved URI with the key tag's method, format and IV, so a rotation does not reuse the previous tag's bytes. A key
@@ -179,8 +180,10 @@ there is no range); a non-exact range must contain complete top-level boxes and 
 must contain only that box. Media byte offsets are relative to the actual end of the `sidx`. Period start and
 SegmentBase presentation-time offset are retained by the MPD parser and applied using their respective timescales.
 Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond segments are rejected. Initialisation
-metadata is preserved when specified; absent initialisation metadata is not inferred. Index and initialisation
-fetches are separate requests, and a SegmentBase without an index range fetches the complete resource.
+metadata is preserved when specified; absent initialisation metadata is not inferred. When unencrypted
+initialisation and index ranges overlap or are adjacent in the same resource, the fetcher requests their union and
+passes only the index bytes to the resolver. Other cases use separate requests. A SegmentBase without an index range
+fetches the complete resource.
 
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
