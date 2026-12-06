@@ -299,23 +299,29 @@ The macOS arm64 provenance scan matched the following sources by Git commit.
 A source-tree match does not establish that the affected component is built,
 shipped, or reachable. The Git submodule commits below are the observed
 identifiers, not inferred release versions. The scan still reports these
-matches; the observations below are not scanner exemptions.
+submodule matches; the observations below are not scanner exemptions.
 
 ### `HarfBuzz` 14.6.0
 
-The installed arm64 macOS release header `harfbuzz/hb-features.h` has
-`HB_HAS_WASM` undefined. Both findings concern the experimental Wasm shaper.
-The [manifest](../vcpkg.json) disables default HarfBuzz features, but that
-alone does not prove the shaper is off for every build. The generated debug
-configuration was unavailable for inspection, and other triplets have not
-been verified. Confirm their configurations and upgrade to a verified fixed
-release or backport the relevant fixes; do not waive the scan based on this
-release-header observation alone.
+Both findings concern the experimental Wasm shaper. The old 14.6.0 scan
+matched the first finding; the second was identified separately. The
+[15.2.0 overlay](../cmake/ports/harfbuzz/portfile.cmake) supersedes that
+version. GitHub compares show 15.2.0 includes both
+[first](https://github.com/harfbuzz/harfbuzz/compare/5e821de8256d01780566b5c8ab7886fae4c93da8...15.2.0)
+and [second](https://github.com/harfbuzz/harfbuzz/compare/a71aa86c2bac114fafb6b47f8da02024ecb44fa6...15.2.0)
+fix commits. An OSV commit query for
+`ed51d202cfd0c29372d3ee056eb0dc715688a410` returned no matches when checked;
+this is not a full native rescan or proof against all advisories.
+
+The arm64 macOS 15.2.0 release and debug generated headers have
+`HB_HAS_WASM` undefined. The [manifest](../vcpkg.json) disables default
+HarfBuzz features, but that alone does not establish other configurations.
+The arm64 macOS debug build and CTest passed; other triplets need verification.
 
 | Advisory | Severity | Fix and action |
 |---|---|---|
-| [CVE-2026-113679](https://osv.dev/vulnerability/CVE-2026-113679) | High 7.3, CVSS 4 | Out-of-bounds write; OSV identifies [fix commit](https://github.com/harfbuzz/harfbuzz/commit/5e821de8256d01780566b5c8ab7886fae4c93da8). This was a scan match. |
-| [CVE-2026-113680](https://osv.dev/vulnerability/CVE-2026-113680) | Medium 6.8, CVSS 4 | Null dereference; OSV identifies [fix commit](https://github.com/harfbuzz/harfbuzz/commit/a71aa86c2bac114fafb6b47f8da02024ecb44fa6). This was identified separately, not reported in the latest scan. |
+| [CVE-2026-113679](https://osv.dev/vulnerability/CVE-2026-113679) | High 7.3, CVSS 4 | Out-of-bounds write; [fix commit](https://github.com/harfbuzz/harfbuzz/commit/5e821de8256d01780566b5c8ab7886fae4c93da8) included in 15.2.0. |
+| [CVE-2026-113680](https://osv.dev/vulnerability/CVE-2026-113680) | Medium 6.8, CVSS 4 | Null dereference; [fix commit](https://github.com/harfbuzz/harfbuzz/commit/a71aa86c2bac114fafb6b47f8da02024ecb44fa6) included in 15.2.0. |
 
 ### `OpenSSL` external-test submodules
 
@@ -386,8 +392,8 @@ OSV does not provide a fixed commit; do not assume one.
 - Shared-code reachability and many 9.1 fixes listed here remain unverified.
   Six remaining FFmpeg findings lack even a local component observation.
   No empty OSV result establishes that every advisory is fixed.
-- This review does not cover every native dependency. HarfBuzz and the
-  preceding submodule matches remain scan findings; build inclusion, reachability,
-  and fixes need verification within the stated configuration boundaries.
+- This review does not cover every native dependency. The preceding submodule
+  matches remain scan findings; build inclusion, reachability, and fixes need
+  verification within the stated configuration boundaries.
 - Runtime deployment, release packaging, and source-delivery obligations are
   separate from this advisory review.

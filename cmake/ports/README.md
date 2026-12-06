@@ -40,3 +40,9 @@ overlay both use FFmpeg 9.1; the host tool follows the baseline vcpkg recipe. Ke
 
 These are source-pinned upstream vcpkg recipes from commit `0e54c56a29db185d784a3afeb864b8ca822c1866`, for
 FreeType 2.15.0 and zlib 1.4 security fixes. They preserve the existing builtin baseline, which CI also pins.
+
+## `harfbuzz`
+
+Based on the vcpkg 15.1.0 recipe at commit `0e54c56a29db185d784a3afeb864b8ca822c1866`, updated to HarfBuzz
+15.2.0 for the fixes documented in the [advisory review](../../docs/native-dependency-advisories.md).
+The clang-cl patch from the 15.1.0 recipe is already present upstream in 15.2.0.
