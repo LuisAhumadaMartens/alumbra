@@ -108,8 +108,12 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
     if (value < 0 || value > kCmcdMaxInteger - 50) {
       return absl::InvalidArgumentError("Invalid CMCD buffer length");
     }
-    entries.push_back(
-        {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
+    if (data.object_type == CmcdObjectType::kAudio ||
+        data.object_type == CmcdObjectType::kVideo ||
+        data.object_type == CmcdObjectType::kMuxedAudioVideo) {
+      entries.push_back(
+          {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
+    }
   }
   if (auto status = AppendInteger(entries, "CMCD-Object", "br",
                                   data.bitrate_kbps, "Invalid CMCD bitrate");
