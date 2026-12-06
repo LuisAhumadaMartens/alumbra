@@ -44,6 +44,7 @@ enum class Capability {
   kByteStreamStep,
   kByteStreamErrorFixture,
   kByteStreamRangeFixture,
+  kByteStreamHttpRangeFixture,
 };
 
 struct HttpFixture {
@@ -83,6 +84,7 @@ class PortHarness {
   virtual absl::StatusOr<FallbackClip> LoadFallbackClip();
   virtual absl::StatusOr<ByteStreamFixture> LoadByteStreamFixture();
   virtual absl::StatusOr<ByteStreamFixture> LoadByteStreamRangeFixture();
+  virtual absl::StatusOr<ByteStreamFixture> LoadByteStreamHttpRangeFixture();
   virtual absl::StatusOr<std::string> LoadByteStreamErrorFixture();
   virtual size_t StepByteStream(size_t max_events);
 };
