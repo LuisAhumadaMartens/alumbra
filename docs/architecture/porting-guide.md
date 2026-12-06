@@ -49,6 +49,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `StepTransport` | Deliver at most the given number of pending transport callbacks and return how many were delivered. Only for a transport that delivers nothing on its own. | `kTransportStep` |
    | `LoadFallbackClip` | Return the bytes and name hint of a small clip that the port's fallback demuxer plays, with at least one audio or video stream and a few samples in each. | `kFallbackDemuxer` |
    | `LoadByteStreamFixture` | Make a nonempty, sized byte stream available through a registered provider and return its URL, exact contents and seekability. | `kByteStreamFixture` |
+   | `LoadByteStreamRangeFixture` | Make a seekable, sized byte stream of at least four bytes available through a registered provider and return its URL, exact contents, and seekability. | `kByteStreamRangeFixture` |
    | `LoadByteStreamErrorFixture` | Provide a URL through a registered byte stream provider that reports `kNotFound` asynchronously. | `kByteStreamErrorFixture` |
    | `StepByteStream` | Deliver at most the given number of pending byte stream callbacks. Only for a provider that delivers nothing on its own. | `kByteStreamStep` |
 
@@ -186,9 +187,10 @@ Each of these is tracked on #71:
 - **Refresh-rate reporting** ([ADR-0024](../adr/0024-media-clock-and-av-sync.md)). The contract has no refresh-rate
   query: the desktop port reports the rate through its own presenter interface, which the kit cannot reach. A
   conformance case needs a contract addition first.
-- **Further stream provider data paths.** The kit exercises successful and missing-resource byte streams, but does not
-  cover ranges, cancellation, pause, other errors, or elementary streams. The desktop `file` and HTTP providers are
-  also covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
+- **Further stream provider data paths.** The kit exercises successful and missing-resource byte streams and ranges
+  on seekable fixtures, but does not cover cancellation, pause, other errors, or elementary streams. The desktop range
+  fixture exercises the `file` provider; HTTP range behaviour is not covered by the kit. The desktop `file` and HTTP
+  providers are also covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
