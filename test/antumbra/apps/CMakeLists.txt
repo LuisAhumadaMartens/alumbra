@@ -102,6 +102,17 @@ foreach(_format IN ITEMS hls dash)
       "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "${_format}-plain")
   set_tests_properties(lux_cli_headless_${_format}_plain PROPERTIES
     LABELS "cli_integration")
+  if(LUX_BUILD_UI AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+    add_test(NAME lux_cli_windowed_${_format}_plain
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+        "$<TARGET_FILE:lux-cli>"
+        "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "${_format}-plain-windowed")
+    set_tests_properties(lux_cli_windowed_${_format}_plain PROPERTIES
+      LABELS "cli_integration"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 75)
+  endif()
 endforeach()
 
 add_test(NAME lux_cli_headless_plain_dash_segment_base

@@ -2124,7 +2124,7 @@ std::string CmcdLiveMpd() {
 }
 
 TEST(AdaptiveSourceTest, DashRefreshHonorsSnapshotMpdSizeLimit) {
-  for (const auto [size, use_snapshot] :
+  for (const auto& [size, use_snapshot] :
        {std::pair{std::size_t{65536}, true},
         std::pair{std::size_t{65537}, true},
         std::pair{std::size_t{65536}, false},
