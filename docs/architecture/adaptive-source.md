@@ -87,6 +87,8 @@ Automatic period-boundary transitions, decoder reconfiguration across
 periods, and updating the player's published track list after a seek are not
 yet implemented. Streams absent when the source first opens cannot be added
 to the existing player merely by seeking to a later period.
+Untimed early-available DASH periods at the end of a dynamic MPD are omitted
+until their timing becomes known; their initialisation data is not prefetched.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
