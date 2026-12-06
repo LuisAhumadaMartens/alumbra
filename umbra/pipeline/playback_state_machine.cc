@@ -1551,8 +1551,11 @@ void PlaybackStateMachine::HandlePortFailure(const penumbra::PortError& error) {
         return;
       }
       if (++recreate_attempts_ > config_.max_recreate_attempts) {
-        FailFatal(
-            DetailForStatus(error.status, CodeForCategory(error.category)));
+        const auto fallback =
+            error.category == penumbra::PortErrorCategory::kCapability
+                ? base::ErrorCode::kCapabilityChanged
+                : CodeForCategory(error.category);
+        FailFatal(DetailForStatus(error.status, fallback));
         return;
       }
       RebuildPort();
