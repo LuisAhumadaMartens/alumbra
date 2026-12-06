@@ -204,6 +204,24 @@ function createModule() {
       this.writeString(value.language, output, sizePointer);
       return 0;
     },
+    _lux_text_track_active_cue_count(track, output) {
+      const value = this.tracks.get(track);
+      if (value === undefined) return 2;
+      this.HEAPU32[output >>> 2] = value.mode === 0 ? 0 : (value.cues ?? []).length;
+      return 0;
+    },
+    _lux_text_track_active_cue_at(track, index, output, text, sizePointer) {
+      const value = this.tracks.get(track);
+      if (value === undefined) return 2;
+      const cue = value.mode === 0 ? undefined : value.cues?.[index];
+      if (cue === undefined) return 3;
+      assert.equal(this.HEAPU32[output >>> 2], 32);
+      this.HEAPU32[(output + 4) >>> 2] = 0;
+      this.HEAPU64[(output + 8) >>> 3] = cue.id;
+      this.HEAPF64[(output + 16) >>> 3] = cue.startTime;
+      this.HEAPF64[(output + 24) >>> 3] = cue.endTime;
+      return this.writeString(cue.text, text, sizePointer);
+    },
     _lux_settings_get() { return 1; },
     _lux_settings_set() { return 0; },
     UTF8ToString(pointer, size) {
@@ -227,6 +245,113 @@ function createModule() {
   };
   return module;
 }
+
+function createCueTrack(module, player) {
+  const track = player.addTextTrack(0, "English", "en");
+  module.tracks.get(track.handle).cues = [
+    { id: 9007199254740993n, startTime: 0.5, endTime: 2, text: "\uFEFFHé\0\nworld 🎬" },
+    { id: 18446744073709551615n, startTime: 1.25, endTime: 3.5, text: "" },
+  ];
+  track.mode = 1;
+  return track;
+}
+
+test("active cues preserve metadata and UTF-8 text in independent snapshots", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const track = createCueTrack(module, player);
+  const baseline = new Set(module.allocations);
+  const cues = track.activeCues;
+  assert.deepEqual(cues, module.tracks.get(track.handle).cues);
+  const next = track.getActiveCues();
+  assert.notEqual(next, cues);
+  assert.notEqual(next[0], cues[0]);
+  track.mode = 0;
+  assert.deepEqual(track.activeCues, []);
+  track.mode = 2;
+  assert.deepEqual(track.activeCues, cues);
+  assert.deepEqual(module.allocations, baseline);
+  track.dispose();
+  assert.throws(() => track.activeCues, (error) => error.status === 2);
+  player.dispose();
+  module.HEAPU8.fill(0);
+  assert.equal(cues[0].text, "\uFEFFHé\0\nworld 🎬");
+  assert.equal(cues[1].id, 18446744073709551615n);
+});
+
+test("active cue scratch memory is released at every allocation failure", () => {
+  for (let failAt = 1; failAt <= 5; failAt += 1) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const track = createCueTrack(module, player);
+    const baseline = new Set(module.allocations);
+    const malloc = module._malloc.bind(module);
+    let calls = 0;
+    module._malloc = (size) => ++calls === failAt ? 0 : malloc(size);
+    assert.throws(() => track.getActiveCues(), RangeError);
+    assert.deepEqual(module.allocations, baseline);
+    track.dispose();
+    player.dispose();
+  }
+});
+
+test("active cue lookup errors release scratch memory without releasing the track", () => {
+  for (const failAt of [0, 1, 2, 3, 4]) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const track = createCueTrack(module, player);
+    const baseline = new Set(module.allocations);
+    if (failAt === 0) {
+      module._lux_text_track_active_cue_count = () => 2;
+    } else {
+      const lookup = module._lux_text_track_active_cue_at.bind(module);
+      let calls = 0;
+      module._lux_text_track_active_cue_at = (...args) => ++calls === failAt ? 3 : lookup(...args);
+    }
+    assert.throws(() => track.activeCues, (error) => error.status === (failAt === 0 ? 2 : 3));
+    assert.deepEqual(module.allocations, baseline);
+    assert.equal(track.label, "English");
+    track.dispose();
+    player.dispose();
+  }
+});
+
+test("active cue reads use refreshed heap views after memory growth", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const track = createCueTrack(module, player);
+  const expected = structuredClone(module.tracks.get(track.handle).cues);
+  const malloc = module._malloc.bind(module);
+  module._malloc = (size) => {
+    const pointer = malloc(size);
+    const memory = new ArrayBuffer(module.HEAPU8.length + 65536);
+    new Uint8Array(memory).set(module.HEAPU8);
+    module.HEAPU8 = new Uint8Array(memory);
+    module.HEAPU32 = new Uint32Array(memory);
+    module.HEAPU64 = new BigUint64Array(memory);
+    module.HEAPF64 = new Float64Array(memory);
+    return pointer;
+  };
+  assert.deepEqual(track.activeCues, expected);
+  assert.equal(module.allocations.size, 0);
+  track.dispose();
+  player.dispose();
+});
+
+test("active cue decoding errors release scratch memory", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const track = createCueTrack(module, player);
+  const baseline = new Set(module.allocations);
+  const subarray = module.HEAPU8.subarray;
+  module.HEAPU8.subarray = () => { throw new Error("decode failed"); };
+  assert.throws(() => track.activeCues, /decode failed/);
+  assert.deepEqual(module.allocations, baseline);
+  module.HEAPU8.subarray = subarray;
+  assert.equal(track.label, "English");
+  track.dispose();
+  player.dispose();
+});
 
 test("player creation supplies the legacy wasm config size", () => {
   const module = createModule();

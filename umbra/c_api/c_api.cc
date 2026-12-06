@@ -9,9 +9,11 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1274,5 +1276,65 @@ lux_status lux_text_track_get_language(lux_track_handle track, char* language,
     return status;
   }
   return CopyString(reference.track->language(), language, language_size);
+}
+
+lux_status lux_text_track_active_cue_count(lux_track_handle track,
+                                           size_t* count) {
+  const auto reference = FindTrack(track);
+  if (reference.context == nullptr || reference.track == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (count == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(reference.context); status != 0) {
+    return status;
+  }
+  *count = reference.track->ActiveCueCount();
+  return LUX_STATUS_OK;
+}
+
+lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index,
+                                        lux_text_cue* cue, char* text,
+                                        size_t* text_size) {
+  const auto reference = FindTrack(track);
+  if (reference.context == nullptr || reference.track == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (cue == nullptr || cue->struct_size < sizeof(lux_text_cue) ||
+      text_size == nullptr || ValidateBytes(text, *text_size) != 0) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(reference.context); status != 0) {
+    return status;
+  }
+  const auto* value = reference.track->ActiveCueAt(index);
+  if (value == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  size_t required = 0;
+  for (const auto& run : value->runs) {
+    if (run.text.size() > std::numeric_limits<size_t>::max() - required) {
+      return LUX_STATUS_UNSUPPORTED;
+    }
+    required += run.text.size();
+  }
+  const size_t capacity = *text_size;
+  *text_size = required;
+  cue->reserved = 0;
+  cue->id = value->id;
+  cue->start_time = value->start_time;
+  cue->end_time = value->end_time;
+  if (required != 0 && (text == nullptr || capacity < required)) {
+    return LUX_STATUS_BUFFER_TOO_SMALL;
+  }
+  std::span<char> remaining(text, required);
+  for (const auto& run : value->runs) {
+    if (!run.text.empty()) {
+      std::memcpy(remaining.data(), run.text.data(), run.text.size());
+      remaining = remaining.subspan(run.text.size());
+    }
+  }
+  return LUX_STATUS_OK;
 }
 }
