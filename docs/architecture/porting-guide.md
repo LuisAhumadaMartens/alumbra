@@ -166,8 +166,9 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | Broken port | Named test that must fail |
 |-------------|---------------------------|
 | `broken_reentrant_callback` (delivers events outside a `CallbackScope`, so receivers cannot detect re-entry) | `CallbackThreadingConformance.EventsAreDeliveredInsideACallbackScope` |
-| `broken_ignored_seek_ticket` (accepts Seek and Flush without advancing its generation) | `SeekTicketConformance.SeekRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.StaleWriteIsDiscardedWithoutConsumingTheGrant` |
+| `broken_ignored_seek_ticket` (accepts Seek and Flush without advancing its generation) | `SeekTicketConformance.SeekRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.FlushRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.StaleWriteIsDiscardedWithoutConsumingTheGrant` |
 | `broken_non_monotonic_audio_position` (media clock steps backwards) | `ClockConformance.MediaTimeNeverDecreasesWhilePlaying` |
+| `broken_decoder_flush_retains_grant` (retains a decoder grant after Flush) | `ComponentConformance.DecoderFlushInvalidatesOutstandingGrant` |
 | `broken_transport_callback_after_stop` (the transport's `Stop` succeeds but pending callbacks still arrive) | `TransportConformance.StopIsTheCallbackBarrier` |
 | `broken_transport_arrival_regresses` (chunk arrival times decrease) | `TransportConformance.ArrivalTimesNeverDecrease` |
 | `broken_fallback_retains_recipients` (answers `kUnimplemented` but keeps the source and the callbacks) | `FallbackDemuxerConformance.APortWithoutTheSlotAnswersUnimplemented` |
@@ -196,6 +197,7 @@ Each of these is tracked on #71:
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
   is verified with the stepped fake transport. Desktop-specific loopback tests hold a callback in flight and
-  check that `Stop` cannot succeed until it finishes and that cancellation suppresses later events while another
-  request completes. They do not prove the absence of later callbacks after `Stop` independently of transport
-  destruction, or exercise a real pause barrier.
+  write another body chunk from the server. They check that `Stop` cannot succeed until the callback finishes and
+  that no later callback is delivered before the stopped transport releases the recipient, while the transport
+  remains alive. Cancellation is also checked while another request completes. These tests do not establish that the
+  second chunk reached the client before `Stop`, or exercise a real pause barrier.

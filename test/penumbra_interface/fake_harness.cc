@@ -177,6 +177,8 @@ std::vector<PortCase> BrokenFakePortCases() {
       MakeCase("broken_ignored_seek_ticket", {.ignore_seek_ticket = true}));
   cases.push_back(MakeCase("broken_non_monotonic_audio_position",
                            {.regress_media_time = true}));
+  cases.push_back(MakeCase("broken_decoder_flush_retains_grant",
+                           {.retain_decoder_grant_on_flush = true}));
   cases.push_back(MakeCase("broken_transport_callback_after_stop",
                            {.transport_callback_after_stop = true}));
   cases.push_back(MakeCase("broken_transport_arrival_regresses",

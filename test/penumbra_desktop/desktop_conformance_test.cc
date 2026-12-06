@@ -443,6 +443,7 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   std::mutex gate_mutex;
   std::condition_variable gate_changed;
   bool released = false;
+  bool second_written = false;
   const std::string first_chunk(4096, 'a');
   const std::string second_chunk(4096, 'b');
   const std::vector<ServerHeader> head_headers = {
@@ -456,7 +457,12 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
         std::unique_lock lock(gate_mutex);
         gate_changed.wait(lock, [&] { return released; });
         lock.unlock();
-        connection.Write(second_chunk);
+        const bool written = connection.Write(second_chunk);
+        {
+          const std::scoped_lock guard(gate_mutex);
+          second_written = written;
+        }
+        gate_changed.notify_all();
       });
   ASSERT_TRUE(server.ok()) << server.status();
   BodyRelease release(gate_changed, released, gate_mutex);
@@ -471,6 +477,12 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   ASSERT_EQ(recorder->Chunks(), 1U);
   EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
 
+  release.Release();
+  {
+    std::unique_lock lock(gate_mutex);
+    ASSERT_TRUE(gate_changed.wait_for(lock, std::chrono::seconds(30),
+                                      [&] { return second_written; }));
+  }
   const absl::Status in_flight =
       StopOnControl(**transport, *control, environment);
   EXPECT_EQ(in_flight.code(), absl::StatusCode::kUnavailable) << in_flight;
@@ -484,7 +496,17 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   EXPECT_EQ(
       (*transport)->Start(std::move(late_request), recorder).status().code(),
       absl::StatusCode::kFailedPrecondition);
-  release.Release();
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (recorder.use_count() != 1 &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  EXPECT_EQ(recorder.use_count(), 1);
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Chunks(), 1U);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
+
   const std::weak_ptr<HttpTransport> transport_lifetime = *transport;
   handle->reset();
   transport->reset();
