@@ -22,7 +22,7 @@ exported CMake package, for these reasons:
 | CMake target | Contents |
 |--------------|----------|
 | `penumbra::conformance_support` | Static library with `ControlRunnerAdapter`, which wraps Umbra's `SequencedTaskRunner` as the contract's `ControlTaskRunner`. Safe to link into any test. |
-| `penumbra::conformance_kit` | Object library with the eleven parameterised suites, the fixture and the report listener. |
+| `penumbra::conformance_kit` | Object library with the parameterised suites, the fixture and the report listener. |
 | `penumbra::conformance_main` | Object library with `main`, which installs the report listener. |
 
 The kit and main targets are object libraries on purpose: a static library would let the linker drop suites that
@@ -71,7 +71,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    LUX_INSTANTIATE_PORT_CONFORMANCE(Conformance, Cases());
    ```
 
-   The macro instantiates all eleven suites. GoogleTest fails a binary that defines a parameterised suite and never
+   The macro instantiates every suite. GoogleTest fails a binary that defines a parameterised suite and never
    instantiates it, so a port cannot skip a suite by leaving it out.
 4. Register the binary with `gtest_discover_tests` and run it in CI on every platform leg where the port builds
    ([ADR-0021](../adr/0021-testing-strategy.md) requires target-executable kit runs against fake and actual ports).
@@ -114,6 +114,7 @@ port without the fallback-demuxer slot skips on a port that claims `kFallbackDem
 | `OutputConformance` | Bounds only on punch-out video, current frame only on texture video, playback rate and volume validation, initial counters. |
 | `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets and output lifetime after destruction. |
 | `TransportConformance` | One shared transport, invalid requests rejected without a callback, the head before the body and exactly one completion, an HTTP error status as a response, a transport failure as exactly one error, concurrent requests, arrival times that never decrease and metrics ordered from request start to completion, the declared timing precision, idempotent `Cancel`, handle destruction as cancellation, `Pause` and `Resume` without loss or duplication and `kFailedPrecondition` once the request ended, and `Stop` as the barrier after which no callback begins and `Start` is rejected. |
+| `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. |
 | `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
 
 ### Capability query speed
@@ -182,8 +183,8 @@ Each of these is tracked on #71:
 - **Refresh-rate reporting** ([ADR-0024](../adr/0024-media-clock-and-av-sync.md)). The contract has no refresh-rate
   query: the desktop port reports the rate through its own presenter interface, which the kit cannot reach. A
   conformance case needs a contract addition first.
-- **Stream providers.** `ByteStreamProvider` and `ElementaryStreamProvider` have no kit cases yet. The desktop `file`
-  and HTTP providers are covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
+- **Stream provider data paths.** The kit checks catalogue registration but does not open or drive streams. The
+  desktop `file` and HTTP providers are covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
