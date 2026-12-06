@@ -23,6 +23,7 @@
 #include "umbra/base/status.h"
 #include "umbra/fetch/fetch_types.h"
 #include "umbra/manifest/hls_parser.h"
+#include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 
@@ -341,35 +342,35 @@ TEST(SegmentFetcherTest, AllGapHlsPlaylistReachesEndWithoutRequests) {
 }
 
 TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
-  manifest::ExplicitSegmentIndexParameters parameters;
-  parameters.first_sequence_number = 0;
-  for (std::int64_t sequence = 0; sequence < 2; ++sequence) {
-    manifest::Segment segment;
-    segment.sequence_number = sequence;
-    segment.start = Seconds(sequence * 4);
-    segment.duration = penumbra::TimeDelta::FromSeconds(4);
-    segment.uri = absl::StrCat("https://cdn.test/seg", sequence, ".m4s");
-    segment.gap = sequence == 1;
-    parameters.segments.push_back(std::move(segment));
-  }
-  const auto initial = manifest::ExplicitSegmentIndex::Create(parameters);
+  const auto initial = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.m4s\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/seg1.m4s\n");
   ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto snapshot = manifest::RefreshPresentation(nullptr, *initial);
+  ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+  const auto initial_track =
+      (*snapshot)->periods.at(0)->switching_sets.at(0)->tracks.at(0);
   Fixture fixture;
   fixture.policy->Set(Seconds(4), Seconds(4));
   fixture.Create();
-  fixture.Select(StreamKind::kVideo,
-                 MakeTrack("v1", StreamKind::kVideo, *initial),
-                 SwitchMode::kAfterInFlight, true);
+  fixture.Select(StreamKind::kVideo, initial_track, SwitchMode::kAfterInFlight,
+                 true);
   fixture.Settle();
-  parameters.segments[1].gap = false;
-  const auto updated = manifest::ExplicitSegmentIndex::Create(parameters);
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/seg0.m4s"));
+  const auto updated = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.m4s\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.m4s\n");
   ASSERT_TRUE(updated.ok()) << updated.status();
+  const auto refreshed = manifest::RefreshPresentation(*snapshot, *updated);
+  ASSERT_TRUE(refreshed.ok()) << refreshed.status();
+  const auto refreshed_track =
+      (*refreshed)->periods.at(0)->switching_sets.at(0)->tracks.at(0);
   fixture.Run([&] {
-    EXPECT_TRUE(fixture.fetcher
-                    ->UpdateTrack(StreamKind::kVideo,
-                                  MakeTrack("v1", StreamKind::kVideo, *updated),
-                                  true)
-                    .ok());
+    EXPECT_TRUE(
+        fixture.fetcher->UpdateTrack(StreamKind::kVideo, refreshed_track, true)
+            .ok());
     fixture.policy->Set(Seconds(8), Seconds(8));
     fixture.fetcher->OnBufferChanged();
   });
@@ -378,6 +379,41 @@ TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
                                          "media https://cdn.test/seg1.m4s"));
   EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
               ElementsAre(0, 1));
+}
+
+TEST(SegmentFetcherTest, RefreshMarksFutureSegmentAsGapBeforeItIsRequested) {
+  const auto initial = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.m4s\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.m4s\n");
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto snapshot = manifest::RefreshPresentation(nullptr, *initial);
+  ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 (*snapshot)->periods.at(0)->switching_sets.at(0)->tracks.at(0),
+                 SwitchMode::kAfterInFlight, true);
+  fixture.Settle();
+  const auto updated = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.m4s\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/seg1.m4s\n");
+  ASSERT_TRUE(updated.ok()) << updated.status();
+  const auto refreshed = manifest::RefreshPresentation(*snapshot, *updated);
+  ASSERT_TRUE(refreshed.ok()) << refreshed.status();
+  const auto track =
+      (*refreshed)->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  fixture.Run([&] {
+    EXPECT_TRUE(
+        fixture.fetcher->UpdateTrack(StreamKind::kVideo, track, true).ok());
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.fetcher->OnBufferChanged();
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/seg0.m4s"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo), ElementsAre(0));
 }
 
 TEST(SegmentFetcherTest, SharedKeyUriIsFetchedOnceAcrossStreams) {
