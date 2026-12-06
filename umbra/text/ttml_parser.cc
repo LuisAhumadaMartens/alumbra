@@ -569,11 +569,15 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
 }
 
 void CollectText(const Node& node, player::TextCue* cue,
-                 player::StyledTextRun style, std::size_t* next_id) {
+                 player::StyledTextRun style, std::size_t* next_id,
+                 bool ruby_text) {
   for (std::size_t index = 0; index < node.text_segments.size(); ++index) {
     if (!node.text_segments[index].empty()) {
       style.text = node.text_segments[index];
       cue->runs.push_back(style);
+      if (ruby_text) {
+        cue->ruby_annotation += style.text;
+      }
     }
     if (index == node.children.size()) {
       break;
@@ -583,6 +587,9 @@ void CollectText(const Node& node, player::TextCue* cue,
       player::StyledTextRun newline = style;
       newline.text = "\n";
       cue->runs.push_back(std::move(newline));
+      if (ruby_text) {
+        cue->ruby_annotation += '\n';
+      }
       continue;
     }
     player::StyledTextRun child_style = style;
@@ -595,17 +602,12 @@ void CollectText(const Node& node, player::TextCue* cue,
         style.underline || name == "u" ||
         Attribute(child, "textDecoration").find("underline") !=
             std::string::npos;
-    const std::string ruby = Attribute(child, "ruby");
-    if (ruby == "text") {
-      for (const std::string& text : child.text_segments) {
-        cue->ruby_annotation += text;
-      }
-    }
     if (const auto language = child.attributes.find("lang");
         language != child.attributes.end()) {
       child_style.language = language->second;
     }
-    CollectText(child, cue, std::move(child_style), next_id);
+    CollectText(child, cue, std::move(child_style), next_id,
+                ruby_text || Attribute(child, "ruby") == "text");
   }
   static_cast<void>(next_id);
 }
@@ -660,7 +662,7 @@ absl::Status Walk(const Node& node, const Timing& parent,
     }
     player::StyledTextRun style;
     style.language = language;
-    CollectText(node, &cue, std::move(style), next_id);
+    CollectText(node, &cue, std::move(style), next_id, false);
     if (!cue.runs.empty()) {
       document->text_cues.push_back(std::move(cue));
     }

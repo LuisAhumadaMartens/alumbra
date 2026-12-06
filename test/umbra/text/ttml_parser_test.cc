@@ -53,6 +53,15 @@ TEST(TtmlParserTest, PreservesMixedContentOrderAndStyles) {
   EXPECT_EQ(runs[7].text, " end");
 }
 
+TEST(TtmlParserTest, PreservesNestedRubyAnnotationTextInOrder) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'><span ruby='text'>before "
+      "<span>nested</span> after<br/>last</span></p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_EQ(parsed->text_cues[0].ruby_annotation, "before nested after\nlast");
+}
+
 TEST(TtmlParserTest, ResolvesEndAndDurationAgainstParentTiming) {
   constexpr std::string_view input =
       "<tt><body begin='2s'><div begin='1s' end='8s' dur='6s'>"
