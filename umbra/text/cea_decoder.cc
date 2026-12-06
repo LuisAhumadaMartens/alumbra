@@ -266,10 +266,13 @@ class CeaDecoder::Impl {
     output.push_back(std::move(cue));
   }
 
+  static Screen& Active608Screen(Channel& channel) {
+    return channel.paint_on || channel.roll_up ? channel.displayed
+                                               : channel.non_displayed;
+  }
+
   static void Add608Character(Channel& channel, uint32_t character) {
-    Screen& screen = channel.paint_on || channel.roll_up
-                         ? channel.displayed
-                         : channel.non_displayed;
+    Screen& screen = Active608Screen(channel);
     if (channel.column < kColumns) {
       screen[channel.row][channel.column++] = character;
     }
@@ -286,14 +289,26 @@ class CeaDecoder::Impl {
       case 0x21:
         if (channel.column > 0) {
           --channel.column;
-          channel.displayed[channel.row][channel.column] = ' ';
+          uint32_t& cell =
+              Active608Screen(channel)[channel.row][channel.column];
+          const bool changed = cell != ' ';
+          cell = ' ';
+          if (changed && (channel.paint_on || channel.roll_up)) {
+            Emit608(index, time, output);
+          }
         }
         break;
-      case 0x24:
-        std::ranges::fill(
-            channel.displayed[channel.row] | std::views::drop(channel.column),
-            ' ');
+      case 0x24: {
+        auto cells = Active608Screen(channel)[channel.row] |
+                     std::views::drop(channel.column);
+        const bool changed = std::ranges::any_of(
+            cells, [](uint32_t character) { return character != ' '; });
+        std::ranges::fill(cells, ' ');
+        if (changed && (channel.paint_on || channel.roll_up)) {
+          Emit608(index, time, output);
+        }
         break;
+      }
       case 0x25:
       case 0x26:
       case 0x27:
