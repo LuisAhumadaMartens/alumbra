@@ -27,6 +27,11 @@ PATTERNS = (
         r'\b(?:move|addLine|addQuadCurve|addCurve)\s*\(\s*to\s*:\s*'
         r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER + r'\s*,\s*y\s*:\s*' + SVG_NUMBER
     ),
+    re.compile(
+        r'\baddLines\s*\(\s*\[[^\]]*?'
+        r'(?:\bCGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER
+        + r'\s*,\s*y\s*:\s*' + SVG_NUMBER + r'\s*\)'
+    ),
     re.compile(r'\bPolygon\s*\(\s*\{\s*\{\s*-?\d'),
 )
 
