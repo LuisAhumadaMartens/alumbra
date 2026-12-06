@@ -51,6 +51,8 @@ class MediaClock {
   };
 
   [[nodiscard]] State ReadState() const;
+  [[nodiscard]] static int64_t CompensationAt(const State& state,
+                                              int64_t monotonic_us);
   void WriteState(const State& state);
   void Reanchor(State& state, int64_t monotonic_us, int64_t media_us) const;
 

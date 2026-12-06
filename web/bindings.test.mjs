@@ -281,6 +281,65 @@ test("player bindings expose state and dispose every handle", () => {
   assert.equal(module.callbacks.size, 0);
 });
 
+test("binding calls release scratch allocations after allocation failures", () => {
+  const cases = [
+    ["canPlayType", (player) => player.canPlayType("video/mp4"), 2],
+    ["setSetting", (player) => player.setSetting("key", "value"), 2],
+    ["getSetting", (player) => player.getSetting("key"), 2],
+    ["getSource", (player) => player.getSource(), 2],
+    ["getError", (player) => player.getError(), 2],
+    ["getTextTracks", (player) => player.getTextTracks(), 2],
+    ["addTextTrack", (player) => player.addTextTrack(0, "label", "en"), 3],
+    ["readTimeRanges", (player) => player.readTimeRanges(0), 3],
+    ["drainEvents", (player) => player.drainEvents(), 2]
+  ];
+  for (const [name, invoke, count] of cases) {
+    for (let failAt = 1; failAt <= count; failAt += 1) {
+      const module = createModule();
+      const player = LuxPlayer.create(module);
+      const baseline = new Set(module.allocations);
+      const malloc = module._malloc.bind(module);
+      let calls = 0;
+      module._malloc = (size) => ++calls === failAt ? 0 : malloc(size);
+      assert.throws(() => invoke(player), RangeError, `${name}, allocation ${failAt}`);
+      assert.deepEqual(module.allocations, baseline, `${name}, allocation ${failAt}`);
+      player.dispose();
+    }
+  }
+});
+
+test("player creation releases scratch allocations after allocation failures", () => {
+  for (let failAt = 1; failAt <= 3; failAt += 1) {
+    const module = createModule();
+    const malloc = module._malloc.bind(module);
+    let calls = 0;
+    module._malloc = (size) => ++calls === failAt ? 0 : malloc(size);
+    assert.throws(() => LuxPlayer.create(module), RangeError);
+    assert.equal(module.allocations.size, 0);
+    assert.equal(module.handles.size, 0);
+    assert.equal(module.callbacks.size, 0);
+  }
+});
+
+test("string encoding failure releases all scratch allocations", () => {
+  for (const failAt of [1, 2]) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const baseline = new Set(module.allocations);
+    const encode = module.stringToUTF8.bind(module);
+    let calls = 0;
+    module.stringToUTF8 = (...args) => {
+      if (++calls === failAt) {
+        throw new Error("encoding failed");
+      }
+      return encode(...args);
+    };
+    assert.throws(() => player.setSetting("key", "value"), /encoding failed/);
+    assert.deepEqual(module.allocations, baseline);
+    player.dispose();
+  }
+});
+
 test("notify hook pulls events and dispatches them on the JS event loop", async () => {
   const module = createModule();
   const player = LuxPlayer.create(module);

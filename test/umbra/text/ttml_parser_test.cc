@@ -29,6 +29,39 @@ TEST(TtmlParserTest, ParsesOffsetTimesAndStyledText) {
   EXPECT_TRUE(cue.runs[1].italic);
 }
 
+TEST(TtmlParserTest, PreservesMixedContentOrderAndStyles) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'>Before "
+      "<span fontStyle='italic'>inside <span fontWeight='bold'>bold</span>"
+      " after</span> between<br/>last<span/> end</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 8U);
+  EXPECT_EQ(runs[0].text, "Before ");
+  EXPECT_EQ(runs[1].text, "inside ");
+  EXPECT_TRUE(runs[1].italic);
+  EXPECT_EQ(runs[2].text, "bold");
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_TRUE(runs[2].bold);
+  EXPECT_EQ(runs[3].text, " after");
+  EXPECT_TRUE(runs[3].italic);
+  EXPECT_EQ(runs[4].text, " between");
+  EXPECT_FALSE(runs[4].italic);
+  EXPECT_EQ(runs[5].text, "\n");
+  EXPECT_EQ(runs[6].text, "last");
+  EXPECT_EQ(runs[7].text, " end");
+}
+
+TEST(TtmlParserTest, PreservesNestedRubyAnnotationTextInOrder) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'><span ruby='text'>before "
+      "<span>nested</span> after<br/>last</span></p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_EQ(parsed->text_cues[0].ruby_annotation, "before nested after\nlast");
+}
+
 TEST(TtmlParserTest, ResolvesEndAndDurationAgainstParentTiming) {
   constexpr std::string_view input =
       "<tt><body begin='2s'><div begin='1s' end='8s' dur='6s'>"
