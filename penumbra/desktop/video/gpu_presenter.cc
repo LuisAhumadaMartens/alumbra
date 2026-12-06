@@ -359,6 +359,10 @@ void GpuPresenter::SetContentFrameRate(Rational frame_rate) {
   RefreshRateMatchPlan();
 }
 
+void GpuPresenter::SetWindowLifetime(std::shared_ptr<void> lifetime) {
+  context_->window_lifetime = std::move(lifetime);
+}
+
 void GpuPresenter::SetOverlay(std::shared_ptr<GpuOverlay> overlay) {
   if (context_ != nullptr && context_->device != nullptr) {
     SDL_WaitForGPUIdle(context_->device);
