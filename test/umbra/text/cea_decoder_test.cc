@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -340,6 +342,55 @@ std::vector<uint8_t> Make708Packet(std::vector<uint8_t> packet) {
     data.insert(data.end(), {0xFE, packet[i], packet[i + 1]});
   }
   return data;
+}
+
+TEST(CeaDecoderTest, DecodesDefined708G2CharactersAsUnicode) {
+  const std::array<std::pair<uint8_t, std::string>, 26> characters = {{
+      {0x20, " "},      {0x21, "\u00A0"}, {0x25, "\u2026"}, {0x2A, "\u0160"},
+      {0x2C, "\u0152"}, {0x30, "\u2588"}, {0x31, "\u2018"}, {0x32, "\u2019"},
+      {0x33, "\u201C"}, {0x34, "\u201D"}, {0x35, "\u2022"}, {0x39, "\u2122"},
+      {0x3A, "\u0161"}, {0x3C, "\u0153"}, {0x3D, "\u2120"}, {0x3F, "\u0178"},
+      {0x76, "\u215B"}, {0x77, "\u215C"}, {0x78, "\u215D"}, {0x79, "\u215E"},
+      {0x7A, "\u2502"}, {0x7B, "\u2510"}, {0x7C, "\u2514"}, {0x7D, "\u2500"},
+      {0x7E, "\u2518"}, {0x7F, "\u250C"},
+  }};
+  for (const auto& [code, character] : characters) {
+    CeaDecoder decoder;
+    const auto output =
+        decoder.Push(Make708Packet({0x23, 0x10, code, 0x41}), 2.0);
+    ASSERT_EQ(output.size(), 2U) << "G2 code " << static_cast<int>(code);
+    EXPECT_EQ(output.back().text, character + "A")
+        << "G2 code " << static_cast<int>(code);
+  }
+}
+
+TEST(CeaDecoderTest, SkipsReserved708G2AndUnsupportedG3Characters) {
+  constexpr std::array<std::array<uint8_t, 2>, 8> kReservedG2Ranges = {{
+      {0x22, 0x24},
+      {0x26, 0x29},
+      {0x2B, 0x2B},
+      {0x2D, 0x2F},
+      {0x36, 0x38},
+      {0x3B, 0x3B},
+      {0x3E, 0x3E},
+      {0x40, 0x75},
+  }};
+  const auto expect_skipped_and_continued = [](uint8_t code) {
+    CeaDecoder decoder;
+    const auto output =
+        decoder.Push(Make708Packet({0x23, 0x10, code, 0x41}), 2.0);
+    ASSERT_EQ(output.size(), 1U) << "EXT1 code " << static_cast<int>(code);
+    EXPECT_EQ(output.front().text, "A")
+        << "EXT1 code " << static_cast<int>(code);
+  };
+  for (const auto& [first, last] : kReservedG2Ranges) {
+    for (uint8_t code = first; code <= last; ++code) {
+      expect_skipped_and_continued(code);
+    }
+  }
+  for (unsigned int code = 0xA0; code <= 0xFF; ++code) {
+    expect_skipped_and_continued(static_cast<uint8_t>(code));
+  }
 }
 
 TEST(CeaDecoderTest, SkipsFixedLengthExtendedC3ParametersBeforeText) {
