@@ -41,7 +41,10 @@ machine reuses. The sidecars in `docs/api/cpp/umbra/player/` document each publi
   player and dispatcher alive in a retry task (every 10 ms) until it succeeds, as the port contract requires.
 - Embedders read attributes through accessors, which reflect the machine immediately (`paused` after `pause()`,
   `currentTime` after a seek). Events are delivered through `EventQueue`: the first entry pushed into an empty queue
-  calls the notify hook, outside any lock, and the embedder drains with `Drain()`.
+  calls the notify hook, outside any lock, and the embedder drains with `Drain()`. The load algorithm removes the
+  queued events with `DropEvents()`, which also advances `DropCount()`. `Player::DispatchEvents()` reads the count
+  when it drains and again before each event, so a `Load()` made by a listener also removes the events that were
+  drained and not yet delivered. Play completions are never removed.
 
 ## States
 
@@ -64,6 +67,12 @@ state maps onto `networkState`, `readyState` and `paused`.
 
 The derivation order is: error, empty, no metadata, seeking, not yet prerolled, ended, below `HAVE_FUTURE_DATA`,
 playing, then ready or paused. `ready` applies only when the previous state was `prerolling` or `ready`.
+
+The `ended` attribute is not the same as the `ended` state. As in HTML, the attribute is true only while playback has
+ended and `loop` is off. Setting `loop` on an element that has ended makes the attribute false at once, without an
+event and without leaving the `ended` state: the position stays at the end, `paused` stays true and the next `play()`
+still seeks to the start. Clearing `loop` again while the element is still at the end makes the attribute true again.
+The state carried by an event holds the attribute as it was when the event was queued.
 
 ## Transition table
 
@@ -177,7 +186,7 @@ algorithms give.
 
 | Operation | Queue order |
 |-----------|-------------|
-| `Load(source)` from a loaded element | `play` rejections (`kAbort`) at once, then `abort` (if `LOADING` or `IDLE`), `emptied`, `timeupdate` (if the position was not 0), `ratechange` (if the rate changed to the default), `loadstart`. Events that were queued and not yet pulled are removed, play completions stay |
+| `Load(source)` from a loaded element | `play` rejections (`kAbort`) at once, then `abort` (if `LOADING` or `IDLE`), `emptied`, `timeupdate` (if the position was not 0), `ratechange` (if the rate changed to the default), `loadstart`. Events that were queued and not yet delivered are removed, including those a running `DispatchEvents()` has already drained; play completions stay |
 | Metadata | `durationchange` (if known), `loadedmetadata` |
 | `readyState` rises | `loadedmetadata`, `loadeddata` (first time since load), `canplay` and `playing` with the resolved promises (when it passes `HAVE_FUTURE_DATA` and `paused` is false), `canplaythrough`, then autoplay `play` and `playing` |
 | `readyState` drops from `HAVE_FUTURE_DATA` or more | `timeupdate`, `waiting`, only if the element was potentially playing |
