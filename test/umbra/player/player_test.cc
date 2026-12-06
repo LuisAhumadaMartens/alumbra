@@ -19,6 +19,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/encoded_sample.h"
