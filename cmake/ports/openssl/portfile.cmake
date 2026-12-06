@@ -27,6 +27,9 @@ vcpkg_from_github(
 vcpkg_list(SET CONFIGURE_OPTIONS
     enable-static-engine
     enable-capieng
+    no-dtls
+    no-dtls1-method
+    no-dtls1_2-method
     no-tests
     no-docs
 )
