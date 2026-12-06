@@ -1595,16 +1595,20 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       !status.ok()) {
     return status;
   }
-  std::optional<penumbra::TimeDelta> run_duration = period_duration;
+  std::optional<penumbra::TimeDelta> availability_duration = period_duration;
   const std::string* availability_offset =
       Attribute(*segment_template, "availabilityTimeOffset");
-  if (absl::Status status =
-          ApplyTemplateAvailabilityOffset(availability_offset, run_duration);
+  if (absl::Status status = ApplyTemplateAvailabilityOffset(
+          availability_offset, availability_duration);
       !status.ok()) {
     return status;
   }
   const std::string* mpd_type = Attribute(mpd, "type");
   const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
+  std::optional<penumbra::TimeDelta> run_duration =
+      is_dynamic && model_period.duration.is_finite()
+          ? std::optional<penumbra::TimeDelta>(model_period.duration)
+          : availability_duration;
   if (is_dynamic && availability_offset != nullptr &&
       *availability_offset == "INF" && !model_period.duration.is_finite() &&
       run_duration.has_value() && run_duration->is_finite() &&
@@ -1629,7 +1633,7 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   }
   if (absl::Status status =
           BoundDynamicTemplateRuns(is_dynamic, availability_offset, timescale,
-                                   offset, run_duration, parameters);
+                                   offset, availability_duration, parameters);
       !status.ok()) {
     return status;
   }
@@ -2375,8 +2379,7 @@ absl::StatusOr<Period> ParsePeriod(
     std::optional<penumbra::TimeDelta> period_duration,
     const std::vector<std::string>& root_bases,
     const std::optional<absl::Time>& anchor,
-    const std::optional<absl::Time>& publish_time, bool is_last_period,
-    Presentation& presentation) {
+    const std::optional<absl::Time>& publish_time, Presentation& presentation) {
   Period period;
   const std::string* id = Attribute(period_node, "id");
   period.id =
@@ -2385,13 +2388,15 @@ absl::StatusOr<Period> ParsePeriod(
       penumbra::MediaTime::FromMicroseconds(period_start.InMicroseconds());
   const std::optional<penumbra::TimeDelta> model_duration = period_duration;
   std::optional<penumbra::TimeDelta> index_duration = model_duration;
-  if (!index_duration.has_value() && is_last_period &&
-      presentation.type == PresentationType::kDynamic && anchor.has_value() &&
+  if (presentation.type == PresentationType::kDynamic && anchor.has_value() &&
       publish_time.has_value()) {
     const std::int64_t elapsed = absl::ToInt64Microseconds(
         *publish_time - *anchor -
         absl::Microseconds(period_start.InMicroseconds()));
     index_duration = penumbra::TimeDelta::FromMicroseconds(elapsed);
+  } else if (presentation.type == PresentationType::kDynamic &&
+             model_duration.has_value()) {
+    index_duration.reset();
   }
   period.duration = model_duration.value_or(penumbra::TimeDelta::Unknown());
   const std::vector<std::string> bases =
@@ -2483,10 +2488,9 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
     if (!period_end.ok()) {
       return period_end.status();
     }
-    auto period =
-        ParsePeriod(root, *periods[i], i, period_start, period_duration,
-                    metadata.base_urls, metadata.anchor, metadata.publish_time,
-                    i + 1 == periods.size(), presentation);
+    auto period = ParsePeriod(
+        root, *periods[i], i, period_start, period_duration, metadata.base_urls,
+        metadata.anchor, metadata.publish_time, presentation);
     if (!period.ok()) {
       return period.status();
     }

@@ -16,7 +16,7 @@ deferred. Relative base paths retain unresolved parent segments. The adaptive
 playback path does not yet resolve nonempty relative base URLs against the
 manifest URL. Base URL inheritance preserves authorities in absolute and
 network-path references. SegmentTimeline runs remain compact, including
-bounded negative repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
+bounded negative repeats. For a dynamic MPD, a template index is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 An open negative repeat uses that horizon when the final period has no known
@@ -28,8 +28,10 @@ multiplication overflow while rejecting results outside the representable range.
 `endNumber` limits timeline and duration-based templates before the segment
 limit is checked. Earlier timeline runs consume their share of the numbered
 range; a final open repeat still needs a finite period or publish horizon.
-Dynamic periods with a known duration are not yet bounded by the publish
-horizon.
+For dynamic MPDs, known period durations limit generated runs independently
+of the publish horizon, so an availability offset cannot extend a
+duration-based template beyond the period. Without a usable publish horizon,
+a known period duration still bounds its dynamic template.
 
 SegmentList tick advancement and presentation-time offset subtraction are
 checked for signed overflow, as are EventStream offsets and Period ends.
