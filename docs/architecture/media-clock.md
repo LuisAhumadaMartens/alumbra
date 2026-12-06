@@ -9,8 +9,11 @@ so unit tests can drive them without sleeps or a platform clock.
 
 `MediaClock` anchors media time to monotonic time, playback rate and resample
 ratio. It freezes while paused and clamps reads to a monotonic value between
-resets. Audio updates carry the media position of the most recently rendered
-sample, its observation time, output latency and the configured audio offset.
+resets. In monotonic fallback, adding an elapsed-time increment to the anchor
+saturates at the finite media-time bounds. Other audio-clock arithmetic at
+extreme positions or rates remains unbounded. Audio updates carry the media
+position of the most recently rendered sample, its observation time, output
+latency and the configured audio offset.
 The clock interpolates between updates and bounds its correction speed. A
 large forward difference re-anchors immediately; a backward difference holds
 the clock until audio catches up. A latency or offset change can be slewed over
