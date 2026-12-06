@@ -318,6 +318,48 @@ TEST_F(PlayerTest, TrackSelectionQueuesOneChangeAndQualityCanBeCleared) {
   EXPECT_TRUE(player_->video_tracks()[0].selected);
 }
 
+TEST_F(PlayerTest, TrackChangesAreDeliveredOncePerChangeOnDispatchSequence) {
+  Create();
+  SetSrc("https://example.test/manifest.mpd");
+  Open();
+  Dispatch();
+
+  size_t audio_changes = 0;
+  size_t video_changes = 0;
+  Subscription audio_change;
+  Subscription video_change;
+  Do([&] {
+    audio_change = player_->AddEventListener<AudioTracksChangeEvent>(
+        [&](const AudioTracksChangeEvent&) {
+          EXPECT_TRUE(sequence_runner_->RunsTasksInCurrentSequence());
+          ++audio_changes;
+        });
+    video_change = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) {
+          EXPECT_TRUE(sequence_runner_->RunsTasksInCurrentSequence());
+          ++video_changes;
+        });
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-en"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-low"));
+    EXPECT_FALSE(player_->SelectAudioTrack("missing"));
+    EXPECT_FALSE(player_->SelectVideoTrack("missing"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-es"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-es"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-en"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-low"));
+    EXPECT_EQ(audio_changes, 0U);
+    EXPECT_EQ(video_changes, 0U);
+  });
+  Dispatch();
+  EXPECT_EQ(audio_changes, 2U);
+  EXPECT_EQ(video_changes, 2U);
+  Dispatch();
+  EXPECT_EQ(audio_changes, 2U);
+  EXPECT_EQ(video_changes, 2U);
+}
+
 TEST_F(PlayerTest, QualitySelectionCanBeClearedAfterSourceReplacement) {
   Create();
   SetSrc("https://example.test/first.mpd");
