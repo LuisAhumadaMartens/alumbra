@@ -111,8 +111,9 @@ def declarations(header):
     if header == PLAYER_HEADER:
         content = content.split(" public:", 1)[-1].split(" private:", 1)[0]
     return set(re.findall(
-        r"\b(?:void|bool|double|size_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)"
-        r"(?:\s*[*&]\s*|\s+)(\w+)\s*\(", content))
+        r"\b(?:void|bool|char|short|int|long|float|double|size_t|"
+        r"u?int(?:8|16|32|64)_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)"
+        r"(?:(?:\s*[*&]\s*)+|\s+)(\w+)\s*\(", content))
 
 
 def report():
