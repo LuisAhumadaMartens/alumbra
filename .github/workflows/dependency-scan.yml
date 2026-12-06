@@ -1,0 +1,178 @@
+name: Dependency security scan
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - tools/design/package.json
+      - tools/design/package-lock.json
+      - tools/site/package.json
+      - tools/site/pnpm-lock.yaml
+      - tools/site/pnpm-workspace.yaml
+      - tools/ci/requirements.txt
+      - tools/ci/dependency_scan.py
+      - tools/ci/dependency_native_scan.py
+      - tools/ci/dependency_exemptions.json
+      - tools/ci/dependency_inventory.py
+      - tools/apple/swiftpm-consumer/**
+      - vcpkg.json
+      - cmake/ports/**
+      - cmake/triplets/**
+      - cmake/emsdk-version.txt
+      - CMakePresets.json
+      - .github/workflows/**
+  schedule:
+    - cron: "31 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lockfiles:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install verified OSV-Scanner
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          mkdir -p build/dependency-tools
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  build/dependency-tools/osv-scanner" | sha256sum --check --strict
+          chmod +x build/dependency-tools/osv-scanner
+      - name: Scan lockfiles
+        run: |
+          python3 tools/ci/dependency_scan.py \
+            --scanner build/dependency-tools/osv-scanner \
+            --output build/dependency-scan \
+            --exemptions tools/ci/dependency_exemptions.json \
+            tools/design/package-lock.json tools/site/pnpm-lock.yaml tools/ci/requirements.txt
+      - name: Upload scan results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-lockfile-scan
+          path: build/dependency-scan
+          if-no-files-found: warn
+
+  coverage:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install existing CI dependencies
+        run: |
+          python3 -m venv build/dependency-tools/ci-venv
+          build/dependency-tools/ci-venv/bin/python -m pip install -r tools/ci/requirements.txt
+      - name: Install verified OSV-Scanner
+        id: scanner
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3
+        run: |
+          mkdir -p build/dependency-tools
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_darwin_arm64"
+          echo "${OSV_SHA256}  build/dependency-tools/osv-scanner" | shasum -a 256 -c
+          chmod +x build/dependency-tools/osv-scanner
+      - name: Inventory pinned inputs and report missing coverage
+        run: |
+          mkdir -p build/dependency-coverage
+          swift package --package-path tools/apple/swiftpm-consumer --scratch-path "$GITHUB_WORKSPACE/build/dependency-swift" dump-package > build/dependency-coverage/swift.json
+          build/dependency-tools/ci-venv/bin/python tools/ci/dependency_inventory.py \
+            --swift build/dependency-coverage/swift.json \
+            --output build/dependency-coverage/inventory.json \
+            --custom-output build/dependency-coverage/osv-scanner.json
+      - name: Scan action commits and selected tools
+        if: ${{ always() && steps.scanner.outcome == 'success' }}
+        run: |
+          python3 tools/ci/dependency_scan.py \
+            --scanner build/dependency-tools/osv-scanner \
+            --output build/dependency-coverage/scan \
+            --exemptions tools/ci/dependency_exemptions.json \
+            --custom build/dependency-coverage/osv-scanner.json
+      - name: Upload coverage inventory
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-coverage-inventory
+          path: build/dependency-coverage
+          if-no-files-found: warn
+
+  native:
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DISABLE_METRICS: "1"
+      VCPKG_MAX_CONCURRENCY: "4"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Read pinned vcpkg baseline
+        id: baseline
+        run: |
+          python3 -c 'import json,re; s=json.load(open("vcpkg.json"))["builtin-baseline"]; assert re.fullmatch(r"[0-9a-f]{40}",s); print("sha="+s)' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: vcpkg
+          persist-credentials: false
+      - name: Install existing CI dependencies
+        run: |
+          python3 -m venv build/dependency-tools/ci-venv
+          build/dependency-tools/ci-venv/bin/python -m pip install -r tools/ci/requirements.txt
+      - name: Install verified OSV-Scanner
+        id: scanner
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3
+        run: |
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_darwin_arm64"
+          echo "${OSV_SHA256}  build/dependency-tools/osv-scanner" | shasum -a 256 -c
+          chmod +x build/dependency-tools/osv-scanner
+      - name: Bootstrap vcpkg
+        run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
+      - name: Install native dependency closure
+        id: install
+        run: |
+          ../vcpkg/vcpkg install --triplet=arm64-osx --host-triplet=arm64-osx \
+            --x-feature=desktop --x-feature=tests --x-no-default-features \
+            --x-install-root=build/dependency-native-installed --no-print-usage
+      - name: Verify native upstream provenance
+        id: provenance
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          build/dependency-tools/ci-venv/bin/python tools/ci/dependency_native_scan.py \
+            --installed build/dependency-native-installed --triplet arm64-osx \
+            --output build/dependency-native
+      - name: Scan resolved upstream commits
+        if: ${{ always() && steps.install.outcome == 'success' && steps.scanner.outcome == 'success' }}
+        run: |
+          python3 tools/ci/dependency_scan.py \
+            --scanner build/dependency-tools/osv-scanner \
+            --output build/dependency-native/scan \
+            --exemptions tools/ci/dependency_exemptions.json \
+            --no-git-exemptions --custom build/dependency-native/osv-scanner.json
+      - name: Upload native provenance and findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-native-arm64-osx
+          path: src/build/dependency-native
+          if-no-files-found: warn
