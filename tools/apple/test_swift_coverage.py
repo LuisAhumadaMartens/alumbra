@@ -29,12 +29,16 @@ class SwiftCoverageTest(unittest.TestCase):
     TextTrackList& tracks();
     const Widget * item() const;
     [[nodiscard]] std::vector<Widget*> widgets() const;
+    const char* data() const;
+    Widget** slots() const;
+    Widget&& movable();
  private:
     Widget& hidden();
 """
         with mock.patch.object(swift_coverage, "PLAYER_HEADER", header):
             self.assertEqual(swift_coverage.declarations(header),
-                             {"source", "tracks", "item", "widgets"})
+                             {"source", "tracks", "item", "widgets",
+                              "data", "slots", "movable"})
 
     def test_report_rejects_stale_player_classifications(self):
         declarations = swift_coverage.declarations(swift_coverage.PLAYER_HEADER)
