@@ -1856,6 +1856,16 @@ TEST(AdaptiveSourceTest, DashSeekPreservesAudioRolesWithAdditionalRoles) {
        {Role::kAlternate, Role::kCommentary},
        "es",
        "audio-first"},
+      {{Role::kAlternate, Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       {Role::kAlternate},
+       "es",
+       "audio-second"},
+      {{Role::kAlternate},
+       {Role::kAlternate, Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       "es",
+       "audio-first"},
   };
   for (const auto& test : cases) {
     SCOPED_TRACE(test.expected);

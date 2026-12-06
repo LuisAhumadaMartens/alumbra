@@ -2092,7 +2092,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return false;
     }
     return roles.empty() ||
-           ((!exact_roles || set.roles.size() == roles.size()) &&
+           ((!exact_roles || std::ranges::all_of(set.roles,
+                                                 [&roles](manifest::Role role) {
+                                                   return std::ranges::find(
+                                                              roles, role) !=
+                                                          roles.end();
+                                                 })) &&
             std::ranges::all_of(roles, [&set](manifest::Role role) {
               return HasRole(set, role);
             }));
