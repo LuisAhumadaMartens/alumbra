@@ -6,12 +6,10 @@ on:
       include-cpp-reference:
         type: boolean
         required: true
-  workflow_dispatch:
-    inputs:
       external-links:
-        description: Also check external links
         type: boolean
-        default: true
+        required: false
+        default: false
   schedule:
     - cron: "23 5 * * 1"
 
@@ -53,6 +51,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: tools/site/.nvmrc
+          package-manager-cache: false
       - name: Install site dependencies from the lockfile
         run: pnpm install --frozen-lockfile
       - name: Install the browser that renders Mermaid diagrams
@@ -108,7 +107,7 @@ jobs:
   external-links:
     name: Check external links
     needs: site
-    if: github.event_name == 'schedule' || inputs.external-links
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.external-links)
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -150,23 +149,3 @@ jobs:
             --exclude "^${URL}" \
             --cookie-jar "$RUNNER_TEMP/lychee-cookies.json" \
             "$RUNNER_TEMP/site$BASE"
-
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: site
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - name: Deploy the Pages artefact
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
