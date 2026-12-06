@@ -64,8 +64,60 @@ handle becomes invalid when its player is destroyed. Media sample bytes remain
 owned by the WASM output pipeline; the JavaScript transfer helper passes a view
 to browser APIs without making an intermediate copy.
 
+Active-cue reads copy metadata and plain UTF-8 text into caller-owned storage.
+They allocate no memory and do not acquire cue handles. Text concatenates styled
+runs in order without adding separators or markup; styling and bitmap cues are
+not exposed by this slice. Disabled tracks return zero active cues; hidden and
+showing tracks use the C++ track's current active set. Calls do not advance the
+playhead or dispatch tasks, so count and indexed reads remain consistent until
+the owner thread changes the track or pumps player work. Copies remain valid
+after track release or player destruction.
+
+\struct lux_text_cue
+Caller-owned metadata for one active text cue.
+
+\typedef lux_text_cue
+The active text cue metadata structure.
+
+\var lux_text_cue::struct_size
+The caller-supplied structure size in bytes, at least `sizeof(lux_text_cue)`.
+
+\var lux_text_cue::reserved
+Reserved for future use and written as zero.
+
+\var lux_text_cue::id
+The C++ cue's unsigned 64-bit identifier, exposed as a bigint in JavaScript.
+
+\var lux_text_cue::start_time
+The cue's inclusive start time in media seconds.
+
+\var lux_text_cue::end_time
+The cue's exclusive end time in media seconds.
+
 \def LUX_C_API_VERSION
 The current C ABI revision.
+
+\fn lux_status lux_text_track_active_cue_count(lux_track_handle track, size_t* count)
+Returns the active text cue count through a non-null output pointer.
+
+\fn lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index, lux_text_cue* cue, char* text, size_t* text_size)
+Copies an indexed active cue's metadata and plain text in start-time order.
+
+Supply a non-null metadata structure with its size set, and a non-null text size
+pointer containing the buffer capacity. A null text buffer requires zero
+capacity. A size query or insufficient capacity reports the required byte count
+and metadata, returning `LUX_STATUS_BUFFER_TOO_SMALL` for non-empty text without
+writing any text. Empty text succeeds with a null buffer and zero capacity.
+Successful copies do not append a terminator, and preserve embedded zero bytes.
+An invalid index or output argument returns `LUX_STATUS_INVALID_ARGUMENT`
+without modifying outputs. Invalid or released handles and wrong-thread calls
+use the usual handle status codes. Larger structures keep their supplied size
+and any trailing storage unchanged.
+
+JavaScript exposes `LuxTextTrack.activeCues` and `getActiveCues()` as independent
+arrays of `LuxTextCue` records with `id`, `startTime`, `endTime`, and `text`.
+Disabled tracks return an empty array, not null. This is a plain-text snapshot,
+not a live browser `TextTrackCueList`.
 
 \typedef lux_handle
 An opaque, generation-checked player identifier.

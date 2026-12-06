@@ -35,6 +35,9 @@ for (let index = 0; index < 500; index += 1) {
   const track = player.addTextTrack(0, "English", "en");
   assert.equal(track.label, "English");
   assert.equal(track.language, "en");
+  assert.deepEqual(track.activeCues, []);
+  track.mode = 1;
+  assert.deepEqual(track.getActiveCues(), []);
   track.dispose();
   player.dispose();
   assert.equal(module._lux_player_destroy(handle), 2);
