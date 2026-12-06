@@ -34,12 +34,19 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         if filename.name != self.path.lstrip("/"):
             self.send_error(404)
             return
+        is_plain_manifest = (
+            self.path == "/manifest" and hasattr(self.server, "manifest_fixture")
+        )
+        if is_plain_manifest:
+            filename = pathlib.Path(self.server.manifest_fixture)
         media = pathlib.Path(self.directory) / filename
         if not media.is_file():
             self.send_error(404)
             return
         content = media.read_bytes()
         requested = self.headers.get("Range")
+        if hasattr(self.server, "request_ranges"):
+            self.server.request_ranges.append((self.path, requested))
         start = 0
         end = len(content) - 1
         if requested is not None:
@@ -58,7 +65,12 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(content)}")
         else:
             self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
+        content_type = (
+            "text/plain"
+            if is_plain_manifest or filename.name == "manifest"
+            else "application/octet-stream"
+        )
+        self.send_header("Content-Type", content_type)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
@@ -191,6 +203,92 @@ def hls_gap_test(executable, fixtures):
         return 0
 
 
+def plain_manifest_test(executable, fixtures, manifest, media):
+    handler = functools.partial(RangeHandler, directory=str(fixtures))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.requests = 0
+    server.request_paths = []
+    server.request_ranges = []
+    server.manifest_fixture = manifest
+    server_thread = threading.Thread(target=server.serve_forever)
+    server_thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/manifest"
+        result = play(executable, (url,))
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join()
+    if result != 0:
+        return result
+    if not {"/manifest", f"/{media}"} <= set(server.request_paths):
+        sys.stderr.write(f"Missing manifest or media requests: {server.request_paths}\n")
+        return 1
+    if manifest.endswith(".mpd"):
+        expected = {
+            (f"/{media}", "bytes=0-1276"),
+            (f"/{media}", "bytes=1341-14557"),
+        }
+        if not expected <= set(server.request_ranges):
+            sys.stderr.write(f"Missing DASH range requests: {server.request_ranges}\n")
+            return 1
+    return 0
+
+
+def adaptive_plain_test(executable, fixtures, kind):
+    with tempfile.TemporaryDirectory(prefix="cli-adaptive-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        if kind == "hls":
+            shutil.copyfile(fixtures / "h264_aac.ts", root / "segment.ts")
+            manifest = (
+                "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+                "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n"
+            )
+            expected = {"/manifest", "/segment.ts"}
+        else:
+            data = (fixtures / "fragmented_sidx.mp4").read_bytes()
+            moof = 0
+            while moof + 8 <= len(data) and data[moof + 4 : moof + 8] != b"moof":
+                size = int.from_bytes(data[moof : moof + 4], "big")
+                if size < 8 or moof + size > len(data):
+                    raise ValueError("Invalid fixture MP4 box")
+                moof += size
+            if moof + 8 > len(data):
+                raise ValueError("Fixture has no moof box")
+            (root / "init.mp4").write_bytes(data[:moof])
+            (root / "segment.m4s").write_bytes(data[moof:])
+            manifest = (
+                "<MPD type='static' mediaPresentationDuration='PT4S'>"
+                "<Period id='p' duration='PT4S'><AdaptationSet id='v' "
+                "mimeType='video/mp4'><Representation id='r' bandwidth='1000'>"
+                "<SegmentList duration='4'><Initialization sourceURL='init.mp4'/>"
+                "<SegmentURL media='segment.m4s'/></SegmentList>"
+                "</Representation></AdaptationSet></Period></MPD>"
+            )
+            expected = {"/manifest", "/init.mp4", "/segment.m4s"}
+        (root / "manifest").write_text(manifest, encoding="utf-8")
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/manifest"
+            result = play(executable, (url,))
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        if result != 0:
+            return result
+        if not expected <= set(server.request_paths):
+            sys.stderr.write(f"Missing adaptive requests: {server.request_paths}\n")
+            return 1
+        return 0
+
+
 def main():
     executable = sys.argv[1]
     fixtures = pathlib.Path(sys.argv[2])
@@ -202,6 +300,12 @@ def main():
         return https_test(executable, fixtures)
     if mode == "hls-gap":
         return hls_gap_test(executable, fixtures)
+    if mode == "plain-dash":
+        return plain_manifest_test(
+            executable, fixtures, "cli_plain_dash.mpd", "fragmented_sidx.mp4"
+        )
+    if mode in ("hls-plain", "dash-plain"):
+        return adaptive_plain_test(executable, fixtures, mode.split("-")[0])
     if mode != "http":
         raise SystemExit(f"Unknown test mode: {mode}")
     handler = functools.partial(RangeHandler, directory=str(fixtures))

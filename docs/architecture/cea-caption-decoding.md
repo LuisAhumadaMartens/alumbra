@@ -16,6 +16,9 @@ Because snapshots contain plain text, this approximation cannot preserve their t
 styling semantics. Unsupported extended C2 and C3 commands and their parameters are still skipped within the
 service block; their effects are not decoded.
 
+The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
+and other cell styling are not preserved.
+
 The decoder returns snapshots rather than modifying a player track. The source router exposes each channel or
 service as a separate caption track and translates each snapshot into the text cue model. The current cue
 duration is provisional; full edit-based cue lifetime, 608 grid positioning, and styling remain to be implemented.
