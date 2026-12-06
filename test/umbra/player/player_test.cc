@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -23,6 +24,7 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -786,6 +788,30 @@ TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {
                     .Set("buffer.start_threshold_ms", std::int64_t{-1})
                     .has_value());
   });
+}
+
+TEST_F(PlayerTest, TlsPostQuantumSettingDefaultsToPreferAndAcceptsEachMode) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  const auto initial = player_->settings().Get("network.tls.post_quantum");
+  ASSERT_TRUE(initial.has_value());
+  ASSERT_TRUE(std::holds_alternative<std::string>(*initial));
+  EXPECT_EQ(std::get<std::string>(*initial), "prefer");
+  for (const std::string mode : {"prefer", "off", "require"}) {
+    EXPECT_FALSE(
+        player_->settings().Set("network.tls.post_quantum", mode).has_value());
+    penumbra::TlsPostQuantumMode expected =
+        penumbra::TlsPostQuantumMode::kRequire;
+    if (mode == "prefer") {
+      expected = penumbra::TlsPostQuantumMode::kPrefer;
+    } else if (mode == "off") {
+      expected = penumbra::TlsPostQuantumMode::kOff;
+    }
+    EXPECT_EQ(port_.Http().GetTlsPostQuantumMode(), expected);
+  }
+  EXPECT_TRUE(player_->settings()
+                  .Set("network.tls.post_quantum", std::string("invalid"))
+                  .has_value());
 }
 
 TEST_F(PlayerTest, EndedIsTrueAfterPlaybackReachesTheEnd) {
