@@ -5,7 +5,6 @@ target_include_directories(lux_cli_args_test PRIVATE
   "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/include"
   "${PROJECT_BINARY_DIR}/antumbra/apps/lux-cli")
 target_link_libraries(lux_cli_args_test PRIVATE
-  absl::strings
   GTest::gtest_main)
 lux_target_options(lux_cli_args_test)
 gtest_discover_tests(lux_cli_args_test
