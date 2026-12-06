@@ -15,6 +15,10 @@ The clock interpolates between updates and bounds its correction speed. A
 large forward difference re-anchors immediately; a backward difference holds
 the clock until audio catches up. A latency or offset change can be slewed over
 an explicit interval.
+The clock applies that transition to its anchor as well as to the raw audio
+position, including across audio updates. Retargeting a transition starts
+from the compensation already reached; hard resynchronisation remains
+available after the transition ends.
 
 The state is published through atomic fields and a sequence counter so readers
 do not take a mutex. Mutations belong to the player's control sequence. A seek
@@ -33,7 +37,9 @@ configured percentage of one frame interval late. Older frames beyond that
 threshold are counted as drops. The default threshold is 100 percent, matching
 `playback.sync.frame_drop_lateness_percent` in the settings schema. The caller
 removes the dropped prefix from its frame queue and keeps audio consumption
-independent of video selection.
+independent of video selection. A late prefix is removed even when the next
+frame is still early, so it is counted only once and does not occupy queue
+capacity. Late frames beyond the consumed prefix are counted when removed.
 
 These components provide the clock, cadence and late-frame policy. The
 platform player's audio callback, vsync deadline source, decoder keyframe-skip

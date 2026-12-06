@@ -750,7 +750,7 @@ class RoutedSource final : public pipeline::SampleSource {
           extension != nullptr && extension->text_codec.has_value()) {
         codec = *extension->text_codec;
       }
-      LoadTextSegments(*index, track, codec);
+      LoadTextSegments(*index, track, codec, text_track->timeline);
     }
 
     void LoadHlsTextRendition(std::string url,
@@ -789,7 +789,8 @@ class RoutedSource final : public pipeline::SampleSource {
 
     void LoadTextSegments(const manifest::SegmentIndex& index,
                           const std::shared_ptr<TextTrack>& track,
-                          const std::string& codec = {}) {
+                          const std::string& codec = {},
+                          manifest::TimelineMapping timeline = {}) {
       const size_t count = std::min(index.size(), size_t{4096});
       std::vector<manifest::Segment> segments;
       segments.reserve(count);
@@ -806,40 +807,42 @@ class RoutedSource final : public pipeline::SampleSource {
         const std::weak_ptr<Impl> weak = shared_from_this();
         text_track_loader_(
             init_sections.front().uri, text_options_.max_payload_bytes,
-            [weak, track, codec, segments = std::move(segments)](
+            [weak, track, codec, timeline, segments = std::move(segments)](
                 absl::StatusOr<std::string> init_data) {
               const auto self = weak.lock();
               if (self == nullptr || self->closed_ || !init_data.ok()) {
                 return;
               }
               for (const manifest::Segment& segment : segments) {
-                self->LoadTextSegment(segment, track, codec, *init_data);
+                self->LoadTextSegment(segment, track, codec, *init_data,
+                                      timeline);
               }
             });
         return;
       }
       for (const manifest::Segment& segment : segments) {
-        LoadTextSegment(segment, track, codec, {});
+        LoadTextSegment(segment, track, codec, {}, timeline);
       }
     }
 
     void LoadTextSegment(const manifest::Segment& segment,
                          const std::shared_ptr<TextTrack>& track,
-                         const std::string& codec,
-                         const std::string& init_data) {
+                         const std::string& codec, const std::string& init_data,
+                         manifest::TimelineMapping timeline) {
       const double start =
           static_cast<double>(segment.start.InMicroseconds()) / 1000000.0;
       const std::weak_ptr<Impl> weak = shared_from_this();
       text_track_loader_(
           segment.uri, text_options_.max_payload_bytes,
-          [weak, track, codec, init_data,
+          [weak, track, codec, init_data, timeline,
            start](absl::StatusOr<std::string> payload) {
             const auto self = weak.lock();
             if (self == nullptr || self->closed_ || !payload.ok()) {
               return;
             }
             if ((codec == "wvtt" || codec == "stpp") && !init_data.empty()) {
-              Impl::LoadMp4TextSegment(*payload, init_data, track, start);
+              Impl::LoadMp4TextSegment(*payload, init_data, track, start,
+                                       timeline);
               return;
             }
             static_cast<void>(LoadTextTrackPayload(
@@ -851,7 +854,8 @@ class RoutedSource final : public pipeline::SampleSource {
     static void LoadMp4TextSegment(std::string_view media_data,
                                    std::string_view init_data,
                                    const std::shared_ptr<TextTrack>& track,
-                                   double segment_start) {
+                                   double segment_start,
+                                   manifest::TimelineMapping timeline) {
       std::vector<uint8_t> bytes;
       bytes.reserve(init_data.size() + media_data.size());
       bytes.insert(bytes.end(), init_data.begin(), init_data.end());
@@ -880,13 +884,29 @@ class RoutedSource final : public pipeline::SampleSource {
           return;
         }
       }
-      for (const penumbra::EncodedSample& sample : output.samples) {
+      for (penumbra::EncodedSample& sample : output.samples) {
         const auto stream = std::ranges::find_if(
             output.streams, [&sample](const penumbra::StreamInfo& candidate) {
               return candidate.track_id == sample.track_id &&
                      candidate.type() == penumbra::StreamType::kText;
             });
         if (stream != output.streams.end()) {
+          if (stream->codec_string == "stpp") {
+            const auto media =
+                penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+            if (!media.has_value()) {
+              continue;
+            }
+            const auto presentation = timeline.ToPresentation(*media);
+            if (!presentation.is_finite()) {
+              continue;
+            }
+            sample.pts = penumbra::Timestamp{
+                .value = presentation.InMicroseconds(),
+                .time_base = penumbra::kMicrosecondTimeBase};
+            static_cast<void>(LoadTextTrackSample(*track, *stream, sample));
+            continue;
+          }
           static_cast<void>(
               LoadTextTrackSample(*track, *stream, sample, segment_start));
         }
