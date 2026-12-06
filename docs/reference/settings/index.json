@@ -233,6 +233,16 @@
       "type": "string",
       "url": "reference/settings/decode/#decode.addon_url"
     },
+    "decode.av1.apply_film_grain": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/decode/#decode.av1.apply_film_grain"
+    },
+    "decode.av1.max_frame_delay": {
+      "default": 0,
+      "type": "integer",
+      "url": "reference/settings/decode/#decode.av1.max_frame_delay"
+    },
     "decode.blocklist.extra_decoders": {
       "default": [],
       "type": "string_list",
@@ -282,6 +292,11 @@
       "default": [],
       "type": "string_list",
       "url": "reference/settings/decode/#decode.video.preferred_decoders"
+    },
+    "decode.video.threads": {
+      "default": 0,
+      "type": "integer",
+      "url": "reference/settings/decode/#decode.video.threads"
     },
     "demux.ffmpeg.mode": {
       "default": "fallback",
