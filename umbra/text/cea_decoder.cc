@@ -62,7 +62,7 @@ uint32_t MapSpecial608(uint8_t value) {
   constexpr std::array<uint32_t, 16> special = {
       0x00AE, 0x00B0, 0x00BD, 0x00BF, 0x2122, 0x00A2, 0x00A3, 0x266A,
       0x00E0, 0x00A0, 0x00E8, 0x00E2, 0x00EA, 0x00EE, 0x00F4, 0x00FB};
-  return value >= 0x30 && value <= 0x3F ? special[value - 0x30] : 0;
+  return value >= 0x30 && value <= 0x3F ? special.at(value - 0x30) : 0;
 }
 
 uint32_t MapExtended608(uint8_t first, uint8_t value) {
@@ -79,7 +79,7 @@ uint32_t MapExtended608(uint8_t first, uint8_t value) {
   if (value < 0x20 || value > 0x3F) {
     return 0;
   }
-  return first == 0x13 ? extended2[value - 0x20] : extended[value - 0x20];
+  return first == 0x13 ? extended2.at(value - 0x20) : extended.at(value - 0x20);
 }
 
 std::string Utf8(uint32_t value) {
@@ -343,7 +343,7 @@ class CeaDecoder::Impl {
       selected_channels_.at(field) = index;
       const bool repeated =
           last.pending && last.first == original_first && last.second == second;
-      last = {original_first, second, !repeated};
+      last = {.first = original_first, .second = second, .pending = !repeated};
       if (repeated) {
         return;
       }

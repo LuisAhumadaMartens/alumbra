@@ -187,7 +187,7 @@ TEST(CeaDecoderTest, Decodes608SpecialCharacterSet) {
         0xFC, 0x11, static_cast<uint8_t>(0x30 + i), 0xFC, 0x14, 0x2F};
     const auto output = decoder.Push(data, 1.0);
     ASSERT_EQ(output.size(), 1U) << i;
-    EXPECT_EQ(output[0].text, kExpected[i]) << i;
+    EXPECT_EQ(output[0].text, kExpected.at(i)) << i;
   }
 }
 
@@ -201,7 +201,7 @@ TEST(CeaDecoderTest, DecodesBoth608ExtendedCharacterSets) {
        "¤",  "¦", "Å", "å", "Ø", "ø", "┌", "┐", "└", "┘"},
   }};
   for (size_t set = 0; set < kExpected.size(); ++set) {
-    for (size_t i = 0; i < kExpected[set].size(); ++i) {
+    for (size_t i = 0; i < kExpected.at(set).size(); ++i) {
       CeaDecoder decoder;
       const std::array<uint8_t, 9> data = {0xFC,
                                            0x41,
@@ -214,7 +214,7 @@ TEST(CeaDecoderTest, DecodesBoth608ExtendedCharacterSets) {
                                            0x2F};
       const auto output = decoder.Push(data, 1.0);
       ASSERT_EQ(output.size(), 1U) << set << " " << i;
-      EXPECT_EQ(output[0].text, kExpected[set][i]) << set << " " << i;
+      EXPECT_EQ(output[0].text, kExpected.at(set).at(i)) << set << " " << i;
     }
   }
 }
@@ -231,7 +231,7 @@ TEST(CeaDecoderTest, SuppressesRepeated608SpecialCharactersAcrossPushes) {
       const auto initial = decoder.Push(first, 1.0);
       ASSERT_EQ(initial.size(), 1U);
       EXPECT_EQ(initial[0].text, "♪");
-      EXPECT_EQ(initial[0].service, (field == 0xFC ? 1 : 3) + channel / 8);
+      EXPECT_EQ(initial[0].service, (field == 0xFC ? 1 : 3) + (channel / 8));
       EXPECT_TRUE(decoder.Push(repeat, 2.0).empty());
       const auto next = decoder.Push(repeat, 3.0);
       ASSERT_EQ(next.size(), 1U);
