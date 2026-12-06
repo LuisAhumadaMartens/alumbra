@@ -312,7 +312,7 @@ MediaElementState PlaybackStateMachine::Snapshot() const {
           .ready = ready_,
           .paused = paused_,
           .seeking = seeking_,
-          .ended = playback_ended_,
+          .ended = IsEnded(),
           .current_time = position_,
           .duration = duration_,
           .error = error_.has_value() ? error_->code : MediaErrorCode::kNone};

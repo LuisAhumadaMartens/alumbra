@@ -137,11 +137,9 @@ since = "M1"
 stability = "stable"
 tests = [
   "PlayerTest.EndedIsTrueAfterPlaybackReachesTheEnd",
+  "WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded",
   "WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart",
   "WptReplay.PlayingAgainAfterTheEndReachesTheEndAgain",
-]
-deviations = [
-  "WptLoopFromEnded.DISABLED_SettingLoopAfterTheEndClearsEnded: ended stays true after loop is set (#411)",
 ]
 
 [[row]]
@@ -173,6 +171,7 @@ stability = "stable"
 tests = [
   "PlayerTest.FlagsAndHintsRoundTrip",
   "WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart",
+  "WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded",
   "WptAudioLoopSeekToEos.SeekingToTheEndOfALoopingElementKeepsItPlaying",
 ]
 
