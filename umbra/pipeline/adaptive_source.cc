@@ -880,7 +880,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return absl::InvalidArgumentError(
           "presentation update changed the protocol");
     }
-    if (pending_seek_.has_value() || updating_presentation_ ||
+    if (pending_seek_.has_value() || performing_seek_depth_ != 0 ||
+        updating_presentation_ ||
         pending_presentation_.has_value()) {
       return QueuePresentationUpdate(std::move(update));
     }
@@ -1422,6 +1423,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void PerformSeek(penumbra::SeekTicket ticket,
                    penumbra::MediaTime decode_position, uint64_t epoch,
                    const std::array<std::optional<size_t>, 2>& grants) {
+    ++performing_seek_depth_;
+    PerformSeekImpl(ticket, decode_position, epoch, grants);
+    --performing_seek_depth_;
+  }
+
+  void PerformSeekImpl(penumbra::SeekTicket ticket,
+                       penumbra::MediaTime decode_position, uint64_t epoch,
+                       const std::array<std::optional<size_t>, 2>& grants) {
     if (closed_ || fetcher_ == nullptr || seek_epoch_ != epoch) {
       return;
     }
@@ -2408,6 +2417,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   penumbra::SeekTicket ticket_ = 1;
   uint64_t fetch_generation_floor_ = 0;
   uint64_t seek_epoch_ = 0;
+  size_t performing_seek_depth_ = 0;
   size_t demux_step_depth_ = 0;
   std::optional<PendingSeek> pending_seek_;
   std::optional<PresentationUpdate> pending_presentation_;

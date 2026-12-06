@@ -510,7 +510,8 @@ TEST(AdaptiveSourceTest, RejectedAudioClosesSourceDuringDemux) {
   runner->PostTask([&] {
     machine = std::make_unique<PlaybackStateMachine>(
         port, control, PlaybackStateMachine::Config{});
-    machine->Load(std::move(*created));
+    machine->Load(
+        [&]() -> std::unique_ptr<SampleSource> { return std::move(*created); });
   });
   environment.RunUntilIdle();
   transport->Pump();
@@ -1012,7 +1013,7 @@ void RunDashCachedInitialisationSeek(int reentrant_mode) {
     period.switching_sets.front() = manifest::Freeze(std::move(set));
     presentation.periods[i] = manifest::Freeze(std::move(period));
   }
-  if (reentrant_mode >= 7) {
+  if (reentrant_mode == 7 || reentrant_mode == 8) {
     presentation.type = manifest::PresentationType::kDynamic;
     presentation.duration = penumbra::TimeDelta::Unknown();
     manifest::LiveInfo live;
@@ -1094,6 +1095,26 @@ void RunDashCachedInitialisationSeek(int reentrant_mode) {
     ASSERT_TRUE(pts.has_value());
     EXPECT_EQ(*pts, *first_pts + penumbra::TimeDelta::FromSeconds(seconds));
     EXPECT_EQ(transport->primary->Requests().size(), 1U);
+  }
+  if (reentrant_mode == 9) {
+    const auto refreshed = ExtendedSecondPeriod(*model);
+    bool invoked = false;
+    sink->on_open = [&] {
+      if (!invoked) {
+        invoked = true;
+        EXPECT_TRUE(source->UpdatePresentation(refreshed).ok());
+      }
+    };
+    runner->PostTask(
+        [&] { source->Seek(5, penumbra::MediaTime::FromSeconds(4)); });
+    environment.RunUntilIdle();
+    ASSERT_TRUE(invoked);
+    runner->PostTask(
+        [&] { EXPECT_TRUE(source->UpdatePresentation(refreshed).ok()); });
+    environment.RunUntilIdle();
+    EXPECT_FALSE(sink->error.has_value());
+    source->Close();
+    return;
   }
   if (reentrant_mode >= 6) {
     VerifySupersededPresentationUpdate(*source, sink, transport, environment,
@@ -1202,6 +1223,10 @@ TEST(AdaptiveSourceTest, LiveUpdateSupersededBySynchronousSeekIsRetained) {
 
 TEST(AdaptiveSourceTest, SupersededLiveUpdateKeepsNewestPendingSnapshot) {
   RunDashCachedInitialisationSeek(8);
+}
+
+TEST(AdaptiveSourceTest, CachedInitSeekRetainsReentrantPresentationUpdate) {
+  RunDashCachedInitialisationSeek(9);
 }
 
 void ScriptRefreshMedia(RefreshTransport& transport) {
