@@ -267,8 +267,10 @@ TEST(SniffTest, PartialHlsAfterWhitespaceGrowsOrStopsAtTheLimit) {
   ASSERT_EQ(result.outcome, SniffOutcome::kNeedMoreBytes);
   EXPECT_GT(result.wanted_bytes, prefix.size());
   EXPECT_LE(result.wanted_bytes, kMaxSniffBytes);
+  EXPECT_EQ(Sniff(prefix, true).outcome, SniffOutcome::kUndecided);
   const auto capped = Bytes(std::string(kMaxSniffBytes - 4, ' ') + "#EXT");
   EXPECT_EQ(Sniff(capped, false).outcome, SniffOutcome::kUndecided);
+  EXPECT_EQ(Sniff(capped, true).outcome, SniffOutcome::kUndecided);
 }
 
 TEST(SniffTest, TextThatIsNotXmlOrHlsIsLeftToTieBreakers) {
