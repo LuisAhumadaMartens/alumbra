@@ -740,6 +740,64 @@ TEST(HlsParserTest, MergesRepeatedDateRangeTagsWithinAPlaylist) {
   EXPECT_EQ(strict->ad_breaks.size(), 1U);
 }
 
+TEST(HlsParserTest, StrictClasslessDateRangesSurviveRefresh) {
+  HlsParserOptions options;
+  options.strict = true;
+  constexpr std::string_view first_playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=\"marker\",START-DATE=\"2024-01-01T00:00:01Z\","
+      "X-VALUE=\"one\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n";
+  constexpr std::string_view update_playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=\"marker\",START-DATE=\"2024-01-01T00:00:01Z\","
+      "END-DATE=\"2024-01-01T00:00:03Z\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n";
+  const auto first = ParseHlsPlaylist(first_playlist, options);
+  ASSERT_TRUE(first.ok()) << first.status();
+  EXPECT_TRUE(first->ad_breaks.empty());
+  const auto base = RefreshPresentation(nullptr, *first);
+  ASSERT_TRUE(base.ok()) << base.status();
+  const auto update = ParseHlsPlaylist(update_playlist, options);
+  ASSERT_TRUE(update.ok()) << update.status();
+  const auto merged = RefreshPresentation(*base, *update);
+  ASSERT_TRUE(merged.ok()) << merged.status();
+  ASSERT_EQ((*merged)->hls->date_ranges.size(), 1U);
+  EXPECT_EQ((*merged)->hls->date_ranges[0].attributes.at("X-VALUE"), "one");
+  EXPECT_EQ((*merged)->hls->date_ranges[0].attributes.at("END-DATE"),
+            "2024-01-01T00:00:03Z");
+  EXPECT_TRUE((*merged)->ad_breaks.empty());
+}
+
+TEST(HlsParserTest, StrictEndOnNextRequiresClassAndExcludesEndAndDuration) {
+  HlsParserOptions options;
+  options.strict = true;
+  const std::string prefix =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=\"marker\",START-DATE=\"2024-01-01T00:00:01Z\",";
+  const std::string suffix =
+      "\n#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n";
+  constexpr std::string_view end_date =
+      "CLASS=\"example\",END-ON-NEXT=YES,"
+      "END-DATE=\"2024-01-01T00:00:02Z\"";
+  const auto parse = [&](std::string_view attributes) {
+    std::string playlist = prefix;
+    playlist.append(attributes);
+    playlist.append(suffix);
+    return ParseHlsPlaylist(playlist, options);
+  };
+  for (const std::string_view attributes : std::array<std::string_view, 5>{
+           "END-ON-NEXT=YES", "END-ON-NEXT=NO",
+           "CLASS=\"example\",END-ON-NEXT=NO",
+           "CLASS=\"example\",END-ON-NEXT=YES,DURATION=1", end_date}) {
+    EXPECT_FALSE(parse(attributes).ok()) << attributes;
+  }
+  EXPECT_TRUE(parse("CLASS=\"example\",END-ON-NEXT=YES").ok());
+}
+
 TEST(HlsParserTest, RepeatedDateRangeConflictFollowsStrictMode) {
   constexpr std::string_view playlist =
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
