@@ -310,7 +310,7 @@ class RoutedSource final : public pipeline::SampleSource {
     }
 
     void OnMetadataStream(const demux::MetadataStreamInfo& stream) override {
-      if (stream.kind != demux::MetadataKind::kCaptions ||
+      if (closed_ || stream.kind != demux::MetadataKind::kCaptions ||
           text_tracks_ == nullptr) {
         return;
       }
@@ -323,57 +323,64 @@ class RoutedSource final : public pipeline::SampleSource {
 
     void OnTimedMetadata(demux::TimedMetadataItem item) override {
       const auto source_track = caption_streams_.find(item.stream_id);
-      if (source_track == caption_streams_.end() || text_tracks_ == nullptr) {
+      if (closed_ || source_track == caption_streams_.end() ||
+          text_tracks_ == nullptr) {
         return;
       }
       const auto decoder = caption_decoders_.find(source_track->second);
       if (decoder == caption_decoders_.end()) {
         return;
       }
+      const double time = TimestampSeconds(item.time);
+      const uint64_t generation = caption_generation_;
       const std::vector<text::CaptionSnapshot> snapshots =
-          decoder->second->Push(item.payload.span(),
-                                TimestampSeconds(item.time));
+          decoder->second->Push(item.payload.span(), time);
       for (const text::CaptionSnapshot& snapshot : snapshots) {
-        auto track = caption_tracks_.find(std::make_tuple(
-            source_track->second, snapshot.digital, snapshot.service));
-        if (track == caption_tracks_.end()) {
-          const auto language = source_languages_.find(source_track->second);
-          const std::string language_value =
-              language == source_languages_.end() ? "" : language->second;
-          const std::string label =
-              snapshot.digital ? "SERVICE" + std::to_string(snapshot.service)
-                               : "CC" + std::to_string(snapshot.service);
-          std::shared_ptr<TextTrack> created;
-          const auto service_track = caption_service_tracks_.find(
-              std::make_pair(snapshot.digital, snapshot.service));
-          if (service_track != caption_service_tracks_.end()) {
-            created = service_track->second.lock();
-          }
-          if (created == nullptr) {
-            created = std::make_shared<TextTrack>(
-                TextTrackKind::kCaptions, label, language_value,
-                text_options_.cue_memory_budget_bytes);
-            text_tracks_->Add(created);
-          }
-          track =
-              caption_tracks_
-                  .emplace(std::make_tuple(source_track->second,
-                                           snapshot.digital, snapshot.service),
-                           std::move(created))
-                  .first;
+        if (!ApplyCaptionSnapshot(source_track->second, snapshot, generation)) {
+          return;
         }
-        TextCue cue;
-        cue.start_time = snapshot.time;
-        cue.end_time = item.duration.value == 0
-                           ? snapshot.time + 2.0
-                           : snapshot.time + TimestampSeconds(item.duration);
-        cue.line = snapshot.row;
-        cue.position = snapshot.column;
-        StyledTextRun run;
-        run.text = snapshot.text;
-        cue.runs.push_back(std::move(run));
-        track->second->AddCue(std::move(cue));
       }
+    }
+
+    bool ApplyCaptionSnapshot(uint32_t source_track,
+                              const text::CaptionSnapshot& snapshot,
+                              uint64_t generation) {
+      if (closed_ || generation != caption_generation_) {
+        return false;
+      }
+      const auto key =
+          std::make_tuple(source_track, snapshot.digital, snapshot.service);
+      auto track = caption_tracks_.find(key);
+      if (track == caption_tracks_.end()) {
+        const auto language = source_languages_.find(source_track);
+        const std::string language_value =
+            language == source_languages_.end() ? "" : language->second;
+        const std::string label =
+            snapshot.digital ? "SERVICE" + std::to_string(snapshot.service)
+                             : "CC" + std::to_string(snapshot.service);
+        std::shared_ptr<TextTrack> created;
+        const auto service_track = caption_service_tracks_.find(
+            std::make_pair(snapshot.digital, snapshot.service));
+        if (service_track != caption_service_tracks_.end()) {
+          created = service_track->second.lock();
+        }
+        bool add_track = false;
+        if (created == nullptr) {
+          created = std::make_shared<TextTrack>(
+              TextTrackKind::kCaptions, label, language_value,
+              text_options_.cue_memory_budget_bytes);
+          add_track = true;
+        }
+        track = caption_tracks_.emplace(key, std::move(created)).first;
+        if (add_track) {
+          text_tracks_->Add(track->second);
+          if (closed_ || generation != caption_generation_) {
+            return false;
+          }
+        }
+      }
+      caption_timelines_[key].Apply(*track->second, snapshot);
+      return true;
     }
 
     static double TimestampSeconds(const penumbra::Timestamp& timestamp) {
@@ -1164,10 +1171,31 @@ class RoutedSource final : public pipeline::SampleSource {
     }
 
     void Seek(penumbra::SeekTicket ticket,
-              penumbra::MediaTime decode_position) const {
+              penumbra::MediaTime decode_position) {
+      if (closed_) {
+        return;
+      }
+      const auto keep_alive = shared_from_this();
+      const uint64_t generation = ResetCaptions();
+      if (closed_ || generation != caption_generation_) {
+        return;
+      }
       if (active_ != nullptr) {
         active_->Seek(ticket, decode_position);
       }
+    }
+
+    uint64_t ResetCaptions() {
+      const uint64_t generation = ++caption_generation_;
+      auto timelines = std::exchange(caption_timelines_, {});
+      for (auto& [track_id, decoder] : caption_decoders_) {
+        static_cast<void>(track_id);
+        decoder->Reset();
+      }
+      for (auto& [key, timeline] : timelines) {
+        timeline.Reset(*caption_tracks_.at(key));
+      }
+      return generation;
     }
 
     void Fail(const absl::Status& status) {
@@ -1181,7 +1209,9 @@ class RoutedSource final : public pipeline::SampleSource {
       if (closed_) {
         return;
       }
+      const auto keep_alive = shared_from_this();
       closed_ = true;
+      static_cast<void>(ResetCaptions());
       if (open_request_ != nullptr) {
         open_request_->Cancel();
         open_request_.reset();
@@ -1234,6 +1264,9 @@ class RoutedSource final : public pipeline::SampleSource {
     std::map<uint32_t, std::unique_ptr<text::CeaDecoder>> caption_decoders_;
     std::map<std::tuple<uint32_t, bool, uint8_t>, std::shared_ptr<TextTrack>>
         caption_tracks_;
+    std::map<std::tuple<uint32_t, bool, uint8_t>, CaptionCueTimeline>
+        caption_timelines_;
+    uint64_t caption_generation_ = 0;
     std::map<std::pair<bool, uint8_t>, std::weak_ptr<TextTrack>>
         caption_service_tracks_;
     source::SourceType manifest_type_ = source::SourceType::kHls;
