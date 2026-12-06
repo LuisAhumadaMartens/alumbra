@@ -7,9 +7,11 @@ manifest URL, the port's HTTP transport and the task runner.
 
 The source selects the first video switching set in the first available
 period. For audio it applies the player's configured preferred-language list
-using RFC 4647 basic filtering and truncation. For a single HLS audio group,
-it then prefers the default over an autoselect rendition. Otherwise it takes
-the first default, autoselect or main role, or the first playable set.
+using RFC 4647 basic filtering and truncation. When the initial HLS video
+specifies an audio group, only renditions in that group are candidates. For
+that group, or a single HLS audio group, it then prefers the default over an
+autoselect rendition. Otherwise it takes the first default, autoselect or main
+role, or the first playable set.
 An enabled audio-description preference selects a description role in the
 selected language, including when the manifest default is used. It passes the
 selected tracks to `SegmentFetcher`, which resolves
@@ -39,6 +41,9 @@ tracks whose nonempty allowed-audio list excludes the current audio switching
 set. These checks do not distinguish renditions from different groups within
 the same switching set, nor reconcile audio when video changes automatically.
 Empty lists are not restricted by these checks.
+For a muxed-only HLS audio group, the source does not select an unrelated
+audio rendition; playback of the muxed audio remains unsupported. Changing
+video between muxed-only and external-audio groups does not reconcile audio.
 Audio recovery uses the first track with the selected ID and does not add other
 same-ID period tracks as alternatives; lookup itself is not period-scoped. It
 does not switch to a corresponding rendition in another audio group because
@@ -73,7 +78,8 @@ or at the nearest boundary when requested.
 For DASH, a seek selects tracks from the destination period, preferring the
 selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
-role is unavailable; language tags are compared case-insensitively in both
+role is unavailable, with the previous adaptation set ID breaking ties among
+same-language sets. Language tags are compared case-insensitively in both
 cases. Otherwise the first available set is used. Track lookup
 and refresh remain scoped to the owning period even when representation
 identifiers are reused. Seeking to a gap fails; a missing previously published

@@ -529,10 +529,15 @@ class RoutedSource final : public pipeline::SampleSource {
           });
     }
 
-    void SelectInitialAudioTrack(
-        const std::vector<std::shared_ptr<const manifest::SwitchingSet>>&
-            audio_sets,
-        bool prefer_hls_default) {
+    struct AudioCandidate {
+      std::shared_ptr<const manifest::SwitchingSet> set;
+      std::shared_ptr<const manifest::Track> track;
+      bool is_default;
+      bool autoselect;
+    };
+
+    void SelectInitialAudioTrack(const std::vector<AudioCandidate>& audio_sets,
+                                 bool prefer_hls_default) {
       if (audio_sets.empty()) {
         return;
       }
@@ -540,11 +545,12 @@ class RoutedSource final : public pipeline::SampleSource {
       std::vector<std::uint8_t> descriptions;
       languages.reserve(audio_sets.size());
       descriptions.reserve(audio_sets.size());
-      for (const auto& set : audio_sets) {
-        languages.push_back(set->language);
+      for (const auto& candidate : audio_sets) {
+        languages.push_back(candidate.set->language);
         descriptions.push_back(
-            std::ranges::find(set->roles, manifest::Role::kDescription) !=
-                    set->roles.end()
+            std::ranges::find(candidate.set->roles,
+                              manifest::Role::kDescription) !=
+                    candidate.set->roles.end()
                 ? 1
                 : 0);
       }
@@ -554,14 +560,17 @@ class RoutedSource final : public pipeline::SampleSource {
         auto preferred = audio_sets.end();
         if (prefer_hls_default) {
           preferred = std::ranges::find_if(
-              audio_sets, [](const auto& set) { return set->is_default; });
+              audio_sets,
+              [](const auto& candidate) { return candidate.is_default; });
         }
         if (preferred == audio_sets.end()) {
-          preferred = std::ranges::find_if(audio_sets, [](const auto& set) {
-            return set->is_default || set->autoselect ||
-                   std::ranges::find(set->roles, manifest::Role::kMain) !=
-                       set->roles.end();
-          });
+          preferred =
+              std::ranges::find_if(audio_sets, [](const auto& candidate) {
+                return candidate.is_default || candidate.autoselect ||
+                       std::ranges::find(candidate.set->roles,
+                                         manifest::Role::kMain) !=
+                           candidate.set->roles.end();
+              });
         }
         index = preferred == audio_sets.end()
                     ? 0
@@ -570,7 +579,89 @@ class RoutedSource final : public pipeline::SampleSource {
           index = PreferDescriptionForLanguage(*index, languages, descriptions);
         }
       }
-      initial_audio_track_ = audio_sets[*index]->tracks.front()->id;
+      initial_audio_track_ = audio_sets[*index].track->id;
+    }
+
+    static const manifest::Track* InitialVideoTrack(
+        const manifest::Presentation& presentation) {
+      for (const auto& period : presentation.periods) {
+        for (const auto& set : period->switching_sets) {
+          if (set->type == penumbra::StreamType::kVideo &&
+              !set->tracks.empty()) {
+            return set->tracks.front().get();
+          }
+        }
+      }
+      return nullptr;
+    }
+
+    static std::optional<std::string> ActiveAudioGroup(
+        const manifest::Presentation& presentation,
+        const manifest::Track* video) {
+      if (presentation.protocol != manifest::Protocol::kHls ||
+          video == nullptr) {
+        return std::nullopt;
+      }
+      const auto* extension =
+          std::get_if<manifest::HlsTrackExtension>(&video->extension);
+      return extension == nullptr ? std::nullopt : extension->audio_group;
+    }
+
+    static bool HasSingleAudioGroup(
+        const manifest::Presentation& presentation) {
+      if (!presentation.hls.has_value()) {
+        return false;
+      }
+      std::optional<std::string_view> first_group;
+      for (const auto& rendition : presentation.hls->renditions) {
+        if (rendition.type != manifest::RenditionType::kAudio) {
+          continue;
+        }
+        if (!first_group.has_value()) {
+          first_group = rendition.group_id;
+        } else if (*first_group != rendition.group_id) {
+          return false;
+        }
+      }
+      return first_group.has_value();
+    }
+
+    static bool HasMuxedAudioGroup(
+        const manifest::Presentation& presentation,
+        const std::optional<std::string>& active_group) {
+      if (!active_group.has_value() || !presentation.hls.has_value()) {
+        return false;
+      }
+      bool found = false;
+      for (const auto& rendition : presentation.hls->renditions) {
+        if (rendition.type == manifest::RenditionType::kAudio &&
+            rendition.group_id == *active_group) {
+          found = true;
+          if (rendition.uri.has_value()) {
+            return false;
+          }
+        }
+      }
+      return found;
+    }
+
+    absl::Status ConfigureInitialAudio(
+        const manifest::Presentation& presentation) {
+      const auto* video = InitialVideoTrack(presentation);
+      const auto active_group = ActiveAudioGroup(presentation, video);
+      auto candidates = AudioCandidates(presentation, video, active_group);
+      if (!candidates.ok()) {
+        return candidates.status();
+      }
+      if (active_group.has_value() && candidates->empty() &&
+          !HasMuxedAudioGroup(presentation, active_group)) {
+        return absl::InvalidArgumentError(
+            "initial HLS video audio group has no usable rendition");
+      }
+      SelectInitialAudioTrack(
+          *candidates,
+          active_group.has_value() || HasSingleAudioGroup(presentation));
+      return absl::OkStatus();
     }
 
     void OnManifest(absl::StatusOr<penumbra::SharedBytes> result) {
@@ -601,26 +692,11 @@ class RoutedSource final : public pipeline::SampleSource {
         Fail(presentation.status());
         return;
       }
-      bool single_audio_group = false;
-      if (presentation->hls.has_value()) {
-        std::optional<std::string_view> first_group;
-        bool multiple_groups = false;
-        for (const manifest::HlsRendition& rendition :
-             presentation->hls->renditions) {
-          if (rendition.type != manifest::RenditionType::kAudio) {
-            continue;
-          }
-          if (!first_group.has_value()) {
-            first_group = rendition.group_id;
-          } else if (*first_group != rendition.group_id) {
-            multiple_groups = true;
-            break;
-          }
-        }
-        single_audio_group = first_group.has_value() && !multiple_groups;
+      if (const absl::Status status = ConfigureInitialAudio(*presentation);
+          !status.ok()) {
+        Fail(status);
+        return;
       }
-      SelectInitialAudioTrack(AudioSwitchingSets(*presentation),
-                              single_audio_group);
       pipeline::AdaptiveSourceConfig config;
       AddManifestTextTracks(*presentation);
       config.presentation =
@@ -641,14 +717,109 @@ class RoutedSource final : public pipeline::SampleSource {
       active_->Open(sink_);
     }
 
-    static std::vector<std::shared_ptr<const manifest::SwitchingSet>>
-    AudioSwitchingSets(const manifest::Presentation& presentation) {
-      std::vector<std::shared_ptr<const manifest::SwitchingSet>> sets;
+    static bool MatchesRendition(const manifest::HlsRendition& rendition,
+                                 const manifest::SwitchingSet& set,
+                                 std::string_view group,
+                                 const manifest::HlsTrackExtension* extension) {
+      if (extension == nullptr ||
+          rendition.type != manifest::RenditionType::kAudio ||
+          rendition.group_id != group || rendition.name != set.label ||
+          rendition.language.value_or("") != set.language ||
+          !rendition.uri.has_value() ||
+          rendition.characteristics != extension->characteristics) {
+        return false;
+      }
+      if (!rendition.channels.has_value()) {
+        return extension->channels.empty();
+      }
+      return extension->channels.size() == 1 &&
+             extension->channels.front() == *rendition.channels;
+    }
+
+    static absl::StatusOr<std::optional<AudioCandidate>> HlsAudioCandidate(
+        const manifest::HlsPresentationExtension& hls,
+        const std::shared_ptr<const manifest::SwitchingSet>& set,
+        std::string_view group) {
+      const auto prefix = manifest::HlsRenditionTrackId(
+          {.type = manifest::RenditionType::kAudio,
+           .group_id = std::string(group),
+           .name = set->label,
+           .language = set->language,
+           .characteristics = ""});
+      const auto track = std::ranges::find_if(set->tracks, [&](const auto& t) {
+        return t->id.Value().starts_with(prefix.Value());
+      });
+      if (track == set->tracks.end()) {
+        return std::nullopt;
+      }
+      const auto* extension =
+          std::get_if<manifest::HlsTrackExtension>(&(*track)->extension);
+      const auto matches = [&](const auto& rendition) {
+        return MatchesRendition(rendition, *set, group, extension);
+      };
+      const auto rendition = std::ranges::find_if(hls.renditions, matches);
+      if (rendition == hls.renditions.end()) {
+        return std::nullopt;
+      }
+      const bool ambiguous =
+          std::ranges::any_of(hls.renditions, [&](const auto& value) {
+            return &value != &*rendition && matches(value) &&
+                   (value.is_default != rendition->is_default ||
+                    value.autoselect != rendition->autoselect);
+          });
+      if (ambiguous) {
+        return absl::InvalidArgumentError(
+            "ambiguous HLS audio rendition metadata");
+      }
+      if (!(*track)->segments.Location().has_value() &&
+          !(*track)->segments.is_resolved()) {
+        return std::nullopt;
+      }
+      return AudioCandidate{.set = set,
+                            .track = *track,
+                            .is_default = rendition->is_default,
+                            .autoselect = rendition->autoselect};
+    }
+
+    static absl::StatusOr<std::optional<AudioCandidate>> AudioCandidateForSet(
+        const manifest::Presentation& presentation,
+        const std::shared_ptr<const manifest::SwitchingSet>& set,
+        const manifest::Track* video,
+        const std::optional<std::string>& active_group) {
+      if (set->type != penumbra::StreamType::kAudio || set->tracks.empty()) {
+        return std::nullopt;
+      }
+      if (!active_group.has_value()) {
+        return AudioCandidate{.set = set,
+                              .track = set->tracks.front(),
+                              .is_default = set->is_default,
+                              .autoselect = set->autoselect};
+      }
+      if (!presentation.hls.has_value() ||
+          std::ranges::find(video->allowed_audio, set->id) ==
+              video->allowed_audio.end()) {
+        return std::nullopt;
+      }
+      return HlsAudioCandidate(*presentation.hls, set, *active_group);
+    }
+
+    static absl::StatusOr<std::vector<AudioCandidate>> AudioCandidates(
+        const manifest::Presentation& presentation,
+        const manifest::Track* video,
+        const std::optional<std::string>& active_group) {
+      std::vector<AudioCandidate> sets;
+      if (active_group.has_value() && !presentation.hls.has_value()) {
+        return sets;
+      }
       for (const auto& period : presentation.periods) {
         for (const auto& set : period->switching_sets) {
-          if (set->type == penumbra::StreamType::kAudio &&
-              !set->tracks.empty()) {
-            sets.push_back(set);
+          auto candidate =
+              AudioCandidateForSet(presentation, set, video, active_group);
+          if (!candidate.ok()) {
+            return candidate.status();
+          }
+          if (candidate->has_value()) {
+            sets.push_back(std::move(**candidate));
           }
         }
         if (!sets.empty()) {

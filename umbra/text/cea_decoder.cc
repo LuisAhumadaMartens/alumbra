@@ -507,6 +507,10 @@ class CeaDecoder::Impl {
   bool Process708Command(uint8_t service, uint8_t code,
                          std::span<const uint8_t> data, size_t& offset,
                          double time, std::vector<CaptionSnapshot>& output) {
+    if (code >= 0xA0) {
+      Append708(service, code, time, output);
+      return true;
+    }
     if (code >= 0x20 && code <= 0x7F) {
       Append708(service, code, time, output);
       return true;
@@ -679,11 +683,11 @@ class CeaDecoder::Impl {
                                         std::span<const uint8_t> data,
                                         size_t& offset) {
     size_t skip = 0;
-    if (code >= 0x92 && code <= 0x97) {
-      skip = 3;
-    } else if (code == 0xA0) {
+    if (code == 0x97) {
       skip = 4;
-    } else if (code == 0x10) {
+    } else if (code == 0x92 || (code >= 0x19 && code <= 0x1F)) {
+      skip = 2;
+    } else if (code == 0x8D || (code >= 0x11 && code <= 0x17)) {
       skip = 1;
     }
     return Skip708Bytes(data, offset, skip);
