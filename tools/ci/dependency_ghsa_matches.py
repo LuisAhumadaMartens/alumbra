@@ -184,15 +184,25 @@ def inventory_tool_targets(inventory):
         })
         if item.get("source") and item["source"] != entry["source"]:
             entry["source"] = sorted({entry["source"], item["source"]})
-    for item in inventory.get("tools", []):
-        if item.get("name") == "EMSDK":
-            unsupported.append({
-                "name": "Emscripten SDK",
-                "version": item.get("version"),
-                "status": "unsupported-ecosystem",
-                "reason": "GitHub Security Vulnerabilities has no C/C++ toolchain ecosystem",
-                "source": item.get("source"),
-            })
+    emsdk_items = [
+        item for item in inventory.get("tools", [])
+        if item.get("name") in ("EMSDK", "emsdk", "EMSDK_MANAGER_COMMIT")
+    ]
+    if emsdk_items:
+        unsupported.append({
+            "name": "Emscripten SDK/toolchain",
+            "version": next(
+                (item.get("version") for item in emsdk_items
+                 if item.get("name") != "EMSDK_MANAGER_COMMIT"),
+                next((item.get("version") for item in emsdk_items), None),
+            ),
+            "status": "unsupported-ecosystem",
+            "reason": (
+                "GitHub Security Vulnerabilities has no ecosystem for the "
+                "Emscripten SDK/toolchain; provenance is reported separately"
+            ),
+            "source": sorted({item.get("source", "") for item in emsdk_items}),
+        })
     return list(found.values()), unsupported
 
 
@@ -494,8 +504,17 @@ def main():
         inventory = json.loads(args.inventory.read_text(encoding="utf-8"))
         report = scan_inventory(inventory)
         if not args.no_emsdk:
-            report["emsdk"] = emsdk_provenance(
+            provenance = emsdk_provenance(
                 args.emsdk_version, args.ci_workflow, fetch_url)
+            report["emsdk"] = provenance
+            for item in report["unsupported_tools"]:
+                if item.get("name") == "Emscripten SDK/toolchain":
+                    item["version"] = provenance["version"]
+                    item["manager_commit"] = provenance["manager"]["commit"]
+                    item["source"] = [
+                        provenance["manager"]["source"],
+                        provenance["release"]["source"],
+                    ]
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         for group in ("actions", "tools"):

@@ -146,6 +146,7 @@ class DependencyGhsaMatchesTest(unittest.TestCase):
             {"name": "VALE_VERSION", "version": "3.25.1"},
             {"name": "PNPM_VERSION", "version": "12.16.1"},
             {"name": "EMSDK", "version": "6.0.13"},
+            {"name": "EMSDK_MANAGER_COMMIT", "version": "a" * 40},
         ]}
 
         targets, unsupported = ghsa.inventory_tool_targets(inventory)
@@ -161,6 +162,7 @@ class DependencyGhsaMatchesTest(unittest.TestCase):
         )
         self.assertEqual(unsupported[0]["version"], "6.0.13")
         self.assertEqual(unsupported[0]["status"], "unsupported-ecosystem")
+        self.assertEqual(unsupported[0]["name"], "Emscripten SDK/toolchain")
 
     def test_ghsa_query_aliases_exact_supported_package_coordinates(self):
         query = ghsa.graphql_query([
