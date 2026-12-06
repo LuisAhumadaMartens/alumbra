@@ -7,47 +7,41 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
-#include "fake_network.h"
+#include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
-#include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "player_fixture.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
-#include "umbra/fetch/backoff.h"
-#include "umbra/fetch/fetch_types.h"
-#include "umbra/manifest/presentation.h"
-#include "umbra/manifest/segment_index.h"
-#include "umbra/observability/category.h"
-#include "umbra/observability/log.h"
 #include "umbra/observability/metrics.h"
-#include "umbra/observability/trace.h"
-#include "umbra/pipeline/adaptive_source.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/observability.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player_access.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
+#include "umbra/player/tracks.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -87,6 +81,44 @@ TEST_F(PlayerTest, InitialStateMatchesTheHtmlDefaults) {
   double time = -1.0;
   Do([&] { time = player_->current_time(); });
   EXPECT_EQ(time, 0.0);
+}
+
+TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
+  Create();
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.a:h264"})
+                     .has_value());
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.ignored_entries",
+                          std::vector<std::string>{"old-driver"})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.b"})
+                     .has_value());
+    ASSERT_FALSE(
+        player_->settings()
+            .Set("decode.blocklist.ignored_entries", std::vector<std::string>{})
+            .has_value());
+  });
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.a:h264"}));
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_ignored_entries,
+            (std::vector<std::string>{"old-driver"}));
+
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.b"}));
+  EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
 }
 
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
@@ -350,6 +382,43 @@ TEST_F(PlayerTest, SettingSrcRunsTheLoadAlgorithm) {
   EXPECT_EQ(player_->network_state(), NetworkState::kLoading);
   Do([this] { player_->Load(); });
   EXPECT_EQ(resolved_.size(), 2U);
+}
+
+TEST_F(PlayerTest, ReplacingTheSourceBeforeSelectionResolvesOnlyTheLastUrl) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    player_->set_src("https://example.test/first.mp4");
+    player_->set_src("https://example.test/second.mp4");
+    EXPECT_TRUE(resolved_.empty());
+    EXPECT_EQ(player_->network_state(), NetworkState::kNoSource);
+  });
+  EXPECT_EQ(resolved_,
+            (std::vector<std::string>{"https://example.test/second.mp4"}));
+  EXPECT_TRUE(source_->opened);
+}
+
+TEST_F(PlayerTest, DestroyingThePlayerCancelsPendingSelection) {
+  Create();
+  Do([this] {
+    player_->set_src("https://example.test/media.mp4");
+    player_.reset();
+  });
+  EXPECT_TRUE(resolved_.empty());
+  EXPECT_EQ(notifications_, 0U);
+}
+
+TEST_F(PlayerTest, PlayBeforeSelectionOpensTheSourceWithPreloadNone) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    player_->set_preload(Preload::kNone);
+    player_->set_src("https://example.test/media.mp4");
+    player_->Play([](const PlayResult&) {});
+    EXPECT_FALSE(source_->opened);
+  });
+  EXPECT_TRUE(source_->opened);
+  EXPECT_EQ(player_->network_state(), NetworkState::kLoading);
 }
 
 TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
@@ -721,6 +790,30 @@ TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {
   });
 }
 
+TEST_F(PlayerTest, TlsPostQuantumSettingDefaultsToPreferAndAcceptsEachMode) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  const auto initial = player_->settings().Get("network.tls.post_quantum");
+  ASSERT_TRUE(initial.has_value());
+  ASSERT_TRUE(std::holds_alternative<std::string>(*initial));
+  EXPECT_EQ(std::get<std::string>(*initial), "prefer");
+  for (const std::string mode : {"prefer", "off", "require"}) {
+    EXPECT_FALSE(
+        player_->settings().Set("network.tls.post_quantum", mode).has_value());
+    penumbra::TlsPostQuantumMode expected =
+        penumbra::TlsPostQuantumMode::kRequire;
+    if (mode == "prefer") {
+      expected = penumbra::TlsPostQuantumMode::kPrefer;
+    } else if (mode == "off") {
+      expected = penumbra::TlsPostQuantumMode::kOff;
+    }
+    EXPECT_EQ(port_.Http().GetTlsPostQuantumMode(), expected);
+  }
+  EXPECT_TRUE(player_->settings()
+                  .Set("network.tls.post_quantum", std::string("invalid"))
+                  .has_value());
+}
+
 TEST_F(PlayerTest, EndedIsTrueAfterPlaybackReachesTheEnd) {
   Create();
   SetSrc("https://example.test/a.mp4", 600);
@@ -730,6 +823,29 @@ TEST_F(PlayerTest, EndedIsTrueAfterPlaybackReachesTheEnd) {
   PortState(PlayerState::kPresenting);
   Grant(test::kVideoTrack);
   Grant(test::kAudioTrack);
+  EXPECT_TRUE(player_->ended());
+  EXPECT_TRUE(player_->paused());
+}
+
+TEST_F(PlayerTest, EndedFollowsLoopAfterPlaybackReachesTheEnd) {
+  Create();
+  SetSrc("https://example.test/a.mp4", 600);
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Grant(test::kVideoTrack);
+  Grant(test::kAudioTrack);
+  ASSERT_TRUE(player_->ended());
+  double time = 0.0;
+  Do([&] {
+    player_->set_loop(true);
+    time = player_->current_time();
+  });
+  EXPECT_FALSE(player_->ended());
+  EXPECT_TRUE(player_->paused());
+  EXPECT_EQ(time, player_->duration());
+  Do([this] { player_->set_loop(false); });
   EXPECT_TRUE(player_->ended());
   EXPECT_TRUE(player_->paused());
 }
@@ -775,9 +891,14 @@ TEST_F(PlayerTest, PublicCreateBuildsAPlayerThatResolvesSourceProviders) {
   };
   const std::unique_ptr<Player> player = Player::Create(std::move(options));
   ASSERT_NE(player, nullptr);
+  player->set_preload(Preload::kNone);
   player->set_src("https://example.test/a.mp4");
+  EXPECT_EQ(player->network_state(), NetworkState::kNoSource);
+  for (auto& task : std::exchange(posted, {})) {
+    task();
+  }
   EXPECT_FALSE(player->error().has_value());
-  EXPECT_EQ(player->network_state(), NetworkState::kLoading);
+  EXPECT_EQ(player->network_state(), NetworkState::kIdle);
   EXPECT_EQ(player->CanPlayType("video/mp4"), CanPlayTypeResult::kMaybe);
 }
 
@@ -803,7 +924,7 @@ TEST_F(PlayerTest, PublicCreateAppliesLogLevelAndTraceCategories) {
                         std::vector<std::string>{"player"})
                    .has_value());
   while (!posted.empty()) {
-    std::function<void()> task = std::move(posted.front());
+    const std::function<void()> task = std::move(posted.front());
     posted.erase(posted.begin());
     task();
   }
@@ -828,7 +949,7 @@ TEST_F(PlayerTest, ObservabilitySinksArePerPlayer) {
       Player::Create(std::move(first_options));
   ASSERT_NE(first, nullptr);
   PlayerOptions second_options;
-  second_options.post_task = [](std::function<void()>,
+  second_options.post_task = [](const std::function<void()>&,
                                 std::chrono::microseconds) {};
   const std::unique_ptr<Player> second =
       Player::Create(std::move(second_options));
