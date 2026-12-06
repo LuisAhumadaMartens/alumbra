@@ -601,7 +601,16 @@ class DesktopPort final : public Port,
       return absl::FailedPreconditionError(
           "create a control task runner before creating a player");
     }
-    config.decoder = options_.decoder_settings;
+    DecoderSettings decoder = options_.decoder_settings;
+    decoder.blocklist_extra_decoders.insert(
+        decoder.blocklist_extra_decoders.end(),
+        config.decoder.blocklist_extra_decoders.begin(),
+        config.decoder.blocklist_extra_decoders.end());
+    decoder.blocklist_ignored_entries.insert(
+        decoder.blocklist_ignored_entries.end(),
+        config.decoder.blocklist_ignored_entries.begin(),
+        config.decoder.blocklist_ignored_entries.end());
+    config.decoder = std::move(decoder);
     auto player = CreateReferencePlayer(std::move(config), std::move(callbacks),
                                         *this, control_runner_);
     if (!player.ok()) {
