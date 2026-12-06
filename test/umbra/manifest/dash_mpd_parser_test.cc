@@ -58,6 +58,24 @@ TEST(DashMpdParserTest, ParsesFfmpegStaticManifest) {
   EXPECT_EQ(audio->InitSections()[0].uri, "init-stream1.m4s");
 }
 
+TEST(DashMpdParserTest, SplitsCommaSeparatedProfiles) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S' "
+      "profiles=' urn:mpeg:dash:profile:isoff-live:2011, "
+      "urn:dvb:dash:profile:dvb-dash:2014 , ,third '>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_TRUE(result->dash_extension.has_value());
+  EXPECT_EQ(result->dash_extension->profiles,
+            (std::vector<std::string>{"urn:mpeg:dash:profile:isoff-live:2011",
+                                      "urn:dvb:dash:profile:dvb-dash:2014",
+                                      "third"}));
+}
+
 TEST(DashMpdParserTest, RetainsUnresolvedParentsInRelativeBaseUrls) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT2S'>"
@@ -275,6 +293,73 @@ TEST(DashMpdParserTest, RejectsInvalidInitializationTemplates) {
             "duration='1' initialization='") +
         value + "'/></Representation></AdaptationSet></Period></MPD>";
     EXPECT_FALSE(ParseDashMpd(xml).ok()) << value;
+  }
+}
+
+TEST(DashMpdParserTest, RetainsInheritedInitializationRangesForIndexes) {
+  for (const std::string_view kind : {"SegmentTemplate", "SegmentList"}) {
+    for (const bool with_source : {false, true}) {
+      SCOPED_TRACE(kind);
+      SCOPED_TRACE(with_source);
+      const std::string segment =
+          kind == "SegmentTemplate"
+              ? "<SegmentTemplate media='media-$Number$.m4s' duration='1'>"
+              : "<SegmentList duration='1'><SegmentURL media='media.m4s'/>";
+      const std::string xml =
+          "<MPD type='static' mediaPresentationDuration='PT1S'>"
+          "<BaseURL>https://cdn.example/path/video.mp4</BaseURL><Period>"
+          "<AdaptationSet id='a' mimeType='video/mp4'>" +
+          segment +
+          (with_source ? "<Initialization sourceURL='init.mp4' range='5-9'/>"
+                       : "<Initialization range='5-9'/>") +
+          "</" + std::string(kind) +
+          "><Representation id='r' bandwidth='100'/></AdaptationSet>"
+          "</Period></MPD>";
+      const auto parsed = ParseDashMpd(xml);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      const SegmentIndex* index =
+          parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+      ASSERT_NE(index, nullptr);
+      ASSERT_EQ(index->InitSections().size(), 1U);
+      const auto& init = index->InitSections()[0];
+      EXPECT_EQ(init.uri, with_source ? "https://cdn.example/path/init.mp4"
+                                      : "https://cdn.example/path/video.mp4");
+      ASSERT_TRUE(init.byte_range.has_value());
+      EXPECT_EQ(init.byte_range->offset, 5);
+      EXPECT_EQ(init.byte_range->length, 5);
+      ASSERT_EQ(index->size(), 1U);
+      ASSERT_TRUE(index->At(0).init_index.has_value());
+      EXPECT_EQ(*index->At(0).init_index, 0U);
+    }
+  }
+}
+
+TEST(DashMpdParserTest, RejectsInvalidInitializationRangesWithoutSourceUrl) {
+  for (const std::string_view kind :
+       {"SegmentTemplate", "SegmentList", "SegmentBase"}) {
+    SCOPED_TRACE(kind);
+    std::string attributes;
+    if (kind == "SegmentTemplate") {
+      attributes = " media='media-$Number$.m4s' duration='1'";
+    } else if (kind == "SegmentList") {
+      attributes = " duration='1'";
+    }
+    std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'><Period>"
+        "<AdaptationSet id='a' mimeType='video/mp4'><Representation id='r' "
+        "bandwidth='100'><";
+    xml += kind;
+    xml += attributes;
+    xml += "><Initialization range='9-5'/>";
+    if (kind == "SegmentList") {
+      xml += "<SegmentURL media='media.m4s'/>";
+    }
+    xml += "</";
+    xml += kind;
+    xml += "></Representation></AdaptationSet></Period></MPD>";
+    const auto parsed = ParseDashMpd(xml);
+    ASSERT_FALSE(parsed.ok());
+    EXPECT_EQ(parsed.status().code(), absl::StatusCode::kInvalidArgument);
   }
 }
 
@@ -499,6 +584,52 @@ TEST(DashMpdParserTest, ParsesAStaticPresentation) {
   ASSERT_EQ(parsed->periods[0]->switching_sets[0]->tracks.size(), 1U);
   EXPECT_EQ(parsed->periods[0]->switching_sets[0]->tracks[0]->bandwidth_bps,
             1000);
+}
+
+TEST(DashMpdParserTest, ReadsDolbyVisionFromInheritedAndOverriddenCodecs) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT4S'><Period "
+      "duration='PT4S'><AdaptationSet id='v' mimeType='video/mp4' "
+      "codecs='dvh1.08.04'><SegmentTemplate media='$Number$.m4s' "
+      "duration='2'/><Representation id='inherited' bandwidth='1000'/>"
+      "<Representation id='ordinary' bandwidth='900' codecs='avc1.64001f'/>"
+      "<Representation id='override' bandwidth='800' codecs='dvh1.08.04'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& tracks = parsed->periods.front()->switching_sets.front()->tracks;
+  ASSERT_EQ(tracks.size(), 3U);
+  for (const std::size_t index : {0U, 2U}) {
+    const auto& format = std::get<VideoTrackFormat>(tracks[index]->format);
+    ASSERT_TRUE(format.dolby_vision.has_value());
+    EXPECT_EQ(format.dolby_vision->profile, 8);
+    EXPECT_EQ(format.dolby_vision->level, 4);
+    EXPECT_EQ(format.dolby_vision->base_layer_compatibility_id, 0);
+  }
+  EXPECT_FALSE(
+      std::get<VideoTrackFormat>(tracks[1]->format).dolby_vision.has_value());
+}
+
+TEST(DashMpdParserTest, RetainsTextCodecsWhenReadingMetadataBeforeFormat) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT4S'><Period "
+      "duration='PT4S'><AdaptationSet id='t' mimeType='text/mp4' "
+      "codecs='wvtt'><SegmentTemplate media='$Number$.m4s' duration='2'/>"
+      "<Representation id='inherited' bandwidth='1000'/>"
+      "<Representation id='override' bandwidth='900' codecs='stpp'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& tracks = parsed->periods.front()->switching_sets.front()->tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  for (const auto& track : tracks) {
+    EXPECT_TRUE(std::holds_alternative<TextTrackFormat>(track->format));
+    EXPECT_TRUE(track->codecs.empty());
+  }
+  EXPECT_EQ(std::get<DashTrackExtension>(tracks[0]->extension).text_codec,
+            "wvtt");
+  EXPECT_EQ(std::get<DashTrackExtension>(tracks[1]->extension).text_codec,
+            "stpp");
 }
 
 TEST(DashMpdParserTest, ReadsCicpPropertiesWithRepresentationPrecedence) {
@@ -1297,6 +1428,38 @@ TEST(DashMpdParserTest, MatchesTemplateTimelineExpectedModelGolden) {
 
 TEST(DashMpdParserTest, MatchesSegmentListAndSidxExpectedModelGolden) {
   ExpectGolden("list-and-sidx");
+}
+
+TEST(DashMpdParserTest, SegmentListReferencesItsInitialisation) {
+  for (const bool with_init : {false, true}) {
+    SCOPED_TRACE(with_init);
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT2S'>"
+        "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentList duration='1'>" +
+        std::string(with_init ? "<Initialization sourceURL='init.mp4'/>" : "") +
+        "<SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/>"
+        "</SegmentList></Representation></AdaptationSet></Period></MPD>";
+    const auto parsed =
+        ParseDashMpd(xml, "https://cdn.example/path/manifest.mpd");
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const SegmentIndex* index = parsed->periods.at(0)
+                                    ->switching_sets.at(0)
+                                    ->tracks.at(0)
+                                    ->segments.Index();
+    ASSERT_NE(index, nullptr);
+    ASSERT_EQ(index->size(), 2U);
+    ASSERT_EQ(index->InitSections().size(), with_init ? 1U : 0U);
+    for (std::size_t i = 0; i < index->size(); ++i) {
+      if (with_init) {
+        ASSERT_TRUE(index->At(i).init_index.has_value());
+        EXPECT_EQ(index->InitSections().at(*index->At(i).init_index).uri,
+                  "init.mp4");
+      } else {
+        EXPECT_FALSE(index->At(i).init_index.has_value());
+      }
+    }
+  }
 }
 
 TEST(DashMpdParserTest, MatchesLiveEventsAndProtectionExpectedModelGolden) {

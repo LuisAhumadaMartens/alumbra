@@ -222,18 +222,18 @@ TEST_P(StreamProviderConformance, ByteStreamDeliversFixtureInOrder) {
   }
 }
 
-TEST_P(StreamProviderConformance, ByteStreamHonoursRanges) {
-  LUX_PORT_REQUIRE(Capability::kByteStreamRangeFixture);
+TEST_P(StreamProviderConformance, ByteStreamPauseAndResumePreserveDelivery) {
+  LUX_PORT_REQUIRE(Capability::kByteStreamFixture);
+  LUX_PORT_REQUIRE(Capability::kByteStreamStep);
   absl::StatusOr<ByteStreamFixture> fixture;
   umbra::source::SchemeRegistry registry;
   absl::Status registration;
   Run([&] {
-    fixture = Harness().LoadByteStreamRangeFixture();
+    fixture = Harness().LoadByteStreamFixture();
     registration = registry.RegisterFrom(Harness().UnderTest());
   });
   ASSERT_TRUE(fixture.ok()) << fixture.status();
-  ASSERT_GE(fixture->bytes.size(), 4U);
-  ASSERT_TRUE(fixture->seekable);
+  ASSERT_FALSE(fixture->bytes.empty());
   ASSERT_TRUE(registration.ok()) << registration;
   const size_t colon = fixture->url.find(':');
   ASSERT_NE(colon, std::string::npos);
@@ -242,6 +242,110 @@ TEST_P(StreamProviderConformance, ByteStreamHonoursRanges) {
   ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
   ASSERT_NE(entry->byte_stream, nullptr);
 
+  auto recorder = std::make_shared<ByteRecorder>();
+  absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+  Run([&] {
+    ByteStreamRequest request;
+    request.url = fixture->url;
+    stream = entry->byte_stream->Open(std::move(request), recorder);
+  });
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_NE(*stream, nullptr);
+  ASSERT_EQ(Harness().StepByteStream(1), 1U);
+  ASSERT_EQ(recorder->Snapshot().events,
+            std::vector<ByteEvent>{ByteEvent::kOpen});
+  absl::Status status;
+  Run([&] { status = (*stream)->Pause(); });
+  ASSERT_TRUE(status.ok()) << status;
+  EXPECT_EQ(Harness().StepByteStream(10), 0U);
+  EXPECT_EQ(recorder->Snapshot().events.size(), 1U);
+  Run([&] { status = (*stream)->Resume(); });
+  ASSERT_TRUE(status.ok()) << status;
+  ASSERT_TRUE(WaitForByteTerminal(*recorder, Harness(), true));
+  const ByteRecord record = recorder->Snapshot();
+  ASSERT_GE(record.events.size(), 3U);
+  EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
+  EXPECT_EQ(record.events.back(), ByteEvent::kEnd);
+  for (size_t i = 1; i + 1 < record.events.size(); ++i) {
+    EXPECT_EQ(record.events[i], ByteEvent::kData);
+  }
+  EXPECT_FALSE(record.error.has_value());
+  EXPECT_EQ(record.bytes, fixture->bytes);
+  EXPECT_EQ(Harness().StepByteStream(std::numeric_limits<size_t>::max()), 0U);
+  Run([&] {
+    EXPECT_EQ((*stream)->Pause().code(), absl::StatusCode::kFailedPrecondition);
+    EXPECT_EQ((*stream)->Resume().code(),
+              absl::StatusCode::kFailedPrecondition);
+    stream->reset();
+  });
+}
+
+TEST_P(StreamProviderConformance, ByteStreamCancelSuppressesPendingDelivery) {
+  LUX_PORT_REQUIRE(Capability::kByteStreamFixture);
+  LUX_PORT_REQUIRE(Capability::kByteStreamStep);
+  absl::StatusOr<ByteStreamFixture> fixture;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    fixture = Harness().LoadByteStreamFixture();
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_FALSE(fixture->bytes.empty());
+  ASSERT_TRUE(registration.ok()) << registration;
+  const size_t colon = fixture->url.find(':');
+  ASSERT_NE(colon, std::string::npos);
+  const auto* entry = registry.Find(fixture->url.substr(0, colon));
+  ASSERT_NE(entry, nullptr);
+  ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
+  ASSERT_NE(entry->byte_stream, nullptr);
+
+  auto recorder = std::make_shared<ByteRecorder>();
+  absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+  Run([&] {
+    ByteStreamRequest request;
+    request.url = fixture->url;
+    stream = entry->byte_stream->Open(std::move(request), recorder);
+  });
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_NE(*stream, nullptr);
+  ASSERT_EQ(Harness().StepByteStream(2), 2U);
+  const ByteRecord before_cancel = recorder->Snapshot();
+  ASSERT_EQ(before_cancel.events,
+            (std::vector<ByteEvent>{ByteEvent::kOpen, ByteEvent::kData}));
+  ASSERT_FALSE(before_cancel.bytes.empty());
+  Run([&] {
+    (*stream)->Cancel();
+    (*stream)->Cancel();
+    EXPECT_EQ((*stream)->Pause().code(), absl::StatusCode::kFailedPrecondition);
+    EXPECT_EQ((*stream)->Resume().code(),
+              absl::StatusCode::kFailedPrecondition);
+  });
+  EXPECT_EQ(Harness().StepByteStream(std::numeric_limits<size_t>::max()), 0U);
+  EXPECT_EQ(recorder->Snapshot().events, before_cancel.events);
+  EXPECT_EQ(recorder->Snapshot().bytes, before_cancel.bytes);
+  Run([&] { stream->reset(); });
+}
+
+TEST_P(StreamProviderConformance, ByteStreamHonoursRanges) {
+  if (!Has(Capability::kByteStreamRangeFixture) &&
+      !Has(Capability::kByteStreamHttpRangeFixture)) {
+    GTEST_SKIP() << "port has no byte stream range fixture";
+  }
+  absl::StatusOr<ByteStreamFixture> file_fixture;
+  absl::StatusOr<ByteStreamFixture> http_fixture;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    if (Has(Capability::kByteStreamRangeFixture)) {
+      file_fixture = Harness().LoadByteStreamRangeFixture();
+    }
+    if (Has(Capability::kByteStreamHttpRangeFixture)) {
+      http_fixture = Harness().LoadByteStreamHttpRangeFixture();
+    }
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(registration.ok()) << registration;
   struct RangeCase {
     const char* name;
     uint64_t offset;
@@ -249,54 +353,74 @@ TEST_P(StreamProviderConformance, ByteStreamHonoursRanges) {
     size_t begin;
     size_t count;
   };
-  const size_t size = fixture->bytes.size();
-  const std::vector<RangeCase> cases = {
-      {"prefix", 0, 2, 0, 2},
-      {"bounded", 1, 3, 1, 3},
-      {"open-ended", 2, std::nullopt, 2, size - 2},
-      {"clipped-at-end", size - 2, 5, size - 2, 2},
-      {"at-end", size, std::nullopt, size, 0},
-      {"past-end", size + 1, 2, size, 0},
-      {"zero-length", 1, 0, 1, 0},
-      {"large-range", 1, std::numeric_limits<uint64_t>::max(), 1, size - 1},
-      {"large-offset", std::numeric_limits<uint64_t>::max(), 2, size, 0},
-  };
-  for (const auto& range : cases) {
-    SCOPED_TRACE(range.name);
-    auto recorder = std::make_shared<ByteRecorder>();
-    absl::StatusOr<std::unique_ptr<ByteStream>> stream;
-    Run([&] {
-      ByteStreamRequest request;
-      request.url = fixture->url;
-      request.offset = range.offset;
-      request.length = range.length;
-      stream = entry->byte_stream->Open(std::move(request), recorder);
-    });
-    ASSERT_TRUE(stream.ok()) << stream.status();
-    ASSERT_NE(*stream, nullptr);
-    const bool ended = WaitForByteTerminal(*recorder, Harness(),
-                                           Has(Capability::kByteStreamStep));
-    Harness().StepByteStream(10);
-    Run([&] { stream->reset(); });
-    ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
-    const ByteRecord record = recorder->Snapshot();
-    ASSERT_GE(record.events.size(), 2U);
-    EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
-    EXPECT_EQ(record.events.back(), ByteEvent::kEnd);
-    for (size_t i = 1; i + 1 < record.events.size(); ++i) {
-      EXPECT_EQ(record.events[i], ByteEvent::kData);
-    }
-    ASSERT_TRUE(record.info.has_value());
-    EXPECT_TRUE(record.info->seekable);
-    EXPECT_EQ(record.info->size, size);
-    EXPECT_EQ(record.info->final_url, fixture->url);
-    const auto expected = std::span<const uint8_t>(fixture->bytes)
-                              .subspan(range.begin, range.count);
-    EXPECT_EQ(record.bytes,
-              std::vector<uint8_t>(expected.begin(), expected.end()));
-    EXPECT_FALSE(record.error.has_value());
-    for (size_t i = 1; i < record.arrivals.size(); ++i) {
-      EXPECT_LE(record.arrivals[i - 1], record.arrivals[i]);
+  std::vector<std::pair<std::string, ByteStreamFixture>> fixtures;
+  if (Has(Capability::kByteStreamRangeFixture)) {
+    ASSERT_TRUE(file_fixture.ok()) << file_fixture.status();
+    fixtures.emplace_back("file", std::move(*file_fixture));
+  }
+  if (Has(Capability::kByteStreamHttpRangeFixture)) {
+    ASSERT_TRUE(http_fixture.ok()) << http_fixture.status();
+    fixtures.emplace_back("http", std::move(*http_fixture));
+  }
+  for (const auto& [fixture_name, fixture] : fixtures) {
+    SCOPED_TRACE(fixture_name);
+    ASSERT_GE(fixture.bytes.size(), 4U);
+    ASSERT_TRUE(fixture.seekable);
+    const size_t colon = fixture.url.find(':');
+    ASSERT_NE(colon, std::string::npos);
+    const auto* entry = registry.Find(fixture.url.substr(0, colon));
+    ASSERT_NE(entry, nullptr);
+    ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
+    ASSERT_NE(entry->byte_stream, nullptr);
+    const size_t size = fixture.bytes.size();
+    const std::vector<RangeCase> cases = {
+        {"prefix", 0, 2, 0, 2},
+        {"bounded", 1, 3, 1, 3},
+        {"open-ended", 2, std::nullopt, 2, size - 2},
+        {"clipped-at-end", size - 2, 5, size - 2, 2},
+        {"at-end", size, std::nullopt, size, 0},
+        {"past-end", size + 1, 2, size, 0},
+        {"zero-length", 1, 0, 1, 0},
+        {"large-range", 1, std::numeric_limits<uint64_t>::max(), 1, size - 1},
+        {"large-offset", std::numeric_limits<uint64_t>::max(), 2, size, 0},
+    };
+    for (const auto& range : cases) {
+      SCOPED_TRACE(range.name);
+      auto recorder = std::make_shared<ByteRecorder>();
+      absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+      Run([&] {
+        ByteStreamRequest request;
+        request.url = fixture.url;
+        request.offset = range.offset;
+        request.length = range.length;
+        stream = entry->byte_stream->Open(std::move(request), recorder);
+      });
+      ASSERT_TRUE(stream.ok()) << stream.status();
+      ASSERT_NE(*stream, nullptr);
+      const bool ended = WaitForByteTerminal(*recorder, Harness(),
+                                             Has(Capability::kByteStreamStep));
+      Harness().StepByteStream(10);
+      Run([&] { stream->reset(); });
+      ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
+      const ByteRecord record = recorder->Snapshot();
+      ASSERT_GE(record.events.size(), 2U);
+      EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
+      EXPECT_EQ(record.events.back(), ByteEvent::kEnd);
+      for (size_t i = 1; i + 1 < record.events.size(); ++i) {
+        EXPECT_EQ(record.events[i], ByteEvent::kData);
+      }
+      ASSERT_TRUE(record.info.has_value());
+      EXPECT_TRUE(record.info->seekable);
+      EXPECT_EQ(record.info->size, size);
+      EXPECT_EQ(record.info->final_url, fixture.url);
+      const auto expected = std::span<const uint8_t>(fixture.bytes)
+                                .subspan(range.begin, range.count);
+      EXPECT_EQ(record.bytes,
+                std::vector<uint8_t>(expected.begin(), expected.end()));
+      EXPECT_FALSE(record.error.has_value());
+      for (size_t i = 1; i < record.arrivals.size(); ++i) {
+        EXPECT_LE(record.arrivals[i - 1], record.arrivals[i]);
+      }
     }
   }
 }
