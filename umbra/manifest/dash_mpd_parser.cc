@@ -2547,6 +2547,11 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
       break;
     }
     const penumbra::TimeDelta period_start = start->value();
+    if (!presentation.periods.empty() &&
+        period_start.InMicroseconds() <=
+            presentation.periods.back()->start.InMicroseconds()) {
+      return InvalidManifest("Period starts must be increasing");
+    }
     const std::optional<penumbra::TimeDelta> next_explicit_start =
         i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
     auto duration =

@@ -668,6 +668,22 @@ TEST(DashMpdParserTest, InfersPeriodDurationsFromTheNextExplicitStart) {
   EXPECT_EQ(parsed->periods[2]->duration.InMicroseconds(), 2'000'000);
 }
 
+TEST(DashMpdParserTest, RejectsNonIncreasingPeriodStartsWithExplicitDurations) {
+  for (const std::string_view type : {"static", "dynamic"}) {
+    for (const std::string_view second_start : {"PT0S", "PT1S"}) {
+      SCOPED_TRACE(type);
+      SCOPED_TRACE(second_start);
+      const std::string xml = "<MPD type='" + std::string(type) +
+                              "'><Period start='PT1S' duration='PT1S'/>"
+                              "<Period start='" +
+                              std::string(second_start) +
+                              "' duration='PT1S'/></MPD>";
+      EXPECT_EQ(ParseDashMpd(xml).status().code(),
+                absl::StatusCode::kInvalidArgument);
+    }
+  }
+}
+
 TEST(DashMpdParserTest, LeavesFinalPeriodWithImplicitStartOpenEnded) {
   constexpr std::string_view xml =
       "<MPD type='dynamic'><Period id='first' duration='PT4S'>"
