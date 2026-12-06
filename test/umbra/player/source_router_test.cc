@@ -37,6 +37,7 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/events.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
 #include "umbra/source/http_byte_stream_provider.h"

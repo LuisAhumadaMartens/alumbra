@@ -336,43 +336,47 @@ class RoutedSource final : public pipeline::SampleSource {
       const std::vector<text::CaptionSnapshot> snapshots =
           decoder->second->Push(item.payload.span(), time);
       for (const text::CaptionSnapshot& snapshot : snapshots) {
-        if (closed_ || generation != caption_generation_) {
+        if (!ApplyCaptionSnapshot(source_track->second, snapshot, generation)) {
           return;
         }
-        const auto key = std::make_tuple(source_track->second, snapshot.digital,
-                                         snapshot.service);
-        auto track = caption_tracks_.find(key);
-        if (track == caption_tracks_.end()) {
-          const auto language = source_languages_.find(source_track->second);
-          const std::string language_value =
-              language == source_languages_.end() ? "" : language->second;
-          const std::string label =
-              snapshot.digital ? "SERVICE" + std::to_string(snapshot.service)
-                               : "CC" + std::to_string(snapshot.service);
-          std::shared_ptr<TextTrack> created;
-          const auto service_track = caption_service_tracks_.find(
-              std::make_pair(snapshot.digital, snapshot.service));
-          if (service_track != caption_service_tracks_.end()) {
-            created = service_track->second.lock();
-          }
-          if (created == nullptr) {
-            created = std::make_shared<TextTrack>(
-                TextTrackKind::kCaptions, label, language_value,
-                text_options_.cue_memory_budget_bytes);
-            text_tracks_->Add(created);
-            if (closed_ || generation != caption_generation_) {
-              return;
-            }
-          }
-          track =
-              caption_tracks_
-                  .emplace(std::make_tuple(source_track->second,
-                                           snapshot.digital, snapshot.service),
-                           std::move(created))
-                  .first;
-        }
-        caption_timelines_[key].Apply(*track->second, snapshot);
       }
+    }
+
+    bool ApplyCaptionSnapshot(uint32_t source_track,
+                              const text::CaptionSnapshot& snapshot,
+                              uint64_t generation) {
+      if (closed_ || generation != caption_generation_) {
+        return false;
+      }
+      const auto key =
+          std::make_tuple(source_track, snapshot.digital, snapshot.service);
+      auto track = caption_tracks_.find(key);
+      if (track == caption_tracks_.end()) {
+        const auto language = source_languages_.find(source_track);
+        const std::string language_value =
+            language == source_languages_.end() ? "" : language->second;
+        const std::string label =
+            snapshot.digital ? "SERVICE" + std::to_string(snapshot.service)
+                             : "CC" + std::to_string(snapshot.service);
+        std::shared_ptr<TextTrack> created;
+        const auto service_track = caption_service_tracks_.find(
+            std::make_pair(snapshot.digital, snapshot.service));
+        if (service_track != caption_service_tracks_.end()) {
+          created = service_track->second.lock();
+        }
+        if (created == nullptr) {
+          created = std::make_shared<TextTrack>(
+              TextTrackKind::kCaptions, label, language_value,
+              text_options_.cue_memory_budget_bytes);
+          text_tracks_->Add(created);
+          if (closed_ || generation != caption_generation_) {
+            return false;
+          }
+        }
+        track = caption_tracks_.emplace(key, std::move(created)).first;
+      }
+      caption_timelines_[key].Apply(*track->second, snapshot);
+      return true;
     }
 
     static double TimestampSeconds(const penumbra::Timestamp& timestamp) {

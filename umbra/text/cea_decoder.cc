@@ -722,7 +722,7 @@ class CeaDecoder::Impl {
                std::vector<CaptionSnapshot>& output) {
     const auto& windows = services_.at(service).windows;
     for (size_t index = 0; index < windows.size(); ++index) {
-      const Window& window = windows[index];
+      const Window& window = windows.at(index);
       if (!window.defined || !window.visible) {
         continue;
       }
@@ -761,7 +761,7 @@ class CeaDecoder::Impl {
                          std::vector<CaptionSnapshot>& output) {
     const auto& windows = services_.at(service).windows;
     for (size_t index = 0; index < windows.size(); ++index) {
-      if (windows[index].defined && windows[index].visible) {
+      if (windows.at(index).defined && windows.at(index).visible) {
         Emit708Clear(service, index, time, output);
       }
     }
