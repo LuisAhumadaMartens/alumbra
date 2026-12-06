@@ -24,6 +24,10 @@ upstream commits. It fails on unresolved provenance as well as findings.
 Other triplets still need coverage. Review the gaps separately. The lockfile
 inventory is not a complete project SBOM.
 
+The WebAssembly workflow pins the Emscripten SDK manager to a release commit
+and verifies its archive checksum. Update both manager pins when changing the
+SDK version in `cmake/emsdk-version.txt`.
+
 To inspect an existing native build, run
 `python3 tools/ci/dependency_inventory.py --swift <swift-dump.json> --installed build/debug/vcpkg_installed --output <inventory.json>`.
 Generate the Swift dump using
