@@ -1648,7 +1648,7 @@ class HlsParser {
         continue;
       }
       const auto rendition_type = ParseRenditionType(*type);
-      if (!rendition_type) {
+      if (!rendition_type || *rendition_type == RenditionType::kVideo) {
         continue;
       }
       AddRenditionSet(period, rendition, *rendition_type, *group, *name, audio);
@@ -1658,6 +1658,9 @@ class HlsParser {
 
   [[nodiscard]] static std::optional<RenditionType> ParseRenditionType(
       std::string_view value) {
+    if (value == "VIDEO") {
+      return RenditionType::kVideo;
+    }
     if (value == "AUDIO") {
       return RenditionType::kAudio;
     }
@@ -2003,6 +2006,7 @@ class HlsParser {
   [[nodiscard]] static absl::StatusOr<HlsTrackExtension> MakeVariantExtension(
       const AttributeMap& attributes) {
     HlsTrackExtension extension;
+    extension.video_group = Get(attributes, "VIDEO");
     extension.audio_group = Get(attributes, "AUDIO");
     extension.subtitle_group = Get(attributes, "SUBTITLES");
     extension.closed_captions_group = Get(attributes, "CLOSED-CAPTIONS");
