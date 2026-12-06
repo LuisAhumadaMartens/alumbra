@@ -18,10 +18,12 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 
 namespace penumbra::conformance {
@@ -45,6 +47,9 @@ enum class Capability {
   kByteStreamErrorFixture,
   kByteStreamRangeFixture,
   kByteStreamHttpRangeFixture,
+  kElementaryStreamFixture,
+  kElementaryStreamStep,
+  kElementaryStreamErrorFixture,
 };
 
 struct HttpFixture {
@@ -62,6 +67,12 @@ struct ByteStreamFixture {
   std::string url;
   std::vector<uint8_t> bytes;
   bool seekable = false;
+};
+
+struct ElementaryStreamFixture {
+  std::string url;
+  std::vector<StreamInfo> streams;
+  std::vector<EncodedSample> samples;
 };
 
 std::string CapabilityName(Capability capability);
@@ -87,6 +98,9 @@ class PortHarness {
   virtual absl::StatusOr<ByteStreamFixture> LoadByteStreamHttpRangeFixture();
   virtual absl::StatusOr<std::string> LoadByteStreamErrorFixture();
   virtual size_t StepByteStream(size_t max_events);
+  virtual absl::StatusOr<ElementaryStreamFixture> LoadElementaryStreamFixture();
+  virtual absl::StatusOr<std::string> LoadElementaryStreamErrorFixture();
+  virtual size_t StepElementaryStream(size_t max_events);
 };
 
 using PortFactory = std::function<std::unique_ptr<PortHarness>(
