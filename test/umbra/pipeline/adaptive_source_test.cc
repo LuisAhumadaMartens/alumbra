@@ -592,6 +592,48 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   EXPECT_FALSE(sink->error.has_value());
 }
 
+TEST(AdaptiveSourceTest, InitialRequestEstablishesNonDefaultTicket) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  penumbra::test::HttpScript script;
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(ReadFixture("fragmented_sidx.mp4"));
+  ASSERT_FALSE(chunk.data.empty());
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  runner->PostTask([&] { source->RequestSamples(0, 1, 1); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(sink->samples.empty());
+
+  runner->PostTask([&] { source->RequestSamples(7, 1, 1); });
+  environment.RunUntilIdle();
+  ASSERT_EQ(sink->samples.size(), 1U);
+  EXPECT_EQ(sink->sample_tickets, std::vector<penumbra::SeekTicket>{7});
+
+  runner->PostTask([&] { source->RequestSamples(8, 1, 1); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(sink->samples.size(), 1U);
+  EXPECT_FALSE(sink->ended);
+
+  runner->PostTask([&] { source->RequestSamples(7, 1, 1); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(sink->samples.size(), 2U);
+  EXPECT_EQ(sink->sample_tickets, (std::vector<penumbra::SeekTicket>{7, 7}));
+}
+
 TEST(AdaptiveSourceTest, DashWithoutBaseUrlResolvesAgainstManifest) {
   constexpr auto kMpd =
       "<MPD type='static' mediaPresentationDuration='PT4S'>"
@@ -829,8 +871,30 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
       "</Representation></AdaptationSet></Period></MPD>";
   auto presentation = manifest::ParseDashMpd(xml);
   ASSERT_TRUE(presentation.ok()) << presentation.status();
+  manifest::Period first_period = *presentation->periods.front();
+  manifest::SwitchingSet first_video = *first_period.switching_sets.front();
+  manifest::Track first_track = *first_video.tracks.front();
+  auto first_location = *first_track.segments.Location();
+  first_location.uri = "video.mp4";
+  ASSERT_TRUE(first_location.init_section.has_value());
+  first_location.init_section->uri = "video.mp4";
+  first_track.segments =
+      manifest::SegmentIndexProvider::Deferred(std::move(first_location));
+  first_video.tracks.front() = manifest::Freeze(std::move(first_track));
+  first_period.switching_sets.front() =
+      manifest::Freeze(std::move(first_video));
+  presentation->periods.front() = manifest::Freeze(std::move(first_period));
+  presentation->duration = penumbra::TimeDelta::FromSeconds(4);
+  manifest::Period second = *presentation->periods.front();
+  second.id = manifest::PeriodId("second");
+  second.start = penumbra::MediaTime::FromSeconds(2);
+  manifest::SwitchingSet second_video = *second.switching_sets.front();
+  second_video.tracks.front() = manifest::Freeze(*second_video.tracks.front());
+  second.switching_sets.front() = manifest::Freeze(std::move(second_video));
+  presentation->periods.push_back(manifest::Freeze(std::move(second)));
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*presentation));
+  const auto original = config.presentation;
 
   const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
   ASSERT_GE(fixture.size(), 1277U);
@@ -853,6 +917,11 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   auto sink = std::make_shared<RecordingSink>();
   runner->PostTask([&source, sink] { source->Open(sink); });
   environment.RunUntilIdle();
+  const auto target = penumbra::MediaTime::FromMilliseconds(800);
+  EXPECT_EQ(
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      target);
   auto requests = transport->Requests();
   ASSERT_EQ(requests.size(), 1U);
   ASSERT_TRUE(requests[0].range.has_value());
@@ -860,6 +929,88 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   EXPECT_EQ(requests[0].range->length, 1277U);
   transport->Pump();
   environment.RunUntilIdle();
+  EXPECT_EQ(
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      penumbra::MediaTime::Zero());
+  EXPECT_EQ(source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kNearest)
+                .decode_time,
+            penumbra::MediaTime::FromSeconds(1));
+  const auto seek_position =
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kNearest)
+          .decode_time;
+  runner->PostTask([&] { source->Seek(2, seek_position); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(
+      std::ranges::any_of(transport->Requests(), [](const auto& request) {
+        return request.request_class == penumbra::RequestClass::kMedia &&
+               request.range.has_value() && request.range->offset == 14558 &&
+               request.range->length == 13416;
+      }));
+  const auto second_target = penumbra::MediaTime::FromMilliseconds(2800);
+  EXPECT_EQ(
+      source
+          ->ResolveSeek(second_target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      second_target);
+  runner->PostTask(
+      [&] { EXPECT_TRUE(source->UpdatePresentation(original).ok()); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      penumbra::MediaTime::Zero());
+  manifest::Presentation changed = *original;
+  manifest::Period first = *changed.periods.front();
+  manifest::SwitchingSet video = *first.switching_sets.front();
+  manifest::Track track = *video.tracks.front();
+  auto* dash = std::get_if<manifest::DashTrackExtension>(&track.extension);
+  ASSERT_NE(dash, nullptr);
+  dash->base_urls = {"https://other.example/"};
+  video.tracks.front() = manifest::Freeze(track);
+  first.switching_sets.front() = manifest::Freeze(video);
+  changed.periods.front() = manifest::Freeze(first);
+  runner->PostTask([&] {
+    EXPECT_TRUE(source
+                    ->UpdatePresentation(
+                        std::make_shared<const manifest::Presentation>(changed))
+                    .ok());
+  });
+  environment.RunUntilIdle();
+  EXPECT_EQ(
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      target);
+  EXPECT_TRUE(
+      std::ranges::any_of(transport->Requests(), [](const auto& request) {
+        return request.url == "https://other.example/video.mp4";
+      }));
+  track = *original->periods.front()->switching_sets.front()->tracks.front();
+  auto location = *track.segments.Location();
+  location.uri = "different.mp4";
+  track.segments =
+      manifest::SegmentIndexProvider::Deferred(std::move(location));
+  video.tracks.front() = manifest::Freeze(std::move(track));
+  first.switching_sets.front() = manifest::Freeze(std::move(video));
+  changed.periods.front() = manifest::Freeze(std::move(first));
+  runner->PostTask([&] {
+    EXPECT_TRUE(source
+                    ->UpdatePresentation(
+                        std::make_shared<const manifest::Presentation>(changed))
+                    .ok());
+  });
+  environment.RunUntilIdle();
+  EXPECT_EQ(
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      target);
+  runner->PostTask(
+      [&] { EXPECT_TRUE(source->UpdatePresentation(original).ok()); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(
+      source->ResolveSeek(target, SeekMode::kFast, FastSeekSnap::kPrevious)
+          .decode_time,
+      target);
   requests = transport->Requests();
   const auto init = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kInit;
@@ -2623,6 +2774,8 @@ TEST(AdaptiveSourceTest, DashMissingStreamAndEndCompleteSampleRequests) {
   ASSERT_EQ(sink->description.streams.size(), 2U);
   runner->PostTask([&] {
     source->Seek(2, penumbra::MediaTime::FromSeconds(4));
+    source->RequestSamples(1, 2, 1);
+    EXPECT_TRUE(sink->ended_tracks.empty());
     source->RequestSamples(2, 2, 1);
   });
   environment.RunUntilIdle();
