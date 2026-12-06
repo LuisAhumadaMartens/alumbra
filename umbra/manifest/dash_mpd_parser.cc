@@ -54,6 +54,108 @@ std::string_view LocalName(std::string_view name) {
   return colon == std::string_view::npos ? name : name.substr(colon + 1);
 }
 
+absl::StatusOr<std::uint32_t> ParseXmlCharacterReference(
+    std::string_view reference) {
+  std::string_view digits = reference.substr(2, reference.size() - 3);
+  const bool hexadecimal = digits.starts_with('x');
+  if (hexadecimal) {
+    digits.remove_prefix(1);
+  }
+  if (digits.empty()) {
+    return InvalidManifest("invalid numeric XML entity reference");
+  }
+  const std::uint32_t base = hexadecimal ? 16 : 10;
+  std::uint32_t code_point = 0;
+  for (const char digit : digits) {
+    std::uint32_t value = 0;
+    if (digit >= '0' && digit <= '9') {
+      value = static_cast<std::uint32_t>(digit - '0');
+    } else if (hexadecimal && digit >= 'a' && digit <= 'f') {
+      value = static_cast<std::uint32_t>(digit - 'a') + 10;
+    } else if (hexadecimal && digit >= 'A' && digit <= 'F') {
+      value = static_cast<std::uint32_t>(digit - 'A') + 10;
+    } else {
+      return InvalidManifest("invalid numeric XML entity reference");
+    }
+    if (code_point > (0x10ffff - value) / base) {
+      return InvalidManifest("invalid numeric XML entity reference");
+    }
+    code_point = (code_point * base) + value;
+  }
+  const bool valid = code_point == 0x09 || code_point == 0x0a ||
+                     code_point == 0x0d ||
+                     (code_point >= 0x20 && code_point <= 0xd7ff) ||
+                     (code_point >= 0xe000 && code_point <= 0xfffd) ||
+                     (code_point >= 0x10000 && code_point <= 0x10ffff);
+  if (!valid) {
+    return InvalidManifest("invalid numeric XML entity reference");
+  }
+  return code_point;
+}
+
+void AppendUtf8(std::uint32_t code_point, std::string& output) {
+  if (code_point <= 0x7f) {
+    output.push_back(static_cast<char>(code_point));
+  } else if (code_point <= 0x7ff) {
+    output.push_back(static_cast<char>(0xc0 | (code_point >> 6)));
+    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
+  } else if (code_point <= 0xffff) {
+    output.push_back(static_cast<char>(0xe0 | (code_point >> 12)));
+    output.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3f)));
+    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
+  } else {
+    output.push_back(static_cast<char>(0xf0 | (code_point >> 18)));
+    output.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3f)));
+    output.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3f)));
+    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
+  }
+}
+
+absl::StatusOr<std::string> DecodeXmlText(std::string_view text) {
+  constexpr std::array<std::pair<std::string_view, char>, 5> entities = {{
+      {"&amp;", '&'},
+      {"&lt;", '<'},
+      {"&gt;", '>'},
+      {"&quot;", '"'},
+      {"&apos;", '\''},
+  }};
+  std::string result;
+  result.reserve(text.size());
+  for (std::size_t i = 0; i < text.size();) {
+    if (text[i] != '&') {
+      result.push_back(text[i++]);
+      continue;
+    }
+    const std::size_t end = text.find(';', i + 1);
+    if (end == std::string_view::npos) {
+      return InvalidManifest("invalid XML entity reference");
+    }
+    const std::string_view reference = text.substr(i, end - i + 1);
+    if (reference.starts_with("&#")) {
+      auto code_point = ParseXmlCharacterReference(reference);
+      if (!code_point.ok()) {
+        return code_point.status();
+      }
+      AppendUtf8(*code_point, result);
+      i = end + 1;
+      continue;
+    }
+    bool matched = false;
+    for (const auto& [entity, character] : entities) {
+      if (reference == entity) {
+        result.push_back(character);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      return InvalidManifest("unsupported XML entity reference");
+    }
+    i = end + 1;
+  }
+  return result;
+}
+
 class XmlReader {
  public:
   explicit XmlReader(std::string_view input) : input_(input) {}
@@ -143,26 +245,12 @@ class XmlReader {
       if (input_[position_] == '<') {
         return InvalidManifest("invalid XML attribute value");
       }
-      if (input_[position_] == '&') {
-        const std::size_t end = input_.find(';', position_);
-        if (end == std::string_view::npos) {
-          return InvalidManifest("invalid XML entity reference");
-        }
-        const std::string_view entity =
-            input_.substr(position_, end - position_ + 1);
-        if (entity != "&amp;" && entity != "&lt;" && entity != "&gt;" &&
-            entity != "&quot;" && entity != "&apos;") {
-          return InvalidManifest("unsupported XML entity reference");
-        }
-        position_ = end + 1;
-      } else {
-        ++position_;
-      }
+      ++position_;
     }
     if (position_ == input_.size()) {
       return InvalidManifest("unterminated XML attribute");
     }
-    std::string value(input_.substr(start, position_ - start));
+    auto value = DecodeXmlText(input_.substr(start, position_ - start));
     ++position_;
     return value;
   }
@@ -300,7 +388,11 @@ class XmlReader {
     if (end == std::string_view::npos) {
       return InvalidManifest("unterminated XML text");
     }
-    node.text.append(input_.substr(position_, end - position_));
+    auto text = DecodeXmlText(input_.substr(position_, end - position_));
+    if (!text.ok()) {
+      return text.status();
+    }
+    node.text.append(*text);
     position_ = end;
     return false;
   }
@@ -875,32 +967,6 @@ std::optional<SystemId> ParsePssh(std::span<const std::uint8_t> bytes) {
   return parsed->system_id;
 }
 
-std::string DecodeXmlText(std::string_view text) {
-  constexpr std::array<std::pair<std::string_view, char>, 5> entities = {{
-      {"&amp;", '&'},
-      {"&lt;", '<'},
-      {"&gt;", '>'},
-      {"&quot;", '"'},
-      {"&apos;", '\''},
-  }};
-  std::string result;
-  for (std::size_t i = 0; i < text.size();) {
-    bool matched = false;
-    for (const auto& [entity, character] : entities) {
-      if (text.substr(i).starts_with(entity)) {
-        result.push_back(character);
-        i += entity.size();
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) {
-      result.push_back(text[i++]);
-    }
-  }
-  return result;
-}
-
 void AddProtectionSystemId(std::optional<SystemId> system_id,
                            ProtectionInfo& info) {
   if (system_id.has_value() &&
@@ -989,9 +1055,9 @@ absl::Status ReadProtectionDetails(const Node& node, ProtectionInfo& info,
   for (const Node* laurl : Children(node, "Laurl")) {
     const std::string* url = Attribute(*laurl, "licenseUrl");
     if (url != nullptr && !url->empty()) {
-      info.key_uri = DecodeXmlText(*url);
+      info.key_uri = *url;
     } else if (!laurl->text.empty()) {
-      info.key_uri = DecodeXmlText(laurl->text);
+      info.key_uri = laurl->text;
     }
   }
   return absl::OkStatus();
