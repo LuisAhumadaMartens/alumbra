@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -244,6 +245,36 @@ TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
       web.Set(Layer::kUser, kEngineThreadsYieldBudgetMs, absl::Milliseconds(4))
           .ok());
   EXPECT_EQ(web.Get(kEngineThreadsYieldBudgetMs), absl::Milliseconds(4));
+}
+
+TEST_F(StoreTest, PlaybackPathIsValidatedAndAvailableOnApplePlatforms) {
+  for (const Platform platform :
+       {Platform::kMacos, Platform::kIos, Platform::kIpados, Platform::kTvos}) {
+    Store apple(GetRegistry(), platform);
+    EXPECT_TRUE(apple.IsSupported(kPlaybackPath));
+    EXPECT_EQ(apple.Get(kPlaybackPath), PlaybackPath::kAuto);
+    for (const auto& [text, expected] :
+         {std::pair{"pipeline", PlaybackPath::kPipeline},
+          std::pair{"avplayer", PlaybackPath::kAvplayer},
+          std::pair{"auto", PlaybackPath::kAuto}}) {
+      ASSERT_TRUE(
+          apple.SetFromString(Layer::kSource, "playback.path", text).ok());
+      EXPECT_EQ(apple.Get(kPlaybackPath), expected);
+    }
+    EXPECT_TRUE(absl::IsInvalidArgument(
+        apple.SetFromString(Layer::kSource, "playback.path", "invalid")));
+    EXPECT_EQ(apple.Get(kPlaybackPath), PlaybackPath::kAuto);
+  }
+  for (const Platform platform :
+       {Platform::kLinux, Platform::kWindows, Platform::kAndroid,
+        Platform::kGoogleTv, Platform::kWeb}) {
+    Store other(GetRegistry(), platform);
+    EXPECT_FALSE(other.IsSupported(kPlaybackPath));
+    ASSERT_TRUE(
+        other.SetFromString(Layer::kIntegrator, "playback.path", "pipeline")
+            .ok());
+    EXPECT_EQ(other.Get(kPlaybackPath), PlaybackPath::kAuto);
+  }
 }
 
 TEST_F(StoreTest, WebPresentationSettingsValidateAndRespectPlatformSupport) {

@@ -118,6 +118,13 @@
         "targets": ["penumbra::reference_player"],
         "rule": "The reference player links the Penumbra interface and Abseil, never a port, a platform library or an Umbra target.",
         "allow": ["penumbra-interface-target", "abseil-targets", "threads"]
+      },
+      {
+        "name": "lux-cli",
+        "targets": ["lux-cli"],
+        "rule": "The CLI links the public Lux player and desktop UI targets directly, with an exception for Abseil's character conversion.",
+        "direct_only": true,
+        "allow": ["lux-player-target", "lux-desktop-ui-target", "cli-abseil-strings"]
       }
     ],
     "ports": {
@@ -155,6 +162,24 @@
         "names": ["SheenBidi::SheenBidi", "libunibreak::libunibreak"],
         "traverse": false,
         "rationale": "ADR-0035 selects SheenBidi for Unicode bidirectional processing and libunibreak for line breaking in Umbra text layout."
+      },
+      {
+        "id": "lux-player-target",
+        "names": ["lux::player"],
+        "traverse": false,
+        "rationale": "The CLI depends on the public player target, which encapsulates Umbra and port implementation dependencies."
+      },
+      {
+        "id": "lux-desktop-ui-target",
+        "names": ["lux::desktop_ui"],
+        "traverse": false,
+        "rationale": "The CLI depends on the public desktop UI target, which encapsulates UI, Umbra and desktop-port implementation dependencies."
+      },
+      {
+        "id": "cli-abseil-strings",
+        "names": ["absl::strings"],
+        "traverse": false,
+        "rationale": "The CLI uses Abseil character conversion for floating-point parsing on the supported Apple deployment floors."
       }
     ]
   }
