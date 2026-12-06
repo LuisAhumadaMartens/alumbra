@@ -588,7 +588,7 @@ jobs:
         with:
           node-version: 24.22.2
       - name: Set up the pinned JDK
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 21.0.13+9
@@ -982,6 +982,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
             mesa-vulkan-drivers libvulkan1
+      - name: Keep the software Vulkan driver loaded for leak checks
+        if: matrix.id == 'linux-asan'
+        run: |
+          driver="$(dpkg -L mesa-vulkan-drivers | grep '/libvulkan_lvp\.so$')"
+          test -f "$driver"
+          echo "LUX_LAVAPIPE_LIBRARY=$driver" >> "$GITHUB_ENV"
       - name: Record the toolchain
         id: toolchain
         run: |
@@ -1176,7 +1182,7 @@ jobs:
     env:
       LLVM_VERSION: 21.1.8
       LLVM_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113
-      TRIPLET: x64-windows
+      TRIPLET: x64-windows-clang
       PYTHONUTF8: "1"
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_DISABLE_METRICS: "1"
@@ -1208,12 +1214,23 @@ jobs:
           echo "${LLVM_SHA256}  llvm.exe" | sha256sum --check --strict
           7z x -y -ollvm llvm.exe > /dev/null
           cygpath -w "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
-          echo "CC=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
-          echo "CXX=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
+          compiler="$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")"
+          {
+            echo "CC=$compiler"
+            echo "CXX=$compiler"
+            echo "LUX_CLANG_CL=$compiler"
+          } >> "$GITHUB_ENV"
       - name: Set up the MSVC x64 environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
+          toolset: "14.44"
+      - name: Select the checked-out vcpkg
+        run: |
+          {
+            echo "VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+            echo "LUX_VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+          } >> "$GITHUB_ENV"
       - name: Record the toolchain
         id: toolchain
         run: |
@@ -1238,6 +1255,8 @@ jobs:
             --overlay-triplets=cmake/triplets \
             --x-feature=desktop --x-feature=tests --x-no-default-features \
             --x-install-root=build/vcpkg-all --no-print-usage
+      - name: Verify the dav1d Meson compiler
+        run: grep -E "^c = .*clang-cl[.]exe" "../vcpkg/buildtrees/dav1d/meson-$TRIPLET-rel.log"
       - name: Configure debug
         run: cmake --preset windows-debug
       - name: Build debug

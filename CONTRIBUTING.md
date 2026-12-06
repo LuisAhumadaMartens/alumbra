@@ -1,5 +1,8 @@
 # Contributing to Lux
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
+
 Thanks for your interest. Lux is designed in the open; contributions to the *design* are as welcome as
 contributions to the code.
 
@@ -370,29 +373,36 @@ other toolchains and for how a feature changes status.
 Penumbra interface, with their unit tests, on Windows 11 x64. There is no Windows port,
 so presets configure `LUX_PORT=none` and the desktop port is not built.
 
-- Install Visual Studio 2026 with the C++ desktop workload, which provides the MSVC
+- Install Visual Studio 2026 with the C++ desktop workload and the MSVC 14.44
   toolset and STL, the Windows SDK, CMake and Ninja, plus the LLVM release in
   `tools/ci/llvm-major` (clang-cl 21 or newer). Lux's targets build only with
   clang-cl and the MSVC STL; `cl.exe` and MinGW toolchains are rejected at
   configuration.
 - Prepare vcpkg and a Python 3 on `PATH` outside this repository, as above, using
   `bootstrap-vcpkg.bat`.
-- From an "x64 Native Tools Command Prompt for VS", point CMake at clang-cl and use the
+- From an "x64 Native Tools Command Prompt for VS" configured for MSVC 14.44,
+  point CMake at clang-cl and use the
   Windows presets:
 
 ```bat
 set CC=clang-cl
 set CXX=clang-cl
+set LUX_CLANG_CL=C:\path\to\LLVM\bin\clang-cl.exe
+set LUX_VCPKG_ROOT=%VCPKG_ROOT%
 cmake --workflow --preset windows-debug
 cmake --workflow --preset windows-release
 ```
 
-The presets use the `x64-windows` overlay triplet in `cmake/triplets`, which keeps
+The presets use the `x64-windows-clang` overlay triplet in `cmake/triplets`, which keeps
 vcpkg's static libraries and dynamic CRT and builds FFmpeg as DLLs ([ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md)).
-vcpkg builds dependency ports with the MSVC toolchain, which shares clang-cl's ABI
-and STL. Sanitizers are not available on Windows builds yet.
+vcpkg builds target dependencies with clang-cl and the MSVC STL. Set `LUX_CLANG_CL`
+to the absolute compiler path and `LUX_VCPKG_ROOT` to the checked-out vcpkg path so
+vcpkg can find both in its isolated build environment. The triplet disables CMake's
+resource dependency scanner for clean vcpkg builds because it passes resource-compiler
+flags to clang-cl.
+Sanitizers are not available on Windows builds yet.
 CI also installs the `desktop` feature for the triplet to check that every dependency
-builds there; to do so locally, run `vcpkg install --triplet=x64-windows
+builds there; to do so locally, run `vcpkg install --triplet=x64-windows-clang
 --x-feature=desktop --x-feature=tests --x-no-default-features`.
 
 ### Design tokens

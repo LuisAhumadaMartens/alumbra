@@ -421,7 +421,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(windows["needs"], "changes")
         self.assertEqual(windows["runs-on"], "windows-2025-vs2026")
         self.assertEqual(windows["defaults"]["run"]["shell"], "bash")
-        self.assertEqual(windows["env"]["TRIPLET"], "x64-windows")
+        self.assertEqual(windows["env"]["TRIPLET"], "x64-windows-clang")
         llvm_major = (pathlib.Path(__file__).resolve().parent
                       / "llvm-major").read_text().strip()
         self.assertRegex(windows["env"]["LLVM_VERSION"],
@@ -460,7 +460,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(base["condition"]["rhs"], "Windows")
         self.assertEqual(base["cacheVariables"]["LUX_PORT"], "none")
         self.assertEqual(base["cacheVariables"]["VCPKG_TARGET_TRIPLET"],
-                         "x64-windows")
+                         "x64-windows-clang")
         self.assertNotIn("CMAKE_CXX_COMPILER", base["cacheVariables"])
         for name, build_type in (("windows-debug", "Debug"),
                                  ("windows-release", "Release")):
