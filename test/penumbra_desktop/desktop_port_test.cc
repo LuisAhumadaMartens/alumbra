@@ -50,12 +50,12 @@ class TestByteStreamCallbacks final : public ByteStreamCallbacks {
   explicit TestByteStreamCallbacks(absl::Status error_result)
       : error_result_(std::move(error_result)) {}
 
-  absl::Status OnOpen(ByteStreamInfo) override {
+  absl::Status OnOpen([[maybe_unused]] ByteStreamInfo info) override {
     const std::scoped_lock lock(mutex_);
     ++opens_;
     return absl::OkStatus();
   }
-  absl::Status OnData(ByteStreamChunk) override {
+  absl::Status OnData([[maybe_unused]] ByteStreamChunk chunk) override {
     const std::scoped_lock lock(mutex_);
     ++chunks_;
     return absl::OkStatus();
