@@ -697,6 +697,32 @@ TEST(HlsParserTest, RefreshFillsMissingProgramDateTimesFromLaterAnchor) {
             absl::FromUnixMillis(1'704'067'200'625));
 }
 
+TEST(HlsParserTest, RefreshUpdatesGapFlagsOnOverlappingSegments) {
+  const auto initial = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-GAP\n#EXTINF:4,first\na.ts\n"
+      "#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto previous = RefreshPresentation(nullptr, *initial);
+  ASSERT_TRUE(previous.ok()) << previous.status();
+  const auto update = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-GAP\n#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(update.ok()) << update.status();
+  const auto refreshed = RefreshPresentation(*previous, *update);
+  ASSERT_TRUE(refreshed.ok()) << refreshed.status();
+  const SegmentIndex& before =
+      *(*previous)->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  const SegmentIndex& after =
+      *(*refreshed)->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  EXPECT_TRUE(before.At(0).gap);
+  EXPECT_FALSE(before.At(1).gap);
+  EXPECT_FALSE(after.At(0).gap);
+  EXPECT_TRUE(after.At(1).gap);
+  EXPECT_GT((*refreshed)->generation, (*previous)->generation);
+}
+
 TEST(HlsParserTest, CarriesActiveKeyIntoInitialisationSection) {
   HlsParserOptions options;
   options.base_uri = "https://example.test/media/list.m3u8";
