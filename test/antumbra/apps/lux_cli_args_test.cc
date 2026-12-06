@@ -38,6 +38,18 @@ TEST(ArgumentsTest, RejectsMissingSource) {
   EXPECT_EQ(result.error, "a URL or path is required");
 }
 
+TEST(ArgumentsTest, ParsesCaBundlePath) {
+  const auto result =
+      ParseArguments({"--ca-bundle", "roots.pem", "https://localhost/video"});
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.ca_bundle_path.has_value());
+  EXPECT_EQ(*result.options.ca_bundle_path, "roots.pem");
+  EXPECT_EQ(ParseArguments({"--ca-bundle"}).error,
+            "--ca-bundle requires a value");
+  EXPECT_EQ(ParseArguments({"--ca-bundle", "", "movie.mkv"}).error,
+            "--ca-bundle requires a non-empty path");
+}
+
 TEST(ArgumentsTest, RejectsInvalidStartTime) {
   const ParseResult result = ParseArguments({"--start", "-1", "movie.mkv"});
   EXPECT_EQ(result.error, "--start requires a non-negative time in seconds");

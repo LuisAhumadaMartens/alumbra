@@ -1,8 +1,10 @@
 import functools
 import http.server
 import pathlib
+import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 
 
@@ -18,7 +20,14 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, ssl.SSLError):
+            pass
+
     def do_GET(self):
+        self.server.requests += 1
         filename = pathlib.Path(self.path.lstrip("/"))
         if filename.name != self.path.lstrip("/"):
             self.send_error(404)
@@ -54,10 +63,10 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(content[start : end + 1])
 
 
-def play(executable, urls):
+def play(executable, urls, options=()):
     for url in urls:
         result = subprocess.run(
-            [executable, "--headless", url],
+            [executable, "--headless", *options, url],
             capture_output=True,
             check=False,
             timeout=60,
@@ -69,6 +78,78 @@ def play(executable, urls):
     return 0
 
 
+def reject(executable, url, options):
+    result = subprocess.run(
+        [executable, "--headless", *options, url],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode != 14 or b"LUX-1009" not in result.stderr:
+        sys.stderr.write(
+            f"Expected source read failure for {url}, got {result.returncode}\n"
+        )
+        sys.stderr.write(result.stderr.decode(errors="replace"))
+        return False
+    return True
+
+
+def https_test(executable, fixtures):
+    with tempfile.TemporaryDirectory(prefix="cli-https-", dir=".") as directory:
+        root = pathlib.Path(directory).resolve()
+        config = root / "openssl.cnf"
+        certificate = root / "cert.pem"
+        key = root / "key.pem"
+        config.write_text(
+            "[req]\n"
+            "distinguished_name = dn\n"
+            "x509_extensions = extensions\n"
+            "prompt = no\n"
+            "[dn]\n"
+            "CN = localhost\n"
+            "[extensions]\n"
+            "subjectAltName = DNS:localhost\n"
+            "basicConstraints = critical,CA:TRUE\n"
+            "keyUsage = critical,digitalSignature,keyCertSign\n"
+        )
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-days", "1", "-keyout", str(key), "-out", str(certificate),
+                "-config", str(config),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        handler = functools.partial(RangeHandler, directory=str(fixtures))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.requests = 0
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            port = server.server_address[1]
+            local = f"https://localhost:{port}/{MEDIA_FILES[0]}"
+            wrong_host = f"https://127.0.0.1:{port}/{MEDIA_FILES[0]}"
+            if not reject(executable, local, ()):
+                return 1
+            if not reject(executable, wrong_host, ("--ca-bundle", str(certificate))):
+                return 1
+            if not reject(executable, local, ("--ca-bundle", str(root / "missing.pem"))):
+                return 1
+            if server.requests != 0:
+                sys.stderr.write("Rejected TLS connections reached the HTTP server\n")
+                return 1
+            urls = (f"https://localhost:{port}/{name}" for name in MEDIA_FILES)
+            return play(executable, urls, ("--ca-bundle", str(certificate)))
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+
+
 def main():
     executable = sys.argv[1]
     fixtures = pathlib.Path(sys.argv[2])
@@ -76,10 +157,13 @@ def main():
     if mode == "file":
         urls = ((fixtures / name).resolve().as_uri() for name in MEDIA_FILES)
         return play(executable, urls)
+    if mode == "https":
+        return https_test(executable, fixtures)
     if mode != "http":
         raise SystemExit(f"Unknown test mode: {mode}")
     handler = functools.partial(RangeHandler, directory=str(fixtures))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.requests = 0
     server_thread = threading.Thread(target=server.serve_forever)
     server_thread.start()
     try:
