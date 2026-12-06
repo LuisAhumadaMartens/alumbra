@@ -179,12 +179,12 @@ TEST(TextTrackRoutingTest, RoutesStppDocumentsWithUniqueCueIds) {
   EXPECT_DOUBLE_EQ(inband.cues()[0].start_time, 2.25);
 }
 
-TEST(TextTrackRoutingTest, RejectsStppSampleWithoutPresentationTime) {
+TEST(TextTrackRoutingTest, RejectsUnknownOrNegativeStppPresentationTime) {
   TextTrack track(TextTrackKind::kSubtitles, "stpp", "en", 4096);
   penumbra::StreamInfo stream;
   stream.codec_string = "stpp";
   const std::string payload =
-      "<tt><body><p begin='0s' end='1s'>caption</p></body></tt>";
+      "<tt><body><p begin='2s' end='3s'>caption</p></body></tt>";
   auto sample =
       TextSample(std::vector<uint8_t>(payload.begin(), payload.end()));
   sample.pts = {};
