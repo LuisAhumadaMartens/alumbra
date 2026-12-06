@@ -28,8 +28,8 @@ The code is in `antumbra/desktop_ui/` (target `lux::desktop_ui`, namespace `lux:
 - The playhead is extrapolated per frame with `position + rate × (t − anchor)`, clamped to the seekable window,
   as ADR-0028 specifies. The seek bar therefore moves smoothly at 120 and 144 Hz without a snapshot per refresh.
 - `GpuPresenter::SetOverlay` takes a `GpuOverlay`. The presenter calls `Prepare` after it has acquired the target and
-  before the render pass, for uploads, and `Draw` inside the same render pass after the video, so the order is video,
-  then UI. Captions (#140) and the developer overlay will slot between and after them.
+  before the render pass, for uploads, and `Draw` inside the same render pass after the video. Caption commands precede
+  the controls in the UI draw list. The developer overlay belongs after the UI.
 
 ## Draw list
 
@@ -172,7 +172,9 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 ## Stubs and follow-ups
 
 - The string catalogue (#335) is the minimal stand-in above.
-- The settings menu (#160), captions (#140), ad chrome (#164) and image primitives are not drawn.
+- Caption composition accepts supplied text cues, but player integration, control avoidance, complete format layout
+  and style preferences remain open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
+  not drawn.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.
 - Reading the operating system's contrast and motion preferences, a variable font for the weight tokens, and a
