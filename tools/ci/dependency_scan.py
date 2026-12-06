@@ -3,6 +3,7 @@ import datetime
 import json
 import math
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -63,6 +64,14 @@ def assess(report, paths, exemptions):
                 package.get("name"), package.get("version"),
                 package.get("ecosystem"), package.get("purl")
             )
+            if ecosystem == "GIT":
+                commit = package.get("commit")
+                if not isinstance(name, str) or not re.fullmatch(r"github\.com/[\w.-]+/[\w.-]+", name):
+                    raise ScanError("invalid Git package source")
+                if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+                    raise ScanError("invalid Git package commit")
+                version = commit
+                purl = f"pkg:github/{name.removeprefix('github.com/')}@{commit}"
             if not all(isinstance(value, str) and value for value in (name, version, ecosystem, purl)):
                 raise ScanError(f"incomplete package in {source}")
             component = components.setdefault(purl, {
@@ -106,16 +115,34 @@ def assess(report, paths, exemptions):
     return count, blocked, list(components.values())
 
 
-def scan(scanner, paths, exemptions, output):
+def scan(scanner, paths, exemptions, output, custom=False):
     command = [scanner, "scan", "source", "--all-packages", "--all-vulns",
                "--format=json", f"--output-file={output / 'results.json'}"]
     for path in paths:
-        command.extend(["--lockfile", str(path.resolve())])
+        target = str(path.resolve())
+        command.extend(["--lockfile", f"osv-scanner:{target}" if custom else target])
     result = subprocess.run(command, check=False)
     if result.returncode not in (0, 1):
         raise ScanError(f"scanner failed with exit code {result.returncode}")
     report = json.loads((output / "results.json").read_text(encoding="utf-8"))
     count, blocked, components = assess(report, paths, exemptions)
+    if custom:
+        expected = set()
+        for path in paths:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for entry in data["results"]:
+                for item in entry["packages"]:
+                    package = item["package"]
+                    ecosystem = package.get("ecosystem") or ("GIT" if package.get("commit") else None)
+                    expected.add((ecosystem, package["name"], package.get("version") or package.get("commit")))
+        actual = set()
+        for entry in report["results"]:
+            for item in entry["packages"]:
+                package = item["package"]
+                actual.add((package.get("ecosystem"), package["name"],
+                            package.get("version") or package.get("commit")))
+        if not expected or actual != expected:
+            raise ScanError("custom scan did not extract every requested package")
     if (result.returncode == 1) != (count > 0):
         raise ScanError("scanner exit code disagrees with findings")
     sbom = {
@@ -133,6 +160,7 @@ def main():
     parser.add_argument("--scanner", required=True)
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--exemptions", type=pathlib.Path, required=True)
+    parser.add_argument("--custom", action="store_true")
     parser.add_argument("lockfiles", nargs="+", type=pathlib.Path)
     args = parser.parse_args()
     try:
@@ -140,8 +168,8 @@ def main():
         for name in ("results.json", "lockfiles.cdx.json"):
             (args.output / name).unlink(missing_ok=True)
         exemptions = load_exemptions(args.exemptions, datetime.date.today())
-        return int(scan(args.scanner, args.lockfiles, exemptions, args.output))
-    except (OSError, ValueError, TypeError, AttributeError, ScanError) as error:
+        return int(scan(args.scanner, args.lockfiles, exemptions, args.output, args.custom))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ScanError) as error:
         print(f"dependency scan failed: {error}", file=sys.stderr)
         return 2
 

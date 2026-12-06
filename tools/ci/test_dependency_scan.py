@@ -50,6 +50,31 @@ class DependencyScanTest(unittest.TestCase):
         with self.assertRaises(dependency_scan.ScanError):
             dependency_scan.assess(self.report, [self.path], set())
 
+    def test_git_commit_findings_and_invalid_commits(self):
+        self.package["package"] = {
+            "name": "github.com/example/action", "version": "", "ecosystem": "GIT",
+            "commit": "a" * 40
+        }
+        _, blocked, components = dependency_scan.assess(self.report, [self.path], set())
+        self.assertTrue(blocked)
+        self.assertEqual(components[0]["purl"], "pkg:github/example/action@" + "a" * 40)
+        self.package["package"]["commit"] = "main"
+        with self.assertRaises(dependency_scan.ScanError):
+            dependency_scan.assess(self.report, [self.path], set())
+
+    def test_custom_scan_rejects_missing_package(self):
+        with tempfile.TemporaryDirectory(dir=".") as directory:
+            output = pathlib.Path(directory)
+            input_path = output / "osv-scanner.json"
+            input_path.write_text(json.dumps({"results": [{"packages": [
+                {"package": {"name": "missing", "version": "1.0", "ecosystem": "npm"}}
+            ]}]}), encoding="utf-8")
+            self.report["results"][0]["source"]["path"] = str(input_path.resolve())
+            (output / "results.json").write_text(json.dumps(self.report), encoding="utf-8")
+            with mock.patch("dependency_scan.subprocess.run", return_value=mock.Mock(returncode=1)):
+                with self.assertRaises(dependency_scan.ScanError):
+                    dependency_scan.scan("scanner", [input_path], set(), output, custom=True)
+
     def test_exemptions_require_reason_and_unexpired_date(self):
         with tempfile.TemporaryDirectory(dir=".") as directory:
             path = pathlib.Path(directory) / "exemptions.json"

@@ -1,17 +1,6 @@
-name: Dependency lockfile scan
+name: Dependency security scan
 
 on:
-  pull_request:
-    paths:
-      - tools/design/package.json
-      - tools/design/package-lock.json
-      - tools/site/package.json
-      - tools/site/pnpm-lock.yaml
-      - tools/site/pnpm-workspace.yaml
-      - tools/ci/requirements.txt
-      - tools/ci/dependency_scan.py
-      - tools/ci/dependency_exemptions.json
-      - .github/workflows/dependency-scan.yml
   push:
     branches: [main]
     paths:
@@ -23,7 +12,13 @@ on:
       - tools/ci/requirements.txt
       - tools/ci/dependency_scan.py
       - tools/ci/dependency_exemptions.json
-      - .github/workflows/dependency-scan.yml
+      - tools/ci/dependency_inventory.py
+      - tools/apple/swiftpm-consumer/**
+      - vcpkg.json
+      - cmake/ports/**
+      - cmake/triplets/**
+      - cmake/emsdk-version.txt
+      - .github/workflows/**
   schedule:
     - cron: "31 5 * * *"
   workflow_dispatch:
@@ -44,13 +39,14 @@ jobs:
           OSV_VERSION: 2.7.1
           OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
-          echo "${OSV_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict
-          chmod +x "$RUNNER_TEMP/osv-scanner"
+          mkdir -p build/dependency-tools
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  build/dependency-tools/osv-scanner" | sha256sum --check --strict
+          chmod +x build/dependency-tools/osv-scanner
       - name: Scan lockfiles
         run: |
           python3 tools/ci/dependency_scan.py \
-            --scanner "$RUNNER_TEMP/osv-scanner" \
+            --scanner build/dependency-tools/osv-scanner \
             --output build/dependency-scan \
             --exemptions tools/ci/dependency_exemptions.json \
             tools/design/package-lock.json tools/site/pnpm-lock.yaml tools/ci/requirements.txt
@@ -60,4 +56,49 @@ jobs:
         with:
           name: dependency-lockfile-scan
           path: build/dependency-scan
+          if-no-files-found: warn
+
+  coverage:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install existing CI dependencies
+        run: |
+          python3 -m venv build/dependency-tools/ci-venv
+          build/dependency-tools/ci-venv/bin/python -m pip install -r tools/ci/requirements.txt
+      - name: Install verified OSV-Scanner
+        id: scanner
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3
+        run: |
+          mkdir -p build/dependency-tools
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_darwin_arm64"
+          echo "${OSV_SHA256}  build/dependency-tools/osv-scanner" | shasum -a 256 -c
+          chmod +x build/dependency-tools/osv-scanner
+      - name: Inventory pinned inputs and report missing coverage
+        run: |
+          mkdir -p build/dependency-coverage
+          swift package --package-path tools/apple/swiftpm-consumer --scratch-path "$GITHUB_WORKSPACE/build/dependency-swift" dump-package > build/dependency-coverage/swift.json
+          build/dependency-tools/ci-venv/bin/python tools/ci/dependency_inventory.py \
+            --swift build/dependency-coverage/swift.json \
+            --output build/dependency-coverage/inventory.json \
+            --custom-output build/dependency-coverage/osv-scanner.json
+      - name: Scan action commits and selected tools
+        if: ${{ always() && steps.scanner.outcome == 'success' }}
+        run: |
+          python3 tools/ci/dependency_scan.py \
+            --scanner build/dependency-tools/osv-scanner \
+            --output build/dependency-coverage/scan \
+            --exemptions tools/ci/dependency_exemptions.json \
+            --custom build/dependency-coverage/osv-scanner.json
+      - name: Upload coverage inventory
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-coverage-inventory
+          path: build/dependency-coverage
           if-no-files-found: warn
