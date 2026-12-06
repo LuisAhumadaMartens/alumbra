@@ -36,6 +36,7 @@ enum class Capability {
   kPunchOutOutput,
   kTextureOutput,
   kComponents,
+  kDecoderVideoFixture,
   kVsyncDrive,
   kAudioRenderDrive,
   kHttpFixture,
@@ -75,6 +76,16 @@ struct ElementaryStreamFixture {
   std::vector<EncodedSample> samples;
 };
 
+struct DecoderVideoFixture {
+  StreamConfig config;
+  std::vector<EncodedSample> samples;
+  std::vector<MediaTime> presentation_times;
+  int32_t width = 0;
+  int32_t height = 0;
+  std::vector<std::string> frame_digests;
+  std::function<std::string(const DecodedVideoFrame&)> digest_frame;
+};
+
 std::string CapabilityName(Capability capability);
 
 class PortHarness {
@@ -84,6 +95,7 @@ class PortHarness {
   virtual absl::Status RequestData(Player& player, uint32_t track_id,
                                    size_t max_samples);
   virtual absl::Status RequestDecoderData(Decoder& decoder, size_t count);
+  virtual absl::StatusOr<DecoderVideoFixture> LoadDecoderVideoFixture();
   virtual absl::Status InjectError(Player& player, const PortError& error);
   virtual absl::Status AdvancePlayback(Player& player, absl::Duration elapsed);
   virtual std::optional<DecodedVideoFrame> DriveVsync(VideoSink& sink,

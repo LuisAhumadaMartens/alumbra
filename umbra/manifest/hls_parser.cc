@@ -345,7 +345,20 @@ absl::StatusOr<std::string> Expand(
     }
     const std::size_t close = input.find('}', cursor + 1);
     if (close == std::string_view::npos) {
-      return InvalidManifest("unterminated variable reference");
+      if (input.find("{$", cursor) != std::string_view::npos) {
+        return InvalidManifest("unterminated variable reference");
+      }
+      result.append(input.substr(cursor));
+      break;
+    }
+    if (input[cursor + 1] != '$') {
+      const auto inner =
+          input.substr(cursor + 1, close - cursor - 1).find("{$");
+      if (inner != std::string_view::npos) {
+        result.append(input.substr(cursor, inner + 1));
+        cursor += inner + 1;
+        continue;
+      }
     }
     auto name = input.substr(cursor + 1, close - cursor - 1);
     if (name.starts_with('$')) {
@@ -1094,10 +1107,13 @@ class HlsParser {
   absl::Status UpdateDateRangeAd(const HlsDateRange& range, bool repeated) {
     const std::string& id = range.id;
     const auto klass = Get(range.attributes, "CLASS");
+    const auto end_on_next = Get(range.attributes, "END-ON-NEXT");
+    if (options_.strict && end_on_next &&
+        (*end_on_next != "YES" || !klass || Get(range.attributes, "END-DATE") ||
+         Get(range.attributes, "DURATION"))) {
+      return Failure(line_number_, "EXT-X-DATERANGE", "invalid END-ON-NEXT");
+    }
     if (!klass) {
-      if (options_.strict) {
-        return Failure(line_number_, "EXT-X-DATERANGE", "missing CLASS");
-      }
       return absl::OkStatus();
     }
     if (!klass->starts_with("com.apple.hls.interstitial")) {

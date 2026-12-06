@@ -48,6 +48,8 @@ std::string CapabilityName(Capability capability) {
       return "texture-output";
     case Capability::kComponents:
       return "components";
+    case Capability::kDecoderVideoFixture:
+      return "decoder-video-fixture";
     case Capability::kVsyncDrive:
       return "vsync-drive";
     case Capability::kAudioRenderDrive:
@@ -97,6 +99,10 @@ absl::Status PortHarness::RequestData([[maybe_unused]] Player& player,
 absl::Status PortHarness::RequestDecoderData([[maybe_unused]] Decoder& decoder,
                                              [[maybe_unused]] size_t count) {
   return absl::UnimplementedError("port has no decoder data request hook");
+}
+
+absl::StatusOr<DecoderVideoFixture> PortHarness::LoadDecoderVideoFixture() {
+  return absl::UnimplementedError("port has no decoder video fixture");
 }
 
 absl::Status PortHarness::InjectError([[maybe_unused]] Player& player,
