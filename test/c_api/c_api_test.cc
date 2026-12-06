@@ -19,6 +19,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
@@ -112,8 +113,14 @@ TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
   std::shared_ptr<penumbra::test::FakePort> port;
   std::vector<bool> headless_values;
   struct ResetCreator {
+    ResetCreator() = default;
+    ResetCreator(const ResetCreator&) = delete;
+    ResetCreator& operator=(const ResetCreator&) = delete;
+    ResetCreator(ResetCreator&&) = delete;
+    ResetCreator& operator=(ResetCreator&&) = delete;
     ~ResetCreator() { umbra::c_api::testing::SetPlayerCreator({}); }
-  } reset_creator;
+  };
+  const ResetCreator reset_creator;
   umbra::c_api::testing::SetPlayerCreator(
       [&port, &headless_values](umbra::player::PlayerOptions options) {
         headless_values.push_back(options.headless);
@@ -151,7 +158,7 @@ TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
   EXPECT_EQ(player, 0U);
   EXPECT_EQ(headless_values.size(), count);
 
-  for (uint32_t value : {0U, 1U}) {
+  for (const uint32_t value : {0U, 1U}) {
     config.headless = value;
     player = 0;
     ASSERT_EQ(lux_player_create(&config, &player), LUX_STATUS_OK);
