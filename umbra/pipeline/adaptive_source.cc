@@ -1459,15 +1459,21 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   SeekSelection SelectionForSeek(penumbra::MediaTime position) const {
-    SeekSelection selection{.video = video_track_,
+    SeekSelection selection{.period = nullptr,
+                            .video = video_track_,
                             .audio = audio_track_,
-                            .automatic_video = automatic_video_track_};
+                            .automatic_video = automatic_video_track_,
+                            .changed = false};
     if (config_.presentation->protocol != manifest::Protocol::kDash) {
       return selection;
     }
     selection.period = config_.presentation->FindPeriod(position);
     if (selection.period == nullptr) {
-      return SeekSelection{.changed = true};
+      return SeekSelection{.period = nullptr,
+                           .video = nullptr,
+                           .audio = nullptr,
+                           .automatic_video = nullptr,
+                           .changed = true};
     }
     selection.video = TrackForPeriod(*selection.period, video_track_,
                                      penumbra::StreamType::kVideo);
