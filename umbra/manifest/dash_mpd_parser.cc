@@ -2156,16 +2156,17 @@ void ReadProfiles(const Node& root, DashPresentationExtension& extension) {
   }
   std::size_t begin = 0;
   while (begin < profiles->size()) {
-    while (begin < profiles->size() && (*profiles)[begin] == ' ') {
-      ++begin;
+    const std::size_t end = profiles->find(',', begin);
+    const std::string_view profile =
+        absl::StripAsciiWhitespace(std::string_view(*profiles).substr(
+            begin, end == std::string::npos ? end : end - begin));
+    if (!profile.empty()) {
+      extension.profiles.emplace_back(profile);
     }
-    const std::size_t end = profiles->find(' ', begin);
-    const std::size_t length =
-        end == std::string::npos ? profiles->size() - begin : end - begin;
-    if (length > 0) {
-      extension.profiles.emplace_back(profiles->substr(begin, length));
+    if (end == std::string::npos) {
+      break;
     }
-    begin += length + 1;
+    begin = end + 1;
   }
 }
 

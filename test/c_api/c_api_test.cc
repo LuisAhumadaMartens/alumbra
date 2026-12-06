@@ -1,18 +1,32 @@
 #include "umbra/c_api/c_api.h"
 
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "fake_port.h"
 #include "gtest/gtest.h"
+#ifdef LUX_C_API_DESKTOP_PLAYBACK
+#include "penumbra/desktop/desktop_port.h"
+#include "penumbra/interface/components.h"
+#include "umbra/base/task_runner.h"
+#include "umbra/base/test_support/test_task_environment.h"
+#endif
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
@@ -27,12 +41,103 @@
 #include "umbra/player/player_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
+#ifdef LUX_C_API_DESKTOP_PLAYBACK
+#include "umbra/source/file_url.h"
+#endif
 
 extern "C" int RunCConsumerBegin(void);
 extern "C" int RunCConsumerFinish(void);
 extern "C" int RunCLegacyConfig(void);
+extern "C" int RunCPlaybackStart(const char* source, lux_handle* player);
+extern "C" int RunCPlaybackPoll(lux_handle player, uint8_t* ended_event,
+                                uint8_t* error_event, uint8_t* ended_state,
+                                double* duration, double* current_time);
+extern "C" int RunCPlaybackFinish(lux_handle player);
 
 namespace {
+
+#ifdef LUX_C_API_DESKTOP_PLAYBACK
+struct PlaybackConsumption {
+  std::atomic<std::size_t> audio_bytes = 0;
+  std::atomic<std::size_t> non_silent_samples = 0;
+};
+
+class CApiAudioSink final : public penumbra::AudioSink {
+ public:
+  explicit CApiAudioSink(std::shared_ptr<PlaybackConsumption> consumption)
+      : consumption_(std::move(consumption)) {}
+  CApiAudioSink(const CApiAudioSink&) = delete;
+  CApiAudioSink& operator=(const CApiAudioSink&) = delete;
+  CApiAudioSink(CApiAudioSink&&) = delete;
+  CApiAudioSink& operator=(CApiAudioSink&&) = delete;
+
+  ~CApiAudioSink() override { static_cast<void>(Stop()); }
+
+  absl::Status Start(penumbra::AudioInfo format,
+                     std::shared_ptr<penumbra::AudioSource> audio) override {
+    if (audio == nullptr || worker_.joinable() ||
+        format.sample_format != penumbra::SampleFormat::kF32 ||
+        format.channel_count <= 0) {
+      return absl::InvalidArgumentError("invalid test audio source");
+    }
+    audio_ = std::move(audio);
+    stopping_.store(false);
+    worker_ = std::thread([this] {
+      std::vector<uint8_t> buffer(8192);
+      while (!stopping_.load()) {
+        const std::size_t bytes_read = audio_->Read(buffer);
+        consumption_->audio_bytes.fetch_add(bytes_read);
+        const std::span<const uint8_t> samples(buffer.data(), bytes_read);
+        for (std::size_t offset = 0; offset + sizeof(float) <= bytes_read;
+             offset += sizeof(float)) {
+          float sample = 0.0F;
+          std::memcpy(&sample, samples.subspan(offset, sizeof(sample)).data(),
+                      sizeof(sample));
+          if (std::isfinite(sample) && std::abs(sample) > 1e-6F) {
+            consumption_->non_silent_samples.fetch_add(1);
+          }
+        }
+        if (bytes_read == 0) {
+          std::this_thread::yield();
+        }
+      }
+    });
+    return absl::OkStatus();
+  }
+
+  absl::StatusOr<penumbra::TimeDelta> GetOutputLatency() const override {
+    return penumbra::TimeDelta::Zero();
+  }
+
+  absl::Status Stop() override {
+    stopping_.store(true);
+    if (worker_.joinable()) {
+      worker_.join();
+    }
+    audio_.reset();
+    return absl::OkStatus();
+  }
+
+ private:
+  std::shared_ptr<PlaybackConsumption> consumption_;
+  std::shared_ptr<penumbra::AudioSource> audio_;
+  std::atomic<bool> stopping_ = false;
+  std::thread worker_;
+};
+
+class DesktopAudioSinkFactoryReset final {
+ public:
+  DesktopAudioSinkFactoryReset() = default;
+  DesktopAudioSinkFactoryReset(const DesktopAudioSinkFactoryReset&) = delete;
+  DesktopAudioSinkFactoryReset& operator=(const DesktopAudioSinkFactoryReset&) =
+      delete;
+
+  ~DesktopAudioSinkFactoryReset() {
+    penumbra::desktop::SetDefaultAudioSinkFactoryForTesting({});
+    umbra::c_api::testing::SetPlayerCreator({});
+  }
+};
+#endif
 
 class OptionsRunner final : public penumbra::ControlTaskRunner {
  public:
@@ -182,8 +287,8 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               umbra::pipeline::CmcdOptions)
-            -> std::unique_ptr<umbra::pipeline::SampleSource> {
+               umbra::pipeline::CmcdOptions,
+               std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };
         auto created = umbra::player::internal::PlayerAccess::Create(
@@ -223,5 +328,87 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
   EXPECT_EQ(port->ActivePlayers(), 0U);
   umbra::c_api::testing::SetPlayerCreator({});
 }
+
+#ifdef LUX_C_API_DESKTOP_PLAYBACK
+TEST(CApiConsumerTest, ReadsNonSilentPcmFromProgressiveFileAtEos) {
+  umbra::base::TestTaskEnvironment environment;
+  const auto runner = environment.CreateSequencedTaskRunner(
+      umbra::base::TaskPriority::kControl);
+  const auto consumption = std::make_shared<PlaybackConsumption>();
+  const DesktopAudioSinkFactoryReset reset_sink;
+  penumbra::desktop::SetDefaultAudioSinkFactoryForTesting([consumption] {
+    return absl::StatusOr<std::unique_ptr<penumbra::AudioSink>>(
+        std::make_unique<CApiAudioSink>(consumption));
+  });
+  umbra::c_api::testing::SetPlayerCreator(
+      [runner](umbra::player::PlayerOptions options) {
+        options.preroll_ms = 100;
+        options.post_task = [runner](std::function<void()> task,
+                                     std::chrono::microseconds delay) {
+          static_cast<void>(runner->PostDelayedTask(
+              std::move(task), absl::Microseconds(delay.count())));
+        };
+        options.runs_on_sequence = [runner] {
+          return runner->RunsTasksInCurrentSequence();
+        };
+        return umbra::player::Player::Create(std::move(options));
+      });
+
+  const std::filesystem::path fixture =
+      std::filesystem::path(LUX_PROGRESSIVE_FIXTURE_DIR) /
+      "progressive_faststart.mp4";
+  const auto source = umbra::source::FileUrlFromPath(
+      std::filesystem::absolute(fixture).string());
+  ASSERT_TRUE(source.ok()) << source.status();
+  const auto run_on_sequence = [&environment,
+                                &runner](std::function<void()> task) {
+    EXPECT_TRUE(runner->PostTask(std::move(task)));
+    environment.RunUntilIdle();
+  };
+  int start_status = 1;
+  lux_handle player = 0;
+  run_on_sequence(
+      [&] { start_status = RunCPlaybackStart(source->c_str(), &player); });
+  ASSERT_EQ(start_status, 0);
+
+  uint8_t ended_event = 0;
+  uint8_t error_event = 0;
+  uint8_t ended_state = 0;
+  double duration = 0.0;
+  double current_time = 0.0;
+  int poll_status = 0;
+  for (std::size_t index = 0;
+       index < 100000 &&
+       (ended_event == 0 || consumption->non_silent_samples.load() == 0) &&
+       poll_status == 0 && error_event == 0;
+       ++index) {
+    environment.FastForwardBy(absl::Milliseconds(10));
+    uint8_t observed_ended = 0;
+    uint8_t observed_error = 0;
+    run_on_sequence([&] {
+      poll_status = RunCPlaybackPoll(player, &observed_ended, &observed_error,
+                                     &ended_state, &duration, &current_time);
+    });
+    ended_event |= observed_ended;
+    error_event |= observed_error;
+    if (poll_status != 0 || error_event != 0) {
+      break;
+    }
+    std::this_thread::yield();
+  }
+  int finish_status = 1;
+  run_on_sequence([&] { finish_status = RunCPlaybackFinish(player); });
+
+  EXPECT_EQ(poll_status, 0);
+  EXPECT_EQ(finish_status, 0);
+  EXPECT_EQ(error_event, 0);
+  EXPECT_NE(ended_event, 0);
+  EXPECT_EQ(ended_state, 1);
+  EXPECT_GT(duration, 0.0);
+  EXPECT_GT(current_time, 0.0);
+  EXPECT_GT(consumption->audio_bytes.load(), 0U);
+  EXPECT_GT(consumption->non_silent_samples.load(), 0U);
+}
+#endif
 
 }

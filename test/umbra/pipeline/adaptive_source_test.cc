@@ -761,8 +761,8 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   script.response_start = absl::Milliseconds(1);
   script.completion = absl::Milliseconds(2);
   script.chunks.push_back(
-      {.data = penumbra::SharedBytes::Adopt(std::vector<uint8_t>(
-           fixture.begin() + 1213, fixture.begin() + 1277)),
+      {.data = penumbra::SharedBytes::Adopt(
+           std::vector<uint8_t>(fixture.begin(), fixture.begin() + 1277)),
        .arrival_time = absl::Milliseconds(2)});
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
@@ -777,18 +777,15 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   auto requests = transport->Requests();
   ASSERT_EQ(requests.size(), 1U);
   ASSERT_TRUE(requests[0].range.has_value());
-  EXPECT_EQ(requests[0].range->offset, 1213U);
-  EXPECT_EQ(requests[0].range->length, 64U);
+  EXPECT_EQ(requests[0].range->offset, 0U);
+  EXPECT_EQ(requests[0].range->length, 1277U);
   transport->Pump();
   environment.RunUntilIdle();
   requests = transport->Requests();
   const auto init = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kInit;
   });
-  ASSERT_NE(init, requests.end());
-  ASSERT_TRUE(init->range.has_value());
-  EXPECT_EQ(init->range->offset, 0U);
-  EXPECT_EQ(init->range->length, 1213U);
+  EXPECT_EQ(init, requests.end());
   const auto media = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kMedia;
   });
@@ -1592,6 +1589,60 @@ std::string CmcdLiveMpd() {
     </MPD>)";
 }
 
+TEST(AdaptiveSourceTest, DashRefreshHonorsSnapshotMpdSizeLimit) {
+  for (const auto [size, use_snapshot] :
+       {std::pair{std::size_t{65536}, true},
+        std::pair{std::size_t{65537}, true},
+        std::pair{std::size_t{65536}, false},
+        std::pair{std::size_t{65537}, false}}) {
+    auto parsed = manifest::ParseDashMpd(CmcdLiveMpd());
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    base::TestTaskEnvironment environment;
+    auto config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
+    settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+    ASSERT_TRUE(store
+                    .Set(settings::Layer::kIntegrator,
+                         settings::kDashMpdMaxBytes, std::uint64_t{65536})
+                    .ok());
+    if (use_snapshot) {
+      config.settings = store.TakeSnapshot();
+    } else {
+      config.max_mpd_bytes = 65536;
+    }
+    auto transport = std::make_shared<RefreshTransport>();
+    ScriptRefreshMedia(*transport);
+    std::string xml = CmcdLiveMpd();
+    xml.replace(xml.find("dynamic"), 7, "static");
+    xml.insert(xml.find(">\n"), " mediaPresentationDuration=\"PT12S\"");
+    ASSERT_LT(xml.size(), size);
+    xml.append(size - xml.size(), ' ');
+    penumbra::test::HttpScript script;
+    script.chunks.push_back({.data = penumbra::SharedBytes::Adopt(
+                                 std::vector<uint8_t>(xml.begin(), xml.end())),
+                             .arrival_time = absl::ZeroDuration()});
+    ASSERT_TRUE(transport->manifest->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+    environment.FastForwardBy(absl::Seconds(1));
+    ASSERT_EQ(transport->manifest->Requests().size(), 1U);
+    transport->manifest->Pump();
+    environment.RunUntilIdle();
+    EXPECT_EQ(sink->changed_duration.has_value(), size == 65536);
+    EXPECT_FALSE(sink->error.has_value());
+    runner->PostTask([&] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+}
+
 TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {
   const std::string initial_xml = R"(
     <MPD type="dynamic" availabilityStartTime="1970-01-01T00:00:00Z"
@@ -2211,6 +2262,20 @@ TEST(AdaptiveSourceTest, HlsRenditionSelectionStillSearchesAcrossPeriods) {
   AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
   manifest::Presentation presentation = *config.presentation;
   presentation.protocol = manifest::Protocol::kHls;
+  manifest::Period first = *presentation.periods.front();
+  manifest::SwitchingSet video = *first.switching_sets.front();
+  manifest::Track video_track = *video.tracks.front();
+  video_track.allowed_audio.emplace_back("audio");
+  video.tracks.front() = manifest::Freeze(std::move(video_track));
+  first.switching_sets.front() = manifest::Freeze(std::move(video));
+  manifest::SwitchingSet first_audio;
+  first_audio.id = manifest::SwitchingSetId("audio");
+  first_audio.type = penumbra::StreamType::kAudio;
+  first_audio.tracks.push_back(
+      MakeTrackAt("audio-first", penumbra::StreamType::kAudio, 0,
+                  "https://cdn.example/audio-first.m4s"));
+  first.switching_sets.push_back(manifest::Freeze(std::move(first_audio)));
+  presentation.periods.front() = manifest::Freeze(std::move(first));
   manifest::Period second = *presentation.periods.back();
   manifest::SwitchingSet audio;
   audio.id = manifest::SwitchingSetId("audio");
@@ -2859,6 +2924,142 @@ TEST(AdaptiveSourceTest,
   EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
 }
 
+TEST(AdaptiveSourceTest, HlsVideoSelectionRejectsUnallowedAudioSwitchingSet) {
+  constexpr std::string_view playlist =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"selected\",NAME=\"Spanish\","
+      "LANGUAGE=\"es\",AUTOSELECT=YES,URI=\"https://primary.example/es.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"English\","
+      "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"https://other.example/en.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"selected\"\n"
+      "https://primary.example/video.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO=\"other\"\n"
+      "https://other.example/video.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=3000000,AUDIO=\"selected\"\n"
+      "https://primary.example/video-high.m3u8\n";
+  auto parsed = manifest::ParseHlsPlaylist(playlist);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto audio =
+      manifest::HlsRenditionTrackId({.type = manifest::RenditionType::kAudio,
+                                     .group_id = "selected",
+                                     .name = "Spanish",
+                                     .language = "es",
+                                     .characteristics = ""});
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  parsed->type = manifest::PresentationType::kStatic;
+  manifest::Period period = *parsed->periods.front();
+  std::vector<std::string> video_ids;
+  for (auto& immutable_set : period.switching_sets) {
+    manifest::SwitchingSet set = *immutable_set;
+    for (auto& immutable_track : set.tracks) {
+      manifest::Track track = *immutable_track;
+      if (set.type == penumbra::StreamType::kVideo) {
+        video_ids.push_back(track.id.Value());
+        ASSERT_FALSE(track.allowed_audio.empty());
+      }
+      track.segments = MakeTrackAt(track.id.Value(), set.type, 0,
+                                   "https://primary.example/media.ts")
+                           ->segments;
+      immutable_track = manifest::Freeze(std::move(track));
+    }
+    immutable_set = manifest::Freeze(std::move(set));
+  }
+  ASSERT_EQ(video_ids.size(), 3U);
+  parsed->periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.initial_audio_track = audio;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_EQ(source->SelectedVideoTrackId(), video_ids[0]);
+  ASSERT_EQ(source->SelectedAudioTrackId(), audio.Value());
+  runner->PostTask([&] {
+    EXPECT_FALSE(source->SelectVideoTrack(video_ids[1]));
+    EXPECT_EQ(source->SelectedVideoTrackId(), video_ids[0]);
+    EXPECT_EQ(source->SelectedAudioTrackId(), audio.Value());
+    EXPECT_TRUE(source->SelectVideoTrack(video_ids[2]));
+    EXPECT_EQ(source->SelectedVideoTrackId(), video_ids[2]);
+    EXPECT_EQ(source->SelectedAudioTrackId(), audio.Value());
+  });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, HlsAudioSelectionRejectsUnallowedSwitchingSet) {
+  constexpr std::string_view playlist =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"English\","
+      "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"https://alternative.example/"
+      "en.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"selected\",NAME=\"Spanish\","
+      "LANGUAGE=\"es\",AUTOSELECT=YES,URI=\"https://primary.example/es.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"selected\",NAME=\"French\","
+      "LANGUAGE=\"fr\",AUTOSELECT=YES,URI=\"https://primary.example/fr.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"selected\"\n"
+      "https://alternative.example/video.m3u8\n";
+  auto parsed = manifest::ParseHlsPlaylist(playlist);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto track_id = [](std::string group, std::string name,
+                           std::string language) {
+    return manifest::HlsRenditionTrackId(
+        {.type = manifest::RenditionType::kAudio,
+         .group_id = std::move(group),
+         .name = std::move(name),
+         .language = std::move(language),
+         .characteristics = ""});
+  };
+  const auto selected = track_id("selected", "Spanish", "es");
+  const auto allowed = track_id("selected", "French", "fr");
+  const auto other = track_id("other", "English", "en");
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  parsed->type = manifest::PresentationType::kStatic;
+  manifest::Period period = *parsed->periods.front();
+  std::string video_id;
+  for (auto& immutable_set : period.switching_sets) {
+    manifest::SwitchingSet set = *immutable_set;
+    for (auto& immutable_track : set.tracks) {
+      manifest::Track track = *immutable_track;
+      if (set.type == penumbra::StreamType::kVideo) {
+        video_id = track.id.Value();
+        ASSERT_FALSE(track.allowed_audio.empty());
+      }
+      track.segments = MakeTrackAt(track.id.Value(), set.type, 0,
+                                   "https://primary.example/media.ts")
+                           ->segments;
+      immutable_track = manifest::Freeze(std::move(track));
+    }
+    immutable_set = manifest::Freeze(std::move(set));
+  }
+  parsed->periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.initial_audio_track = selected;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(video_id.empty());
+  ASSERT_EQ(source->SelectedVideoTrackId(), video_id);
+  ASSERT_EQ(source->SelectedAudioTrackId(), selected.Value());
+  runner->PostTask([&] {
+    EXPECT_FALSE(source->SelectAudioTrack(other.Value()));
+    EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
+    EXPECT_EQ(source->SelectedVideoTrackId(), video_id);
+    EXPECT_TRUE(source->SelectAudioTrack(allowed.Value()));
+    EXPECT_EQ(source->SelectedAudioTrackId(), allowed.Value());
+  });
+  environment.RunUntilIdle();
+}
+
 TEST(AdaptiveSourceTest, HlsAudioFailureDoesNotLeaveVideoRenditionGroup) {
   constexpr std::string_view playlist =
       "#EXTM3U\n"
@@ -3060,6 +3261,20 @@ TEST(AdaptiveSourceTest, HlsAudioSteeringCloneKeepsSelectedTrack) {
   ASSERT_TRUE(index.ok());
   track.segments = manifest::SegmentIndexProvider::Resolved(*index);
   set.tracks.front() = manifest::Freeze(std::move(track));
+  manifest::SwitchingSet video;
+  video.id = manifest::SwitchingSetId("video");
+  video.type = penumbra::StreamType::kVideo;
+  for (const std::string id :
+       {"video-initial", "video-compatible", "video-incompatible"}) {
+    manifest::Track video_track =
+        *MakeTrackAt(id, penumbra::StreamType::kVideo, 0,
+                     "https://primary.example/video.ts");
+    video_track.allowed_audio = {id == "video-incompatible"
+                                     ? manifest::SwitchingSetId("other")
+                                     : set.id};
+    video.tracks.push_back(manifest::Freeze(std::move(video_track)));
+  }
+  period.switching_sets.push_back(manifest::Freeze(std::move(video)));
   period.switching_sets.front() = manifest::Freeze(std::move(set));
   presentation.periods.front() = manifest::Freeze(std::move(period));
   config.presentation =
@@ -3110,12 +3325,26 @@ TEST(AdaptiveSourceTest, HlsAudioSteeringCloneKeepsSelectedTrack) {
   transport->alternative->Pump();
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
-  EXPECT_EQ(transport->urls,
-            (std::vector<std::string>{
-                "https://steering.example/steer?_HLS_pathway=primary",
-                "https://primary.example/segment0.ts",
-                "https://alternative.example/segment1.ts"}));
+  EXPECT_EQ(
+      std::ranges::count(transport->urls,
+                         "https://steering.example/steer?_HLS_pathway=primary"),
+      1);
+  EXPECT_EQ(std::ranges::count(transport->urls,
+                               "https://primary.example/segment0.ts"),
+            1);
+  EXPECT_EQ(std::ranges::count(transport->urls,
+                               "https://alternative.example/segment1.ts"),
+            1);
   EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] {
+    const std::string previous_video = source->SelectedVideoTrackId();
+    EXPECT_FALSE(source->SelectVideoTrack("video-incompatible"));
+    EXPECT_EQ(source->SelectedVideoTrackId(), previous_video);
+    EXPECT_TRUE(source->SelectVideoTrack("video-compatible"));
+    EXPECT_EQ(source->SelectedVideoTrackId(), "video-compatible");
+  });
+  environment.RunUntilIdle();
+  EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
 }
