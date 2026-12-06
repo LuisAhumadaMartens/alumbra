@@ -1940,7 +1940,9 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
       .duration = penumbra::TimeDelta::FromMicroseconds(*duration_micros),
       .uri = std::move(*uri),
       .byte_range = byte_range,
-      .init_index = std::nullopt,
+      .init_index = parameters.init_sections.empty()
+                        ? std::nullopt
+                        : std::optional<std::size_t>{0},
       .key_index = std::nullopt,
       .discontinuity_sequence = 0,
       .gap = false,

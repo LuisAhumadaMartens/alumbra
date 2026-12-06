@@ -151,6 +151,10 @@ anchor if the date is earlier. Later anchors can change the mapping. Segments be
 tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;
 without an anchor their wall-clock times remain unknown.
 
+When refreshing a parsed HLS media playlist, overlapping media sequence numbers must retain their discontinuity
+sequence even when a changed boundary would move a segment to another period. A change is rejected as an invalid
+manifest. Independent rendition playlists have separate sequence spaces and are not compared with one another.
+
 | Index | Storage | Use |
 |-------|---------|-----|
 | `ExplicitSegmentIndex` | A vector of `Segment` | HLS playlists, DASH `SegmentList`, `sidx` |

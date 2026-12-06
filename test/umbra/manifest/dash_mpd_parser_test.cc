@@ -1363,6 +1363,38 @@ TEST(DashMpdParserTest, MatchesSegmentListAndSidxExpectedModelGolden) {
   ExpectGolden("list-and-sidx");
 }
 
+TEST(DashMpdParserTest, SegmentListReferencesItsInitialisation) {
+  for (const bool with_init : {false, true}) {
+    SCOPED_TRACE(with_init);
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT2S'>"
+        "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentList duration='1'>" +
+        std::string(with_init ? "<Initialization sourceURL='init.mp4'/>" : "") +
+        "<SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/>"
+        "</SegmentList></Representation></AdaptationSet></Period></MPD>";
+    const auto parsed =
+        ParseDashMpd(xml, "https://cdn.example/path/manifest.mpd");
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const SegmentIndex* index = parsed->periods.at(0)
+                                    ->switching_sets.at(0)
+                                    ->tracks.at(0)
+                                    ->segments.Index();
+    ASSERT_NE(index, nullptr);
+    ASSERT_EQ(index->size(), 2U);
+    ASSERT_EQ(index->InitSections().size(), with_init ? 1U : 0U);
+    for (std::size_t i = 0; i < index->size(); ++i) {
+      if (with_init) {
+        ASSERT_TRUE(index->At(i).init_index.has_value());
+        EXPECT_EQ(index->InitSections().at(*index->At(i).init_index).uri,
+                  "init.mp4");
+      } else {
+        EXPECT_FALSE(index->At(i).init_index.has_value());
+      }
+    }
+  }
+}
+
 TEST(DashMpdParserTest, MatchesLiveEventsAndProtectionExpectedModelGolden) {
   ExpectGolden("live-events");
 }
