@@ -1,9 +1,15 @@
 import argparse
+import base64
+import binascii
 import concurrent.futures
+import hashlib
+import hmac
+import io
 import json
 import pathlib
 import re
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.parse
@@ -14,6 +20,22 @@ import yaml
 
 class InventoryError(Exception):
     pass
+
+
+LICENSE_EVIDENCE = {
+    ("khroma", "2.1.0"): {
+        "archive_sha256": "8963d209f3a682374d7f7e45e5fa361a58fc060c8528df6656fae0fc7c508110",
+        "file": "package/license",
+        "file_sha256": "66b333b0f66759a0b710459e03f7029abe17f4358114a128d2c972e642961b49",
+        "license": "MIT",
+    },
+    ("svg-tags", "1.0.0"): {
+        "archive_sha256": "910d8e7b8ea8e1b944c7cf6410934d4461e0ed87bbdf075fa331ea6e266fbe2e",
+        "file": "package/LICENSE",
+        "file_sha256": "4fa26a349d96c6bf268296011d84a70d18a1e85dfbef9a3c3f785c97e28d1f5d",
+        "license": "MIT",
+    },
+}
 
 
 def npm_name_from_path(path):
@@ -217,6 +239,65 @@ def fetch_json(url):
         time.sleep(min(2 ** attempt, 4))
 
 
+def fetch_archive(url):
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "Lux-dependency-inventory/1.0"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        content = response.read(10 * 1024 * 1024 + 1)
+    if len(content) > 10 * 1024 * 1024:
+        raise InventoryError("license evidence archive exceeds size limit")
+    return content
+
+
+def verified_license_evidence(package, archive_fetcher):
+    evidence = LICENSE_EVIDENCE.get((package["name"], package["version"]))
+    source = package.get("registry_source")
+    if not evidence or package["ecosystem"] != "npm" or not source:
+        return None
+    if urllib.parse.urlparse(source).scheme != "https" or (
+            urllib.parse.urlparse(source).hostname != "registry.npmjs.org"):
+        raise InventoryError("license evidence archive is not from the npm registry")
+    if package.get("integrity_matches_registry") is not True:
+        raise InventoryError("license evidence requires matching lock and registry integrity")
+    content = archive_fetcher(source)
+    if hashlib.sha256(content).hexdigest() != evidence["archive_sha256"]:
+        raise InventoryError("license evidence archive checksum mismatch")
+    integrities = {entry.get("integrity") for entry in package["lock_entries"]
+                   if entry.get("integrity")}
+    if not integrities:
+        raise InventoryError("license evidence lacks lockfile integrity")
+    for integrity in integrities:
+        matched = False
+        for token in integrity.split():
+            algorithm, separator, encoded = token.partition("-")
+            if not separator or algorithm not in ("sha256", "sha384", "sha512"):
+                continue
+            try:
+                expected = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+            digest = hashlib.new(algorithm, content).digest()
+            if hmac.compare_digest(digest, expected):
+                matched = True
+        if not matched:
+            raise InventoryError("license evidence archive does not match lockfile integrity")
+    with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
+        members = [member for member in archive.getmembers()
+                   if member.name == evidence["file"]]
+        if len(members) != 1 or not members[0].isfile() or members[0].size > 65536:
+            raise InventoryError("license evidence file missing or invalid")
+        handle = archive.extractfile(members[0])
+        if handle is None or hashlib.sha256(handle.read()).hexdigest() != evidence["file_sha256"]:
+            raise InventoryError("license evidence file checksum mismatch")
+    return {
+        "license": evidence["license"],
+        "archive_url": source,
+        "archive_sha256": evidence["archive_sha256"],
+        "path": evidence["file"],
+        "file_sha256": evidence["file_sha256"],
+    }
+
+
 def npm_metadata_fields(package, data):
     if data.get("name", "").lower() != package["name"].lower():
         raise InventoryError(f"registry package name mismatch for {package['name']}@{package['version']}")
@@ -278,13 +359,14 @@ def pypi_metadata_fields(package, data):
     }
 
 
-def resolve_package(package, fetcher=fetch_json):
+def resolve_package(package, fetcher=fetch_json, archive_fetcher=fetch_archive):
     url = metadata_url(package)
     result = dict(package)
     result["registry_metadata_url"] = url
     try:
         metadata = fetcher(url)
-    except Exception as error:
+    except (urllib.error.URLError, TimeoutError, ConnectionError,
+            json.JSONDecodeError, UnicodeDecodeError) as error:
         result.update({
             "licenses": [],
             "registry_source": None,
@@ -328,6 +410,8 @@ def resolve_package(package, fetcher=fetch_json):
             integrity_matches is not False
             and (registry_sources or integrity_matches is True)
         )
+    result["license_evidence"] = None
+    result["license_evidence_error"] = None
     if registry_licenses and source_trusted:
         result["license"] = registry_licenses
         result["license_source"] = url
@@ -348,6 +432,19 @@ def resolve_package(package, fetcher=fetch_json):
             result["license_status"] = "registry-source-unverified"
         else:
             result["license_status"] = "not-declared"
+        if not local_licenses and not result.get("registry_error") and source_trusted:
+            try:
+                evidence = verified_license_evidence(result, archive_fetcher)
+            except (urllib.error.URLError, TimeoutError, ConnectionError,
+                    tarfile.TarError, OSError, InventoryError) as error:
+                result["license_evidence_error"] = f"{type(error).__name__}: {error}"
+            else:
+                if evidence:
+                    result["license"] = [evidence["license"]]
+                    result["license_source"] = (
+                        f'{evidence["archive_url"]}#{evidence["path"]}')
+                    result["license_status"] = "verified-tarball"
+                    result["license_evidence"] = evidence
     result["licenses"] = result["license"]
     result["lock_licenses"] = sorted(set(package["lock_licenses"]))
     if package["ecosystem"] == "pypi" and "artifacts" not in result:
@@ -378,6 +475,20 @@ def summary_for(packages):
             summary["license_unknown"] += 1
             counts["license_unknown"] += 1
     return summary
+
+
+def inventory_problems(packages):
+    problems = []
+    for package in packages:
+        identity = f'{package["ecosystem"]} {package["name"]}@{package["version"]}'
+        if package.get("registry_error"):
+            problems.append(f'{identity}: registry metadata unavailable: {package["registry_error"]}')
+        if package.get("integrity_matches_registry") is False:
+            problems.append(f"{identity}: lockfile and registry integrity mismatch")
+        if not package.get("license"):
+            detail = package.get("license_evidence_error") or package.get("license_status")
+            problems.append(f"{identity}: unresolved license: {detail}")
+    return problems
 
 
 def cyclonedx_license_entries(values):
@@ -480,14 +591,10 @@ def main():
             sbom = merge_sbom(packages)
             args.sbom_output.parent.mkdir(parents=True, exist_ok=True)
             args.sbom_output.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
-        for package in packages:
-            if not package["license"]:
-                print(
-                    f"license not asserted: {package['ecosystem']} "
-                    f"{package['name']}@{package['version']}",
-                    file=sys.stderr,
-                )
-        return 0
+        problems = inventory_problems(packages)
+        for problem in problems:
+            print(f"license inventory incomplete: {problem}", file=sys.stderr)
+        return 1 if problems else 0
     except (OSError, ValueError, TypeError, json.JSONDecodeError,
             InventoryError, yaml.YAMLError) as error:
         print(f"license inventory failed: {error}", file=sys.stderr)

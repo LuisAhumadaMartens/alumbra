@@ -1,7 +1,14 @@
+import base64
+import hashlib
+import io
 import json
 import pathlib
+import sys
+import tarfile
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 import dependency_lock_licenses as licenses
 
@@ -182,6 +189,107 @@ class DependencyLockLicensesTest(unittest.TestCase):
         self.assertEqual(resolved["license"], ["MIT"])
         self.assertEqual(resolved["license_status"], "lockfile")
         self.assertFalse(resolved["integrity_matches_registry"])
+
+    def test_registry_failures_are_reported_but_programming_errors_are_not_hidden(self):
+        package = {
+            "name": "example", "version": "1.2.3", "ecosystem": "npm",
+            "purl": "pkg:npm/example@1.2.3",
+            "lock_entries": [{"file": "package-lock.json", "entry": "node_modules/example"}],
+            "lock_licenses": ["MIT"],
+        }
+        for error in (urllib.error.URLError("offline"), json.JSONDecodeError("bad", "", 0)):
+            with self.subTest(error=error):
+                def unavailable(_):
+                    raise error
+                result = licenses.resolve_package(package, unavailable)
+                self.assertEqual(result["license"], ["MIT"])
+                self.assertTrue(result["registry_error"])
+                self.assertIn("registry metadata unavailable", licenses.inventory_problems([result])[0])
+
+        def bug(_):
+            raise RuntimeError("bug")
+        with self.assertRaisesRegex(RuntimeError, "bug"):
+            licenses.resolve_package(package, bug)
+
+    def test_checksum_verified_tarball_evidence_and_tampering(self):
+        content = b"The MIT License (MIT)\n"
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+            member = tarfile.TarInfo("package/LICENSE")
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+        archive_bytes = stream.getvalue()
+        integrity = "sha512-" + base64.b64encode(
+            hashlib.sha512(archive_bytes).digest()).decode()
+        evidence = {
+            "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
+            "file": "package/LICENSE",
+            "file_sha256": hashlib.sha256(content).hexdigest(),
+            "license": "MIT",
+        }
+        package = {
+            "name": "example", "version": "1.2.3", "ecosystem": "npm",
+            "purl": "pkg:npm/example@1.2.3",
+            "lock_entries": [{
+                "file": "pnpm-lock.yaml", "entry": "example@1.2.3",
+                "integrity": integrity, "source": None,
+            }],
+            "lock_licenses": [],
+        }
+        metadata = {
+            "name": "example", "version": "1.2.3",
+            "dist": {"integrity": integrity,
+                     "tarball": "https://registry.npmjs.org/example/-/example-1.2.3.tgz"},
+        }
+        with mock.patch.dict(licenses.LICENSE_EVIDENCE, {("example", "1.2.3"): evidence}):
+            resolved = licenses.resolve_package(
+                package, lambda _: metadata, lambda _: archive_bytes)
+            tampered = licenses.resolve_package(
+                package, lambda _: metadata, lambda _: b"tampered")
+            incorrect = {**package, "lock_entries": [{
+                **package["lock_entries"][0], "integrity": "sha512-aW52YWxpZA==",
+            }]}
+            metadata_wrong = {**metadata, "dist": {
+                **metadata["dist"], "integrity": "sha512-aW52YWxpZA==",
+            }}
+            bad_lock = licenses.resolve_package(
+                incorrect, lambda _: metadata_wrong, lambda _: archive_bytes)
+        self.assertEqual(resolved["license"], ["MIT"])
+        self.assertEqual(resolved["license_status"], "verified-tarball")
+        self.assertEqual(resolved["license_evidence"]["file_sha256"], evidence["file_sha256"])
+        self.assertEqual(tampered["license"], [])
+        self.assertIn("checksum mismatch", tampered["license_evidence_error"])
+        self.assertTrue(licenses.inventory_problems([tampered]))
+        self.assertEqual(bad_lock["license"], [])
+        self.assertIn("does not match lockfile integrity", bad_lock["license_evidence_error"])
+
+    def test_main_writes_both_artifacts_before_failing_for_each_problem(self):
+        package = {
+            "name": "example", "version": "1.2.3", "ecosystem": "npm",
+            "purl": "pkg:npm/example@1.2.3", "license": ["MIT"],
+            "license_status": "lockfile", "lock_entries": [],
+            "registry_error": None, "integrity_matches_registry": True,
+        }
+        cases = [
+            {"registry_error": "offline"},
+            {"integrity_matches_registry": False},
+            {"license": [], "license_status": "not-declared"},
+            {},
+        ]
+        for changes in cases:
+            with self.subTest(changes=changes):
+                resolved = {**package, **changes}
+                output = self.root / "inventory.json"
+                sbom = self.root / "sbom.json"
+                with mock.patch.object(sys, "argv", [
+                        "dependency_lock_licenses.py", "--output", str(output),
+                        "--sbom-output", str(sbom), "package-lock.json",
+                ]), mock.patch.object(licenses, "lockfile_packages", return_value=[]), \
+                        mock.patch.object(licenses, "resolve_inventory", return_value=[resolved]):
+                    status = licenses.main()
+                self.assertEqual(status, 1 if changes else 0)
+                self.assertEqual(json.loads(output.read_text())["packages"], [resolved])
+                self.assertEqual(json.loads(sbom.read_text())["bomFormat"], "CycloneDX")
 
     def test_merges_licenses_into_existing_cyclonedx_and_adds_missing_packages(self):
         packages = [{
