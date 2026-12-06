@@ -271,6 +271,26 @@ class LiteralLintTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(check_literals.violations(value, 'ui'))
 
+    def test_detects_compose_named_path_coordinates(self):
+        for value in ('path.moveTo(x = 1f, y = 2f)',
+                      'path.lineTo(\n  y = -0.5F,\n  x = +3e1f,\n)',
+                      'path.moveTo(x=0.0f,y=24.0f)'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui.kt'))
+        for value in ('path.moveTo(x = x, y = y)',
+                      'path.lineTo(x = 1f * scale, y = 2f)',
+                      'path.lineTo(x = 1f, y = height)'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.kt'))
+
+    def test_scans_compose_named_path_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra'
+            source.mkdir()
+            (source / 'controls.kt').write_text('path.moveTo(x = 1f, y = 2f)')
+            self.assertEqual(check_literals.check(root), ['antumbra/controls.kt:1: literal icon path'])
+
     def test_scans_swift_renderer_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

@@ -104,15 +104,22 @@ class FakeHarness final : public PortHarness {
       override {
     conformance::ByteStreamFixture fixture{.url = "fake://conformance/fixture",
                                            .bytes = {0, 1, 2, 127, 128, 255},
-                                           .seekable = false};
+                                           .seekable = true};
     ByteStreamScript script;
     script.info.seekable = fixture.seekable;
     script.info.size = fixture.bytes.size();
     script.info.final_url = fixture.url;
-    script.chunks.push_back({.data = SharedBytes::Adopt(fixture.bytes),
+    script.chunks.push_back({.data = SharedBytes::Adopt({0, 1, 2}),
                              .arrival_time = absl::Milliseconds(1)});
+    script.chunks.push_back({.data = SharedBytes::Adopt({127, 128, 255}),
+                             .arrival_time = absl::Milliseconds(2)});
     port_.ByteStreams().SetScript(std::move(script));
     return fixture;
+  }
+
+  absl::StatusOr<conformance::ByteStreamFixture> LoadByteStreamRangeFixture()
+      override {
+    return LoadByteStreamFixture();
   }
 
   size_t StepByteStream(size_t max_events) override {
@@ -148,6 +155,7 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
                        Capability::kVsyncDrive, Capability::kAudioRenderDrive,
                        Capability::kHttpFixture, Capability::kTransportStep,
                        Capability::kByteStreamFixture,
+                       Capability::kByteStreamRangeFixture,
                        Capability::kByteStreamStep,
                        Capability::kByteStreamErrorFixture},
       .capability_query_budget = absl::Milliseconds(1)};
