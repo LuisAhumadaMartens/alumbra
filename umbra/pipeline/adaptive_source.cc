@@ -1095,6 +1095,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
          .manifest_url = config_.manifest_url,
          .transport = config_.transport,
          .runner = config_.runner,
+         .max_mpd_bytes = config_.max_mpd_bytes,
          .cmcd = config_.fetch.cmcd.has_value()
                      ? std::make_optional(manifest::DashRefreshCmcd{
                            .query = config_.fetch.cmcd->query,
@@ -2523,6 +2524,8 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
   }
   if (config.settings.has_value()) {
     const settings::Snapshot& snapshot = *config.settings;
+    config.max_mpd_bytes =
+        static_cast<std::size_t>(snapshot.Get(settings::kDashMpdMaxBytes));
     config.recovery.failover_enabled =
         snapshot.Get(settings::kStreamingFailoverEnabled);
     config.recovery.content_steering_enabled =
