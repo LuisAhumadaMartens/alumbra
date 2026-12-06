@@ -1,5 +1,5 @@
+#include <clocale>
 #include <cstdint>
-#include <locale>
 #include <string>
 #include <vector>
 
@@ -35,15 +35,16 @@ TEST(ArgumentsTest, RejectsInvalidStartTime) {
 }
 
 TEST(ArgumentsTest, ParsesDecimalStartTimesIndependentlyOfLocale) {
-  class CommaDecimal final : public std::numpunct<char> {
-   protected:
-    [[nodiscard]] char do_decimal_point() const override { return ','; }
-  };
-  const std::locale previous = std::locale::global(
-      std::locale(std::locale::classic(), new CommaDecimal));
+  const char* const current = std::setlocale(LC_NUMERIC, nullptr);
+  ASSERT_NE(current, nullptr);
+  const std::string previous(current);
+  if (std::setlocale(LC_NUMERIC, "de_DE.UTF-8") == nullptr &&
+      std::setlocale(LC_NUMERIC, "de_DE.utf8") == nullptr) {
+    GTEST_SKIP() << "German UTF-8 locale is unavailable";
+  }
   const ParseResult result = ParseArguments({"--start", "1.25e1", "movie.mkv"});
   const ParseResult comma = ParseArguments({"--start", "1,25", "movie.mkv"});
-  std::locale::global(previous);
+  EXPECT_NE(std::setlocale(LC_NUMERIC, previous.c_str()), nullptr);
   EXPECT_TRUE(result.error.empty());
   ASSERT_TRUE(result.options.start_seconds.has_value());
   EXPECT_DOUBLE_EQ(*result.options.start_seconds, 12.5);
