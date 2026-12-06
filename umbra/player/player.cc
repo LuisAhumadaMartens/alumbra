@@ -690,22 +690,23 @@ class Player::Impl {
   }
 
   bool ClearVideoTrackSelection() {
-    if (video_auto_selection_id_.empty()) {
-      return false;
-    }
-    const auto auto_track = std::ranges::find(
-        video_tracks_, video_auto_selection_id_, &VideoTrack::id);
-    if (auto_track == video_tracks_.end()) {
-      return false;
-    }
-    if (auto_track->selected) {
-      return machine_.ClearVideoTrackSelection();
-    }
     if (!machine_.ClearVideoTrackSelection()) {
       return false;
     }
+    const std::string automatic_id = machine_.SelectedVideoTrackId();
+    if (automatic_id.empty()) {
+      return true;
+    }
+    const auto auto_track =
+        std::ranges::find(video_tracks_, automatic_id, &VideoTrack::id);
+    if (auto_track == video_tracks_.end()) {
+      return true;
+    }
+    if (auto_track->selected) {
+      return true;
+    }
     for (VideoTrack& track : video_tracks_) {
-      track.selected = track.id == video_auto_selection_id_;
+      track.selected = track.id == automatic_id;
     }
     QueueTrackEvent(pipeline::MediaEventType::kVideoTracksChange);
     return true;
@@ -1041,13 +1042,6 @@ class Player::Impl {
         QueueTrackEvent(pipeline::MediaEventType::kVideoTrackRemove, track.id);
       }
     }
-    if (video_auto_selection_id_.empty()) {
-      const auto initially_selected = std::ranges::find_if(
-          next_video, [](const VideoTrack& track) { return track.selected; });
-      if (initially_selected != next_video.end()) {
-        video_auto_selection_id_ = initially_selected->id;
-      }
-    }
     const auto selected_video = std::ranges::find_if(
         next_video, [](const VideoTrack& track) { return track.selected; });
     const std::string new_video_id =
@@ -1060,9 +1054,6 @@ class Player::Impl {
     }
     if (video_selection_changed) {
       QueueTrackEvent(pipeline::MediaEventType::kVideoTracksChange);
-    }
-    if (video_tracks_.empty()) {
-      video_auto_selection_id_.clear();
     }
   }
 
@@ -1095,7 +1086,6 @@ class Player::Impl {
   Subscription text_track_events_;
   std::vector<AudioTrack> audio_tracks_;
   std::vector<VideoTrack> video_tracks_;
-  std::string video_auto_selection_id_;
   int cue_budget_kb_;
 };
 
