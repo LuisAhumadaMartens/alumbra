@@ -1929,9 +1929,8 @@ class HlsParser {
     return track;
   }
 
-  absl::Status ApplySupplementalCodecs(Track& track,
-                                       const HlsTrackExtension& extension,
-                                       std::size_t line) const {
+  static absl::Status ApplySupplementalCodecs(
+      Track& track, const HlsTrackExtension& extension, std::size_t line) {
     if (!extension.supplemental_codecs.has_value()) {
       return absl::OkStatus();
     }
@@ -1965,8 +1964,8 @@ class HlsParser {
     return absl::OkStatus();
   }
 
-  absl::Status SetResolution(const AttributeMap& attributes, HlsVariantKey& key,
-                             std::size_t line) const {
+  static absl::Status SetResolution(const AttributeMap& attributes,
+                                    HlsVariantKey& key, std::size_t line) {
     const auto value = Get(attributes, "RESOLUTION");
     if (!value) {
       return absl::OkStatus();
