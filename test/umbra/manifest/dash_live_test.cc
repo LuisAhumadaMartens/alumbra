@@ -663,7 +663,7 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
   (*refresher)->Start();
   environment.FastForwardBy(absl::Seconds(1));
   ASSERT_EQ(transport->Requests().size(), 1U);
-  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22";
+  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22%2Cst%3Dl";
   EXPECT_EQ(transport->Requests()[0]->request.url,
             "https://origin.test/live.mpd?token=1&" + query);
   penumbra::HttpResponseHead head;
