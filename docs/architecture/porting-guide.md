@@ -71,7 +71,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    LUX_INSTANTIATE_PORT_CONFORMANCE(Conformance, Cases());
    ```
 
-   The macro instantiates all eleven suites. GoogleTest fails a binary that defines a parameterised suite and never
+   The macro instantiates every suite. GoogleTest fails a binary that defines a parameterised suite and never
    instantiates it, so a port cannot skip a suite by leaving it out.
 4. Register the binary with `gtest_discover_tests` and run it in CI on every platform leg where the port builds
    ([ADR-0021](../adr/0021-testing-strategy.md) requires target-executable kit runs against fake and actual ports).
