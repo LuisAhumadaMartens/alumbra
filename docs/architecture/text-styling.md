@@ -6,6 +6,11 @@ set a field, the author's value remains effective. The settings runtime records 
 including when that value equals its compiled default. When `text.style_source` is `settings`, platform values are
 ignored; explicitly set app values still override the author.
 
+The internal Umbra caption preference resolver returns optional override fields in Penumbra's types. An unset
+optional means that no app or platform preference overrides that field, so the renderer integration must retain the
+author's value rather than substitute a setting default. The resolver converts settings percentages and colours
+to the units and RGB channels used by Penumbra.
+
 ## FCC display features
 
 | 47 CFR 79.103(c) feature | Setting or platform field |
