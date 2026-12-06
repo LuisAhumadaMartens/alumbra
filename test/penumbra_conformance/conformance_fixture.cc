@@ -64,6 +64,8 @@ std::string CapabilityName(Capability capability) {
       return "byte-stream-fixture";
     case Capability::kByteStreamStep:
       return "byte-stream-step";
+    case Capability::kByteStreamErrorFixture:
+      return "byte-stream-error-fixture";
   }
   return "unknown";
 }
@@ -123,6 +125,10 @@ absl::StatusOr<FallbackClip> PortHarness::LoadFallbackClip() {
 
 absl::StatusOr<ByteStreamFixture> PortHarness::LoadByteStreamFixture() {
   return absl::UnimplementedError("port has no byte stream fixture");
+}
+
+absl::StatusOr<std::string> PortHarness::LoadByteStreamErrorFixture() {
+  return absl::UnimplementedError("port has no byte stream error fixture");
 }
 
 size_t PortHarness::StepByteStream([[maybe_unused]] size_t max_events) {
