@@ -1,6 +1,7 @@
 #include "umbra/pipeline/event_queue.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
 #include <utility>
 #include <variant>
@@ -41,9 +42,15 @@ std::vector<QueueEntry> EventQueue::Drain() {
 
 void EventQueue::DropEvents() {
   base::AutoLock const lock(lock_);
+  ++drop_count_;
   std::erase_if(entries_, [](const QueueEntry& entry) {
     return std::holds_alternative<MediaEvent>(entry);
   });
+}
+
+std::uint64_t EventQueue::DropCount() const {
+  base::AutoLock const lock(lock_);
+  return drop_count_;
 }
 
 bool EventQueue::HasPending(MediaEventType type) const {
