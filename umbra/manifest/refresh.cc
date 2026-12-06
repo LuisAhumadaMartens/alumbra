@@ -45,22 +45,10 @@ absl::Status MergeHlsDateRanges(
         merged.date_ranges.push_back(old_range);
         continue;
       }
-      for (const auto& [name, value] : old_range.attributes) {
-        const auto found = current->attributes.find(name);
-        if (found == current->attributes.end()) {
-          current->attributes.emplace(name, value);
-        } else if (found->second != value && merged.strict_date_ranges) {
-          return InvalidManifest(
-              absl::StrCat("conflicting EXT-X-DATERANGE attribute ", name,
-                           " for ID ", old_range.id));
-        } else if (found->second != value) {
-          if (warning_sink) {
-            const std::string message = absl::StrCat(
-                "conflicting EXT-X-DATERANGE value accepted for ID ",
-                old_range.id, " attribute ", name);
-            warning_sink(message);
-          }
-        }
+      absl::Status status = MergeHlsDateRange(
+          old_range, *current, merged.strict_date_ranges, warning_sink);
+      if (!status.ok()) {
+        return status;
       }
     }
   }
@@ -216,6 +204,27 @@ absl::StatusOr<std::shared_ptr<const Period>> SharePeriod(
   return Freeze(std::move(candidate));
 }
 
+}
+
+absl::Status MergeHlsDateRange(
+    const HlsDateRange& previous, HlsDateRange& next, bool strict,
+    const std::function<void(std::string_view)>& warning_sink) {
+  for (const auto& [name, value] : previous.attributes) {
+    const auto found = next.attributes.find(name);
+    if (found == next.attributes.end()) {
+      next.attributes.emplace(name, value);
+    } else if (found->second != value && strict) {
+      return InvalidManifest(
+          absl::StrCat("conflicting EXT-X-DATERANGE attribute ", name,
+                       " for ID ", previous.id));
+    } else if (found->second != value && warning_sink) {
+      const std::string message =
+          absl::StrCat("conflicting EXT-X-DATERANGE value accepted for ID ",
+                       previous.id, " attribute ", name);
+      warning_sink(message);
+    }
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<std::shared_ptr<const Presentation>> RefreshPresentation(
