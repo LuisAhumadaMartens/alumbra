@@ -1161,9 +1161,26 @@ class HlsParser {
       std::int64_t length = 0;
       std::int64_t offset = 0;
       if (!Integer(std::string_view(*range).substr(0, at), &length) ||
-          length <= 0 || at == std::string::npos ||
-          !Integer(std::string_view(*range).substr(at + 1), &offset) ||
-          offset < 0) {
+          length <= 0) {
+        return Failure(line_number_, "EXT-X-PART", "invalid BYTERANGE");
+      }
+      if (at == std::string::npos) {
+        if (pending_parts_.empty() || pending_parts_.back().uri != part.uri) {
+          return Failure(line_number_, "EXT-X-PART",
+                         "implicit offset without previous range");
+        }
+        const auto& previous_range = pending_parts_.back().byte_range;
+        if (!previous_range.has_value()) {
+          return Failure(line_number_, "EXT-X-PART",
+                         "implicit offset without previous range");
+        }
+        const ByteRange& previous = *previous_range;
+        offset = previous.offset + previous.length;
+      } else if (!Integer(std::string_view(*range).substr(at + 1), &offset) ||
+                 offset < 0) {
+        return Failure(line_number_, "EXT-X-PART", "invalid BYTERANGE");
+      }
+      if (offset > std::numeric_limits<std::int64_t>::max() - length) {
         return Failure(line_number_, "EXT-X-PART", "invalid BYTERANGE");
       }
       part.byte_range = ByteRange{.offset = offset, .length = length};
@@ -1386,6 +1403,7 @@ class HlsParser {
     segment.init_index = active_init_index_;
     segment.key_index = active_key_index_;
     segment.hls_parts = std::move(pending_parts_);
+    pending_parts_.clear();
     const std::int64_t duration_us = segment.duration.InMicroseconds();
     segments_.push_back(std::move(segment));
     cursor_seconds_ += *pending_duration_;

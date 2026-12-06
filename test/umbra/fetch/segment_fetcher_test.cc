@@ -185,10 +185,10 @@ TEST(SegmentFetcherTest, SendsCmcdHeadersOnlyWhenEnabled) {
   ASSERT_EQ(requests[0].headers.size(), 2U);
   EXPECT_EQ(requests[0].headers[0].name, "CMCD-Object");
   EXPECT_EQ(requests[0].headers[0].value, "ot=i");
-  EXPECT_EQ(requests[0].headers[1].value, "sf=d,sid=\"session\"");
+  EXPECT_EQ(requests[0].headers[1].value, "sf=d,sid=\"session\",st=v");
   ASSERT_EQ(requests[1].headers.size(), 2U);
   EXPECT_EQ(requests[1].headers[0].value, "br=2000,ot=v");
-  EXPECT_EQ(requests[1].headers[1].value, "sf=d,sid=\"session\"");
+  EXPECT_EQ(requests[1].headers[1].value, "sf=d,sid=\"session\",st=v");
 }
 
 TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
@@ -207,8 +207,43 @@ TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
   ASSERT_FALSE(requests.empty());
   EXPECT_TRUE(requests[0].headers.empty());
   EXPECT_NE(requests[0].url.find("&CMCD=br%3D2000%2Cot%3Da%2Csf%3Dh%2C"
-                                 "sid%3D%22session%22#"),
+                                 "sid%3D%22session%22%2Cst%3Dv#"),
             std::string::npos);
+}
+
+TEST(SegmentFetcherTest, CmcdStreamTypeTracksPresentationUpdates) {
+  for (const bool query : {false, true}) {
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = query, .session_id = "session", .format = CmcdFormat::kDash};
+    fixture.Create(config);
+    auto track = MakeTrack("v1", StreamKind::kVideo, MakeIndex());
+    fixture.Select(StreamKind::kVideo, track, SwitchMode::kAfterInFlight, true);
+    auto requests = fixture.transport->Requests();
+    ASSERT_FALSE(requests.empty());
+    if (query) {
+      EXPECT_NE(requests[0].url.find("%2Cst%3Dl"), std::string::npos);
+    } else {
+      ASSERT_EQ(requests[0].headers.size(), 2U);
+      EXPECT_EQ(requests[0].headers[1].value, "sf=d,sid=\"session\",st=l");
+    }
+    const size_t old_count = requests.size();
+    fixture.Run([&] {
+      EXPECT_TRUE(
+          fixture.fetcher->UpdateTrack(StreamKind::kVideo, track, false).ok());
+      static_cast<void>(fixture.fetcher->Seek(Seconds(0)));
+    });
+    requests = fixture.transport->Requests();
+    ASSERT_GT(requests.size(), old_count);
+    if (query) {
+      EXPECT_NE(requests[old_count].url.find("%2Cst%3Dv"), std::string::npos);
+    } else {
+      ASSERT_EQ(requests[old_count].headers.size(), 2U);
+      EXPECT_EQ(requests[old_count].headers[1].value,
+                "sf=d,sid=\"session\",st=v");
+    }
+  }
 }
 
 TEST(SegmentFetcherTest,

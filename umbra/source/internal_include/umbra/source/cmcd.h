@@ -26,6 +26,8 @@ enum class CmcdObjectType {
 
 enum class CmcdStreamingFormat { kDash, kHls, kSmooth, kOther };
 
+enum class CmcdStreamType { kLive, kVod };
+
 struct CmcdData {
   std::optional<CmcdObjectType> object_type;
   std::optional<std::int64_t> bitrate_kbps;
@@ -34,6 +36,7 @@ struct CmcdData {
   std::optional<std::string> session_id;
   std::optional<std::string> content_id;
   std::optional<CmcdStreamingFormat> streaming_format;
+  std::optional<CmcdStreamType> stream_type;
 };
 
 using CmcdHeaders = std::vector<std::pair<std::string, std::string>>;
