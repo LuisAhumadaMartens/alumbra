@@ -254,7 +254,9 @@ int Run(const lux::cli::Options& options) {
     }
   }
   player.reset();
+#ifdef LUX_CLI_DESKTOP_UI
   desktop_window.reset();
+#endif
   return exit_code;
 }
 
