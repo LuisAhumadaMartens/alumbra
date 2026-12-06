@@ -415,8 +415,14 @@ std::string ResolveUri(std::string_view base, std::string_view reference) {
   if (reference.empty()) {
     return std::string(base);
   }
-  if (reference.find("://") != std::string_view::npos ||
-      reference.starts_with("//") || base.empty()) {
+  if (reference.starts_with("//")) {
+    const std::size_t scheme = base.find("://");
+    return scheme == std::string_view::npos
+               ? std::string(reference)
+               : std::string(base.substr(0, scheme + 1)) +
+                     std::string(reference);
+  }
+  if (reference.find("://") != std::string_view::npos || base.empty()) {
     return std::string(reference);
   }
   std::string prefix(base);

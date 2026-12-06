@@ -124,6 +124,23 @@ TEST(DashMpdParserTest, PreservesAuthorityInNestedBaseUrls) {
   }
 }
 
+TEST(DashMpdParserTest, NetworkPathBaseInheritsParentScheme) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.example/root/</BaseURL>"
+      "<Period><BaseURL>//backup.example/video/</BaseURL>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& track = result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  const SegmentIndex* index = track->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri, "https://backup.example/video/1.m4s");
+}
+
 TEST(DashMpdParserTest, ExpandsInheritedInitializationPerRepresentation) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT2S'>"
