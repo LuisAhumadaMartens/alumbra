@@ -518,6 +518,7 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
 
   void Schedule();
   bool DeliverStream(StreamKind kind);
+  absl::Status DeliverIndex(StreamKind kind, Stream& stream, Item& item);
   bool CheckEnd(StreamKind kind);
   bool PlanStream(StreamKind kind);
   bool PlanIndexFetch(StreamKind kind, Stream& stream);
@@ -527,6 +528,8 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   void DispatchAll();
   absl::Status StartItem(StreamKind kind, Item& item,
                          RequestClass request_class);
+  absl::Status PrepareDecryption(StreamKind kind, const Item& item,
+                                 Request& tracked);
   [[nodiscard]] bool CanStart(RequestClass request_class,
                               const std::string& host) const;
   [[nodiscard]] int ClassCap(RequestClass request_class) const;
@@ -812,31 +815,11 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
     const uint64_t generation = stream.generation;
     switch (item.kind) {
       case ItemKind::kIndex: {
-        std::optional<penumbra::SharedBytes> init_bytes;
-        if (item.combined_init_range.has_value()) {
-          auto index_bytes =
-              SliceRange(item.bytes, *item.range, *item.location.byte_range);
-          init_bytes =
-              SliceRange(item.bytes, *item.range, *item.combined_init_range);
-          if (!index_bytes.has_value() || !init_bytes.has_value()) {
-            Fail(kind, absl::DataLossError("invalid combined index response"));
-            return true;
-          }
-          item.bytes = std::move(*index_bytes);
-        }
-        auto parsed =
-            deps_.resolver->ParseIndex(item.location, item.url, item.bytes);
-        if (!parsed.ok()) {
-          Fail(kind, parsed.status());
+        const absl::Status status = DeliverIndex(kind, stream, item);
+        if (!status.ok()) {
+          Fail(kind, status);
           return true;
         }
-        if (init_bytes.has_value()) {
-          stream.combined_init.emplace(item.cache_key, *init_bytes);
-          cache_.Insert(item.cache_key, std::move(*init_bytes));
-        }
-        stream.provider = stream.provider.WithIndex(*std::move(parsed));
-        deps_.sink->OnIndexResolved(kind, stream.selection.track->id,
-                                    stream.provider);
         break;
       }
       case ItemKind::kKey:
@@ -876,6 +859,35 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
       return true;
     }
   }
+}
+
+absl::Status SegmentFetcher::Impl::DeliverIndex(StreamKind kind, Stream& stream,
+                                                Item& item) {
+  std::optional<penumbra::SharedBytes> init_bytes;
+  if (item.combined_init_range.has_value()) {
+    if (!item.range.has_value() || !item.location.byte_range.has_value()) {
+      return absl::DataLossError("invalid combined index response");
+    }
+    auto index_bytes =
+        SliceRange(item.bytes, *item.range, *item.location.byte_range);
+    init_bytes = SliceRange(item.bytes, *item.range, *item.combined_init_range);
+    if (!index_bytes.has_value() || !init_bytes.has_value()) {
+      return absl::DataLossError("invalid combined index response");
+    }
+    item.bytes = std::move(*index_bytes);
+  }
+  auto parsed = deps_.resolver->ParseIndex(item.location, item.url, item.bytes);
+  if (!parsed.ok()) {
+    return parsed.status();
+  }
+  if (init_bytes.has_value()) {
+    stream.combined_init.emplace(item.cache_key, *init_bytes);
+    cache_.Insert(item.cache_key, std::move(*init_bytes));
+  }
+  stream.provider = stream.provider.WithIndex(*std::move(parsed));
+  deps_.sink->OnIndexResolved(kind, stream.selection.track->id,
+                              stream.provider);
+  return absl::OkStatus();
 }
 
 bool SegmentFetcher::Impl::CheckEnd(StreamKind kind) {
@@ -1216,6 +1228,43 @@ bool SegmentFetcher::Impl::CanStart(RequestClass request_class,
          found->second < config_.max_concurrent_requests_per_host;
 }
 
+absl::Status SegmentFetcher::Impl::PrepareDecryption(StreamKind kind,
+                                                     const Item& item,
+                                                     Request& tracked) {
+  if ((item.kind != ItemKind::kInit && item.kind != ItemKind::kMedia) ||
+      item.required_key_cache_key.empty()) {
+    return absl::OkStatus();
+  }
+  if (deps_.crypto == nullptr) {
+    return MediaCorruptStatus();
+  }
+  const auto key = key_cache_.find(item.required_key_cache_key);
+  const manifest::SegmentIndex* index = StreamOf(kind).provider.Index();
+  const std::optional<std::uint32_t> key_index = item.kind == ItemKind::kInit
+                                                     ? item.init.key_index
+                                                     : item.segment.key_index;
+  if (key == key_cache_.end() || index == nullptr || !key_index.has_value()) {
+    return absl::FailedPreconditionError("the HLS key is unavailable");
+  }
+  if (key_index.value_or(0) >= index->KeyReferences().size()) {
+    return absl::FailedPreconditionError("the HLS key is unavailable");
+  }
+  const manifest::KeyReference& reference =
+      index->KeyReferences()[key_index.value_or(0)];
+  const std::vector<std::uint8_t> iv =
+      reference.iv.empty() ? SequenceIv(item.kind == ItemKind::kInit
+                                            ? item.sequence_number
+                                            : item.segment.sequence_number)
+                           : reference.iv;
+  tracked.decryptor =
+      deps_.crypto->CreateAes128CbcDecryptor(key->second.bytes.span(), iv);
+  if (tracked.decryptor == nullptr) {
+    return MediaCorruptStatus();
+  }
+  tracked.decrypting = true;
+  return absl::OkStatus();
+}
+
 absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
                                              RequestClass request_class) {
   penumbra::HttpRequest request;
@@ -1239,35 +1288,9 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   if (item.kind == ItemKind::kKey) {
     tracked.key_uri = item.key_cache_key;
   }
-  if ((item.kind == ItemKind::kInit || item.kind == ItemKind::kMedia) &&
-      !item.required_key_cache_key.empty()) {
-    if (deps_.crypto == nullptr) {
-      return MediaCorruptStatus();
-    }
-    const auto key = key_cache_.find(item.required_key_cache_key);
-    const manifest::SegmentIndex* index = StreamOf(kind).provider.Index();
-    const std::optional<std::uint32_t> key_index = item.kind == ItemKind::kInit
-                                                       ? item.init.key_index
-                                                       : item.segment.key_index;
-    if (key == key_cache_.end() || index == nullptr || !key_index.has_value()) {
-      return absl::FailedPreconditionError("the HLS key is unavailable");
-    }
-    if (key_index.value_or(0) >= index->KeyReferences().size()) {
-      return absl::FailedPreconditionError("the HLS key is unavailable");
-    }
-    const manifest::KeyReference& reference =
-        index->KeyReferences()[key_index.value_or(0)];
-    const std::vector<std::uint8_t> iv =
-        reference.iv.empty() ? SequenceIv(item.kind == ItemKind::kInit
-                                              ? item.sequence_number
-                                              : item.segment.sequence_number)
-                             : reference.iv;
-    tracked.decryptor =
-        deps_.crypto->CreateAes128CbcDecryptor(key->second.bytes.span(), iv);
-    if (tracked.decryptor == nullptr) {
-      return MediaCorruptStatus();
-    }
-    tracked.decrypting = true;
+  absl::Status decrypt_status = PrepareDecryption(kind, item, tracked);
+  if (!decrypt_status.ok()) {
+    return decrypt_status;
   }
   tracked.stream_media =
       item.kind == ItemKind::kMedia && deps_.sink->SupportsStreamingMedia();

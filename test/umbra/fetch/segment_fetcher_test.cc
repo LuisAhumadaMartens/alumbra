@@ -25,6 +25,7 @@
 #include "umbra/base/status.h"
 #include "umbra/fetch/fetch_types.h"
 #include "umbra/manifest/hls_parser.h"
+#include "umbra/manifest/presentation.h"
 #include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
@@ -1076,9 +1077,21 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
     manifest::ByteRange combined;
   };
   const std::vector<Case> cases = {
-      {{10, 4}, {6, 4}, {6, 8}},  {{6, 4}, {10, 4}, {6, 8}},
-      {{10, 6}, {6, 6}, {6, 10}}, {{8, 2}, {6, 8}, {6, 8}},
-      {{6, 8}, {8, 2}, {6, 8}},
+      {.index = {.offset = 10, .length = 4},
+       .init = {.offset = 6, .length = 4},
+       .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 6, .length = 4},
+       .init = {.offset = 10, .length = 4},
+       .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 10, .length = 6},
+       .init = {.offset = 6, .length = 6},
+       .combined = {.offset = 6, .length = 10}},
+      {.index = {.offset = 8, .length = 2},
+       .init = {.offset = 6, .length = 8},
+       .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 6, .length = 8},
+       .init = {.offset = 8, .length = 2},
+       .combined = {.offset = 6, .length = 8}},
   };
   for (const auto& test : cases) {
     Fixture fixture;
@@ -1415,34 +1428,34 @@ TEST(SegmentFetcherTest, DoesNotCombineIneligibleDashRanges) {
   using Source = manifest::IndexLocation::Source;
   const auto max = std::numeric_limits<std::int64_t>::max();
   const std::vector<Case> cases = {
-      {{{10, 4}},
-       {{5, 4}},
-       "https://cdn.test/video.mp4",
-       Source::kDashSegmentBase},
-      {{{10, 4}},
-       {{6, 4}},
-       "https://cdn.test/other.mp4",
-       Source::kDashSegmentBase},
-      {std::nullopt,
-       {{6, 4}},
-       "https://cdn.test/video.mp4",
-       Source::kDashSegmentBase},
-      {{{10, 4}},
-       std::nullopt,
-       "https://cdn.test/video.mp4",
-       Source::kDashSegmentBase},
-      {{{10, 4}},
-       {{max - 1, 4}},
-       "https://cdn.test/video.mp4",
-       Source::kDashSegmentBase},
-      {{{10, 4}},
-       {{-1, 4}},
-       "https://cdn.test/video.mp4",
-       Source::kDashSegmentBase},
-      {{{10, 4}},
-       {{6, 4}},
-       "https://cdn.test/video.mp4",
-       Source::kHlsMediaPlaylist},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = 5, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = 6, .length = 4},
+       .init_uri = "https://cdn.test/other.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = std::nullopt,
+       .init = manifest::ByteRange{.offset = 6, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = std::nullopt,
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = max - 1, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = -1, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = 6, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kHlsMediaPlaylist},
   };
   for (const auto& test : cases) {
     Fixture fixture;
