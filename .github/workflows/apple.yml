@@ -4,19 +4,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/apple.yml
-      - CMakeLists.txt
-      - CMakePresets.json
-      - cmake/**
-      - vcpkg.json
+      - cmake/triplets/arm64-*-lux.cmake
       - docs/architecture/apple-packaging.md
-      - docs/compatibility.md
       - docs/api/swift/**
+      - tools/apple/swift_coverage.py
       - tools/apple/**
-      - umbra/**
-      - penumbra/**
-      - decoders/**
-      - settings/**
-      - antumbra/design_tokens/**
+      - umbra/c_api/**
   schedule:
     - cron: "17 9 * * *"
   workflow_dispatch:
@@ -47,14 +40,13 @@ jobs:
           matrix=$(python3 tools/apple/simulator_ci.py matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
-      - name: Read vcpkg baseline
-        id: baseline
-        run: python3 -c 'import json; print("value=" + json.load(open("vcpkg.json"))["builtin-baseline"])' >> "$GITHUB_OUTPUT"
+      - name: Verify vcpkg baseline
+        run: test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.value }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
 
@@ -63,7 +55,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-apple-macos-26-xcode-26.6-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'cmake/ports/**') }}
+          key: vcpkg-v2-apple-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
 
       - name: Bootstrap vcpkg
         run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
@@ -86,7 +78,7 @@ jobs:
           if-no-files-found: error
 
       - name: Save the vcpkg binary cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
