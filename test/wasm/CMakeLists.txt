@@ -31,6 +31,11 @@ lux_add_test(NAME web_bindings_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
   LABELS unit)
+lux_add_test(NAME web_bindings_wasm_test
+  COMMAND "${LUX_NODE_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/web/bindings.wasm.test.mjs"
+    "$<TARGET_FILE:lux_web_bindings>"
+  LABELS integration)
 lux_add_test(NAME web_fetch_transport_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/fetch_transport.test.mjs"

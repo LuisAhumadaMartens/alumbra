@@ -172,7 +172,8 @@ TEST_F(SourceRouterTest, DiscoversHlsSubtitleRenditionMetadata) {
       playlist, {.base_uri = "https://media.example.test/master.m3u8",
                  .query_parameters = {},
                  .imported_variables = {},
-                 .strict = false});
+                 .strict = false,
+                 .warning_sink = {}});
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   const auto found = std::ranges::find_if(
       parsed->hls->renditions, [](const manifest::HlsRendition& rendition) {
