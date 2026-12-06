@@ -519,6 +519,52 @@ TEST(DashMpdParserTest, ParsesAStaticPresentation) {
             1000);
 }
 
+TEST(DashMpdParserTest, ReadsDolbyVisionFromInheritedAndOverriddenCodecs) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT4S'><Period "
+      "duration='PT4S'><AdaptationSet id='v' mimeType='video/mp4' "
+      "codecs='dvh1.08.04'><SegmentTemplate media='$Number$.m4s' "
+      "duration='2'/><Representation id='inherited' bandwidth='1000'/>"
+      "<Representation id='ordinary' bandwidth='900' codecs='avc1.64001f'/>"
+      "<Representation id='override' bandwidth='800' codecs='dvh1.08.04'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& tracks = parsed->periods.front()->switching_sets.front()->tracks;
+  ASSERT_EQ(tracks.size(), 3U);
+  for (const std::size_t index : {0U, 2U}) {
+    const auto& format = std::get<VideoTrackFormat>(tracks[index]->format);
+    ASSERT_TRUE(format.dolby_vision.has_value());
+    EXPECT_EQ(format.dolby_vision->profile, 8);
+    EXPECT_EQ(format.dolby_vision->level, 4);
+    EXPECT_EQ(format.dolby_vision->base_layer_compatibility_id, 0);
+  }
+  EXPECT_FALSE(
+      std::get<VideoTrackFormat>(tracks[1]->format).dolby_vision.has_value());
+}
+
+TEST(DashMpdParserTest, RetainsTextCodecsWhenReadingMetadataBeforeFormat) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT4S'><Period "
+      "duration='PT4S'><AdaptationSet id='t' mimeType='text/mp4' "
+      "codecs='wvtt'><SegmentTemplate media='$Number$.m4s' duration='2'/>"
+      "<Representation id='inherited' bandwidth='1000'/>"
+      "<Representation id='override' bandwidth='900' codecs='stpp'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& tracks = parsed->periods.front()->switching_sets.front()->tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  for (const auto& track : tracks) {
+    EXPECT_TRUE(std::holds_alternative<TextTrackFormat>(track->format));
+    EXPECT_TRUE(track->codecs.empty());
+  }
+  EXPECT_EQ(std::get<DashTrackExtension>(tracks[0]->extension).text_codec,
+            "wvtt");
+  EXPECT_EQ(std::get<DashTrackExtension>(tracks[1]->extension).text_codec,
+            "stpp");
+}
+
 TEST(DashMpdParserTest, ReadsCicpPropertiesWithRepresentationPrecedence) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT4S'><Period "
