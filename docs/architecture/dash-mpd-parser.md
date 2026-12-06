@@ -17,6 +17,11 @@ repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 
+SegmentList tick advancement and presentation-time offset subtraction are
+checked for signed overflow, as are EventStream offsets and Period ends.
+Overflowing values and Period timing outside the finite media-time range
+return an invalid-manifest error rather than wrapping or saturating.
+
 SegmentTemplate initialisation URLs expand representation identifiers,
 bandwidth and escaped dollar signs per representation before URL resolution.
 Segment number and time identifiers are invalid in an initialisation template.
