@@ -188,6 +188,9 @@ void MediaClock::UpdateAudio(const AudioClockUpdate& update,
     return;
   }
   State state = ReadState();
+  if (update.observed_at_us < state.audio_observed_us) {
+    return;
+  }
   const int64_t latency = update.output_latency.is_finite()
                               ? update.output_latency.InMicroseconds()
                               : state.latency_us;
