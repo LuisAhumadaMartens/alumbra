@@ -542,6 +542,7 @@ absl::StatusOr<std::shared_ptr<const SegmentIndex>> MergeSegmentIndexes(
     if (sequence <= overlap_last) {
       Segment segment =
           from_previous.Apply(previous->At(PositionOf(*previous, sequence)));
+      segment.gap = next->At(i).gap;
       if (!segment.program_date_time) {
         segment.program_date_time = next->At(i).program_date_time;
       }
