@@ -14,11 +14,16 @@ structured media-corrupt error detail.
 The parser resolves inherited begin times and end bounds, explicit `end` and `dur` values, clock and offset times,
 frame-rate multipliers, tick rates and `timeBase="media"`. A sample caller supplies its media-time offset through
 `sample_time_offset`, so every sample's cue times are mapped onto the containing media timeline.
+When both `end` and `dur` are present, the earlier bound applies, subject to the parent end. Frame-rate multipliers
+contain two positive integers separated by XML whitespace.
+
+Text-track routing assigns `stpp` cue identifiers uniquely within the track across documents. It currently offsets
+each document by the segment start, not the sample presentation time. Mapping the sample timestamp into the DASH
+presentation timeline, full `stpp` playback and conformance-stream verification remain open.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity and cue
-origin. The model does not yet represent the complete IMSC style tree or decode embedded PNG images. DASH `stpp`
-sample extraction and conformance-stream presentation are not connected to this parser yet.
+origin. The model does not yet represent the complete IMSC style tree or decode embedded PNG images.
 
 The parser has unit tests for offset timing, frame and tick rates, sample offsets, document and depth limits, and
 external-entity and billion-laughs rejection. `ttml_parser_fuzzer` runs arbitrary byte inputs through the same
