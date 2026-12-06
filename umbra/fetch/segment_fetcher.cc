@@ -295,7 +295,9 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
   data.stream_type =
       dynamic ? source::CmcdStreamType::kLive : source::CmcdStreamType::kVod;
   if (item_kind == ItemKind::kIndex) {
-    data.object_type = source::CmcdObjectType::kOther;
+    data.object_type = config.format == CmcdFormat::kHls
+                           ? source::CmcdObjectType::kManifest
+                           : source::CmcdObjectType::kOther;
   } else if (item_kind == ItemKind::kKey) {
     data.object_type = source::CmcdObjectType::kKey;
   } else if (item_kind == ItemKind::kInit) {
@@ -336,13 +338,18 @@ absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
   if (!config.has_value()) {
     return absl::OkStatus();
   }
-  if (item.kind == ItemKind::kIndex &&
-      (config->format != CmcdFormat::kDash ||
-       (item.location.source !=
-            manifest::IndexLocation::Source::kDashSegmentBase &&
-        item.location.source !=
-            manifest::IndexLocation::Source::kDashSegmentIndexBox))) {
-    return absl::OkStatus();
+  if (item.kind == ItemKind::kIndex) {
+    const auto index_source = item.location.source;
+    const bool hls =
+        config->format == CmcdFormat::kHls &&
+        index_source == manifest::IndexLocation::Source::kHlsMediaPlaylist;
+    const bool dash =
+        config->format == CmcdFormat::kDash &&
+        (index_source == manifest::IndexLocation::Source::kDashSegmentBase ||
+         index_source == manifest::IndexLocation::Source::kDashSegmentIndexBox);
+    if (!hls && !dash) {
+      return absl::OkStatus();
+    }
   }
   return AddCmcd(request, *config, kind, item.kind, bandwidth, dynamic);
 }
