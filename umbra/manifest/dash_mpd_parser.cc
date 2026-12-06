@@ -1602,7 +1602,8 @@ std::optional<ByteRange> ParseByteRange(std::string_view text);
 
 absl::StatusOr<SegmentIndexProvider> ParseSegmentBase(
     const Node& mpd, const Node& period, const Node& adaptation,
-    const Node& representation, std::string_view base_url) {
+    const Node& representation, std::string_view base_url,
+    penumbra::MediaTime period_start) {
   const auto segment_base = InheritedSegmentElement(
       {&mpd, &period, &adaptation, &representation}, "SegmentBase");
   if (!segment_base.has_value()) {
@@ -1611,10 +1612,30 @@ absl::StatusOr<SegmentIndexProvider> ParseSegmentBase(
                       .uri = std::string(base_url),
                       .byte_range = std::nullopt,
                       .init_section = std::nullopt,
-                      .index_range_exact = false});
+                      .index_range_exact = false,
+                      .period_start = period_start,
+                      .presentation_time_offset = 0,
+                      .timescale = 1});
   }
   IndexLocation location;
   location.uri = std::string(base_url);
+  location.period_start = period_start;
+  if (const std::string* value = Attribute(*segment_base, "timescale")) {
+    const auto parsed = ParseSigned(*value);
+    if (!parsed.has_value() || *parsed <= 0 ||
+        std::cmp_greater(*parsed, std::numeric_limits<std::uint32_t>::max())) {
+      return InvalidManifest("invalid SegmentBase timescale");
+    }
+    location.timescale = static_cast<std::uint32_t>(*parsed);
+  }
+  if (const std::string* value =
+          Attribute(*segment_base, "presentationTimeOffset")) {
+    const auto parsed = ParseSigned(*value);
+    if (!parsed.has_value() || *parsed < 0) {
+      return InvalidManifest("invalid SegmentBase presentationTimeOffset");
+    }
+    location.presentation_time_offset = static_cast<std::uint64_t>(*parsed);
+  }
   if (const Node* initialization = Child(*segment_base, "Initialization")) {
     const std::string* source = Attribute(*initialization, "sourceURL");
     const std::string* range = Attribute(*initialization, "range");
@@ -2025,7 +2046,7 @@ absl::StatusOr<SegmentIndexProvider> ParseRepresentationIndex(
                             representation_node, bases, period, mapping);
   }
   return ParseSegmentBase(mpd_node, period_node, adaptation_node,
-                          representation_node, bases.front());
+                          representation_node, bases.front(), period.start);
 }
 
 absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
