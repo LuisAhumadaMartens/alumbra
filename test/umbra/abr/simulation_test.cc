@@ -1,15 +1,77 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "simulator.h"
+#include "umbra/abr/bandwidth_estimator.h"
+#include "umbra/abr/policy.h"
 
 namespace umbra::abr::simulation {
 namespace {
+
+TEST(AbrSimulationTest, EncoderPacedBurstsRevealCapacityIncrease) {
+  BandwidthEstimatorConfig config;
+  config.min_sample_bytes = 1024;
+  auto burst_estimator = CreateBandwidthEstimator(config);
+  auto request_estimator = CreateBandwidthEstimator(config);
+  for (int request = 0; request < 81; ++request) {
+    const int interval_ms = request == 0 ? 100 : 25;
+    std::vector<internal::ChunkArrival> chunks;
+    for (int burst = 0; burst < 3; ++burst) {
+      for (int chunk = 0; chunk < 4; ++chunk) {
+        chunks.push_back({.bytes = 50000,
+                          .arrival_time = absl::Milliseconds(
+                              (burst * 1000) + (chunk * interval_ms))});
+      }
+    }
+    const auto active =
+        internal::MeasureActiveTransfer(chunks, absl::Milliseconds(100), 1024);
+    ASSERT_TRUE(active.has_value());
+    burst_estimator->AddChunkSample(active->bytes, absl::Milliseconds(100),
+                                    active->active_transfer_time);
+    request_estimator->AddSample(600000, absl::Milliseconds(100),
+                                 absl::Milliseconds(2000 + (3 * interval_ms)));
+  }
+  const auto burst = burst_estimator->GetEstimate();
+  const auto request = request_estimator->GetEstimate();
+  EXPECT_NEAR(burst.bandwidth_bps, 16000000, 2000000);
+  EXPECT_LT(request.bandwidth_bps, 3000000);
+
+  const std::vector<Rendition> candidates = {{.id = 1,
+                                              .bitrate_bps = 1000000,
+                                              .height = 360,
+                                              .frame_rate_numerator = 30,
+                                              .frame_rate_denominator = 1,
+                                              .score = 0.0,
+                                              .filter_id = ""},
+                                             {.id = 2,
+                                              .bitrate_bps = 6000000,
+                                              .height = 720,
+                                              .frame_rate_numerator = 30,
+                                              .frame_rate_denominator = 1,
+                                              .score = 0.0,
+                                              .filter_id = ""}};
+  AbrSnapshot snapshot{.bandwidth_estimate_bps = request.bandwidth_bps,
+                       .buffer_ms = 9000,
+                       .now_ms = 120000,
+                       .last_switch_ms = 0,
+                       .segment_duration_ms = 4000,
+                       .current_rendition_id = 1,
+                       .candidates = candidates,
+                       .filter_policy = {},
+                       .rendition_capabilities = {},
+                       .force_frame_rate_change = false};
+  const auto policy = CreateAbrPolicy();
+  EXPECT_EQ(policy->Decide(snapshot).rendition_id, 1U);
+  snapshot.bandwidth_estimate_bps = burst.bandwidth_bps;
+  EXPECT_EQ(policy->Decide(snapshot).rendition_id, 2U);
+}
 
 TEST(AbrSimulationTest, SyntheticTraceReportsAreByteDeterministic) {
   const std::filesystem::path trace_directory =

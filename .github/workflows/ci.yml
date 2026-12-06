@@ -95,14 +95,13 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install pinned LLVM tools
@@ -119,9 +118,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: tidy-${{ runner.os }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: tidy-v2-${{ runner.os }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-linux-clang-x64-linux-
+            vcpkg-v2-linux-clang-x64-linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Build debug prerequisites
@@ -205,13 +204,15 @@ jobs:
         id: pins
         working-directory: src
         run: |
-          echo "emsdk=$(cat cmake/emsdk-version.txt)" >> "$GITHUB_OUTPUT"
-          echo "vcpkg=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+          emsdk="$(cat cmake/emsdk-version.txt)"
+          [[ "$emsdk" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "emsdk=$emsdk" >> "$GITHUB_OUTPUT"
+          test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the manifest baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.pins.outputs.vcpkg }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Emscripten SDK manager
@@ -261,6 +262,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: src/tools/site/.nvmrc
+          package-manager-cache: false
       - name: Install locked Playwright dependency
         working-directory: src/tools/site
         run: pnpm install --frozen-lockfile
@@ -275,6 +277,8 @@ jobs:
         run: node scripts/bindings.browser.test.mjs
       - name: Test fetch transport in headless Chromium
         working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_FETCH_BRIDGE: "1"
         run: node scripts/fetch-transport.browser.test.mjs
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
@@ -399,8 +403,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: av-sync-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
-          restore-keys: av-sync-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
+          key: av-sync-v2-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
+          restore-keys: av-sync-v2-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Build capture runner
@@ -418,9 +422,9 @@ jobs:
           done
           python3 tools/av_sync/generate_clip.py "$RUNNER_TEMP/av-sync/clips/capture.mp4" \
             --container mp4 --fps 25 --sample-rate 48000 --duration 8
-          build/debug/test/av_sync_capture_runner --require-gpu \
+          (cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner" --require-gpu \
             "$RUNNER_TEMP/av-sync/clips/capture.mp4" \
-            "$RUNNER_TEMP/av-sync/capture.json"
+            "$RUNNER_TEMP/av-sync/capture.json")
           python3 tools/av_sync/av_sync.py analyse "$RUNNER_TEMP/av-sync/capture.json" \
             --json "$RUNNER_TEMP/av-sync/report/report.json" \
             --plot "$RUNNER_TEMP/av-sync/report/report.svg" --enforce
@@ -495,14 +499,13 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux packages
@@ -511,14 +514,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev
-      - name: Hash the compiler and SDK
-        id: toolchain
-        run: |
-          {
-            "$CXX" --version
-            if [ "$RUNNER_OS" = "macOS" ]; then xcodebuild -version; fi
-          } > "$RUNNER_TEMP/compiler.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the vcpkg binary cache
@@ -526,10 +521,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Install desktop and test dependency closure
         id: inventory
         run: |
@@ -587,8 +581,9 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24.22.2
+          package-manager-cache: false
       - name: Set up the pinned JDK
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 21.0.13+9
@@ -727,11 +722,29 @@ jobs:
     if: needs.changes.outputs.site == 'true'
     permissions:
       contents: read
-      pages: write
-      id-token: write
     uses: ./.github/workflows/pages.yml
     with:
       include-cpp-reference: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cpp_reference == 'true' }}
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: site
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the Pages artefact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
 
   build:
     name: ${{ matrix.name }}
@@ -788,14 +801,13 @@ jobs:
         run: |
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"
           echo "CXX=clang++-$LLVM_MAJOR" >> "$GITHUB_ENV"
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux packages
@@ -806,7 +818,6 @@ jobs:
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
             mesa-vulkan-drivers libvulkan1
       - name: Record the toolchain
-        id: toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
           {
@@ -820,7 +831,6 @@ jobs:
             if [ "$RUNNER_OS" = "Linux" ]; then nasm --version; fi
             echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           } | tee "$RUNNER_TEMP/reports/toolchain.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the vcpkg binary cache
@@ -828,10 +838,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Save the vcpkg binary cache
@@ -965,14 +974,13 @@ jobs:
         run: |
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"
           echo "CXX=clang++-$LLVM_MAJOR" >> "$GITHUB_ENV"
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux packages
@@ -982,8 +990,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
             mesa-vulkan-drivers libvulkan1
+      - name: Keep the software Vulkan driver loaded for leak checks
+        if: matrix.id == 'linux-asan'
+        run: |
+          driver="$(dpkg -L mesa-vulkan-drivers | grep '/libvulkan_lvp\.so$')"
+          test -f "$driver"
+          echo "LUX_LAVAPIPE_LIBRARY=$driver" >> "$GITHUB_ENV"
       - name: Record the toolchain
-        id: toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
           {
@@ -997,7 +1010,6 @@ jobs:
             if [ "$RUNNER_OS" = "Linux" ]; then nasm --version; fi
             echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           } | tee "$RUNNER_TEMP/reports/toolchain.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the sanitizer vcpkg binary cache
@@ -1005,10 +1017,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure sanitizer build
         run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
       - name: Save the sanitizer vcpkg binary cache
@@ -1071,18 +1082,16 @@ jobs:
             "clang-$LLVM_MAJOR" "libclang-rt-$LLVM_MAJOR-dev" "llvm-$LLVM_MAJOR"
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"
           echo "CXX=clang++-$LLVM_MAJOR" >> "$GITHUB_ENV"
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Record the toolchain
-        id: toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
           "$CXX" --version > "$RUNNER_TEMP/reports/compiler.txt"
@@ -1093,7 +1102,6 @@ jobs:
             echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
             echo "cpus $(nproc), memory $(free -m | awk '/^Mem:/ {print $2}') MB"
           } | tee "$RUNNER_TEMP/reports/toolchain.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the fuzzing vcpkg binary cache
@@ -1101,10 +1109,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-fuzz-x64-linux-asan-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-fuzz-x64-linux-asan-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-fuzz-x64-linux-asan-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-fuzz-x64-linux-asan-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-fuzz-x64-linux-asan-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure fuzz build
         run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan
       - name: Save the fuzzing vcpkg binary cache
@@ -1176,7 +1183,7 @@ jobs:
     env:
       LLVM_VERSION: 21.1.8
       LLVM_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113
-      TRIPLET: x64-windows
+      TRIPLET: x64-windows-clang
       PYTHONUTF8: "1"
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_DISABLE_METRICS: "1"
@@ -1190,14 +1197,13 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install the pinned LLVM release
@@ -1208,12 +1214,23 @@ jobs:
           echo "${LLVM_SHA256}  llvm.exe" | sha256sum --check --strict
           7z x -y -ollvm llvm.exe > /dev/null
           cygpath -w "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
-          echo "CC=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
-          echo "CXX=$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")" >> "$GITHUB_ENV"
+          compiler="$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")"
+          {
+            echo "CC=$compiler"
+            echo "CXX=$compiler"
+            echo "LUX_CLANG_CL=$compiler"
+          } >> "$GITHUB_ENV"
       - name: Set up the MSVC x64 environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
+          toolset: "14.44"
+      - name: Select the checked-out vcpkg
+        run: |
+          {
+            echo "VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+            echo "LUX_VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+          } >> "$GITHUB_ENV"
       - name: Record the toolchain
         id: toolchain
         run: |
@@ -1238,6 +1255,8 @@ jobs:
             --overlay-triplets=cmake/triplets \
             --x-feature=desktop --x-feature=tests --x-no-default-features \
             --x-install-root=build/vcpkg-all --no-print-usage
+      - name: Verify the dav1d Meson compiler
+        run: grep -E "^c = .*clang-cl[.]exe" "../vcpkg/buildtrees/dav1d/meson-$TRIPLET-rel.log"
       - name: Configure debug
         run: cmake --preset windows-debug
       - name: Build debug
