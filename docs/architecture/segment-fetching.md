@@ -46,6 +46,7 @@ something changes (a completion, `Seek`, `SelectTrack`, `UpdateTrack`, `OnBuffer
    the first one when the frontier lies before the window. Segments flagged as gaps are skipped without requests.
    In a dynamic playlist a gap beyond the prefetch window is not consumed, so a refresh can fill it before loading
    reaches it. Static gaps are skipped even beyond the window, allowing a trailing gap to reach end of stream.
+   Refreshing a track does not revoke media items already queued or in flight if they later become gaps.
    Choosing by time, not sequence number, keeps an ABR switch correct when the tracks number their segments
    differently.
 2. The `LoadPolicy` returns a `LoadWindow` for the stream. Planning stops at the first segment that starts at or
