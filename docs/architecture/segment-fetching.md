@@ -108,7 +108,8 @@ requests do not carry CMCD. Existing URL query arguments and fragments are
 preserved.
 
 Manifest requests, buffer and startup state, integrator-supplied content IDs,
-the web port default and CMSD response hints are not yet connected.
+CMSD response hints are not yet connected. The web player uses query mode as
+its port default, while an explicit setting can select header mode.
 
 ## Cancel on supersede
 
@@ -137,10 +138,19 @@ response is accepted only when it contains exactly 16 bytes.
 
 ## Deferred indexes and live
 
-A track whose provider is deferred makes the loader fetch the index through `IndexResolver::ParseIndex`, which the
-HLS (#106) and DASH (#113) parsers implement. The loader keeps the resolved provider (`WithIndex`) and reports it
-through `SegmentSink::OnIndexResolved`, so the owner can publish a new immutable snapshot with
-`RefreshPresentation`. The fetcher never mutates a presentation.
+A track whose provider is deferred makes the loader fetch the index through `IndexResolver::ParseIndex`. The adaptive
+source supplies a DASH resolver by default and permits callers to provide another resolver. The loader keeps the
+resolved provider (`WithIndex`) and reports it through `SegmentSink::OnIndexResolved`. The fetcher never mutates a
+presentation.
+
+`umbra/pipeline/dash_index_resolver.h` exposes `CreateDashIndexResolver()`. It accepts DASH SegmentBase
+locations, not HLS playlists. The supplied bytes must be the complete requested range (or the complete resource when
+there is no range); a non-exact range must contain complete top-level boxes and exactly one `sidx`. Exact ranges
+must contain only that box. Media byte offsets are relative to the actual end of the `sidx`. Period start and
+SegmentBase presentation-time offset are retained by the MPD parser and applied using their respective timescales.
+Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond segments are rejected. Initialisation
+metadata is preserved when specified; absent initialisation metadata is not inferred. Index and initialisation
+fetches are separate requests, and a SegmentBase without an index range fetches the complete resource.
 
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A

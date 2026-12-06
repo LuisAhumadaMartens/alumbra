@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -149,7 +150,9 @@ void BuiltInAdProvider::ContentComplete() {
 }
 
 void BuiltInAdProvider::SetEventCallback(AdProviderEventCallback callback) {
-  event_callback_ = std::move(callback);
+  event_callback_ =
+      callback ? std::make_shared<AdProviderEventCallback>(std::move(callback))
+               : nullptr;
 }
 
 void BuiltInAdProvider::Destroy() {
@@ -265,9 +268,9 @@ const std::vector<AdBreak>& BuiltInAdProvider::Breaks() const {
 }
 
 void BuiltInAdProvider::Emit(const AdProviderEvent& event) const {
-  const AdProviderEventCallback callback = event_callback_;
+  const std::shared_ptr<AdProviderEventCallback> callback = event_callback_;
   if (callback) {
-    callback(event);
+    (*callback)(event);
   }
 }
 
