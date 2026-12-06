@@ -396,9 +396,14 @@ FakeElementaryStreamProvider::Open(
     requests_.push_back(request);
   }
   auto delivery = std::make_shared<ScriptedDelivery>();
-  delivery->Enqueue([callbacks, streams = script.streams]() mutable {
-    return callbacks->OnStreams(std::move(streams));
-  });
+  auto enqueue_streams = [&] {
+    delivery->Enqueue([callbacks, streams = script.streams]() mutable {
+      return callbacks->OnStreams(std::move(streams));
+    });
+  };
+  if (!script.samples_before_streams && !script.error_before_streams) {
+    enqueue_streams();
+  }
   int64_t index = 0;
   for (const auto& sample : script.samples) {
     const auto shared = std::make_shared<const EncodedSample>(sample);
@@ -407,10 +412,18 @@ FakeElementaryStreamProvider::Open(
       return callbacks->OnSample(*shared, arrival);
     });
   }
+  if (script.samples_before_streams && !script.error_before_streams) {
+    enqueue_streams();
+  }
   if (script.failure.has_value()) {
     delivery->Enqueue([callbacks, failure = *script.failure]() mutable {
       return callbacks->OnError(std::move(failure));
     });
+    if (script.duplicate_error) {
+      delivery->Enqueue([callbacks, failure = *script.failure]() mutable {
+        return callbacks->OnError(std::move(failure));
+      });
+    }
   } else {
     delivery->Enqueue([callbacks]() { return callbacks->OnEnd(); });
   }

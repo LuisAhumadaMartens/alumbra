@@ -53,6 +53,9 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadByteStreamHttpRangeFixture` | Make the same range fixture available through an HTTP provider. | `kByteStreamHttpRangeFixture` |
    | `LoadByteStreamErrorFixture` | Provide a URL through a registered byte stream provider that reports `kNotFound` asynchronously. | `kByteStreamErrorFixture` |
    | `StepByteStream` | Deliver at most the given number of pending byte stream callbacks. Only for a provider that delivers nothing on its own. | `kByteStreamStep` |
+   | `LoadElementaryStreamFixture` | Make an elementary stream available through a registered provider and return its URL, stream configurations, and expected samples in delivery order. Include at least two samples for the cancellation test. | `kElementaryStreamFixture` |
+   | `LoadElementaryStreamErrorFixture` | Provide a URL through a registered elementary stream provider that reports `kNotFound` asynchronously without samples. | `kElementaryStreamErrorFixture` |
+   | `StepElementaryStream` | Deliver at most the given number of pending elementary stream callbacks and return how many were delivered. Only for a provider that delivers nothing on its own. | `kElementaryStreamStep` |
 
    Two more capabilities are declarations without a hook. `kCoarseHttpTiming` says that the transport reports
    `coarse_timing` in its metrics, as a `fetch` transport does; a port that does not claim it must report exact
@@ -119,7 +122,7 @@ port without the fallback-demuxer slot skips on a port that claims `kFallbackDem
 | `OutputConformance` | Bounds only on punch-out video, current frame only on texture video, playback rate and volume validation, initial counters. |
 | `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets and output lifetime after destruction. |
 | `TransportConformance` | One shared transport, invalid requests rejected without a callback, the head before the body and exactly one completion, an HTTP error status as a response, a transport failure as exactly one error, concurrent requests, arrival times that never decrease and metrics ordered from request start to completion, the declared timing precision, idempotent `Cancel`, handle destruction as cancellation, `Pause` and `Resume` without loss or duplication and `kFailedPrecondition` once the request ended, and `Stop` as the barrier after which no callback begins and `Start` is rejected. |
-| `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. Byte stream fixtures are opened through registered providers and checked for callback order, metadata, exact bytes, monotonic arrival times, and a terminal missing-resource error. Stepped byte streams also exercise pause, resume, and cancellation with pending callbacks. |
+| `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. Byte stream fixtures are opened through registered providers and checked for callback order, metadata, exact bytes, monotonic arrival times, and a terminal missing-resource error. Elementary fixtures check stream metadata, ordered samples, monotonic arrival times, and a terminal error. Stepped providers also exercise cancellation with pending callbacks; byte streams additionally exercise pause and resume. |
 | `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
 
 ### Capability query speed
@@ -172,6 +175,8 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | `broken_transport_callback_after_stop` (the transport's `Stop` succeeds but pending callbacks still arrive) | `TransportConformance.StopIsTheCallbackBarrier` |
 | `broken_transport_arrival_regresses` (chunk arrival times decrease) | `TransportConformance.ArrivalTimesNeverDecrease` |
 | `broken_fallback_retains_recipients` (answers `kUnimplemented` but keeps the source and the callbacks) | `FallbackDemuxerConformance.APortWithoutTheSlotAnswersUnimplemented` |
+| `broken_elementary_samples_before_streams` (delivers samples before stream metadata) | `StreamProviderConformance.ElementaryStreamDeliversFixtureInOrder` |
+| `broken_elementary_duplicate_error` (delivers an error twice) | `StreamProviderConformance.ElementaryStreamReportsFixtureErrorOnce` |
 
 A filter that matches no test makes GoogleTest exit successfully, which fails a `WILL_FAIL` test, so renaming a test
 without updating the table is caught.
@@ -191,8 +196,9 @@ Each of these is tracked on #71:
   conformance case needs a contract addition first.
 - **Further stream provider data paths.** The kit exercises successful and missing-resource byte streams and ranges
   on seekable fixtures, including desktop `file` and HTTP providers. Cancellation and pause are checked only for
-  stepped providers; other errors and elementary streams are not covered. The desktop `file` and HTTP providers are
-  also covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
+  stepped providers. Elementary stream fixtures cover delivery and errors, and stepped providers cover cancellation;
+  real elementary providers, pause, and other errors remain untested. The desktop `file` and HTTP providers are also
+  covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
