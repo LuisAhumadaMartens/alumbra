@@ -27,6 +27,15 @@ overflow while rejecting results outside the representable range.
 limit is checked. Earlier timeline runs consume their share of the numbered
 range; a final open repeat still needs a finite period or publish horizon.
 
+When a dynamic MPD has a timed period without a duration followed by periods
+without determinable starts, the parser omits that early-available tail from
+the presentation until a refresh supplies timing. The last timed period
+remains open-ended and uses the publish horizon for its index. An untimed
+period followed by a timed period is rejected, as is an indeterminate
+non-initial start in a static MPD. The parser still assumes a zero start for
+an initial dynamic period without `start`; it does not retain or prefetch
+initialisation data from omitted early-available periods.
+
 SegmentList tick advancement and presentation-time offset subtraction are
 checked for signed overflow, as are EventStream offsets and Period ends.
 Overflowing values and Period timing outside the finite media-time range

@@ -2418,6 +2418,59 @@ absl::StatusOr<std::optional<penumbra::TimeDelta>> ReadPeriodEnd(
   return end;
 }
 
+absl::StatusOr<std::optional<penumbra::TimeDelta>> ResolvePeriodStart(
+    const std::vector<std::optional<penumbra::TimeDelta>>& explicit_starts,
+    std::size_t index, std::optional<penumbra::TimeDelta> next_start,
+    PresentationType type) {
+  if (explicit_starts[index].has_value()) {
+    return explicit_starts[index];
+  }
+  if (next_start.has_value()) {
+    return next_start;
+  }
+  if (type != PresentationType::kDynamic) {
+    return InvalidManifest("Period start cannot be determined");
+  }
+  for (std::size_t j = index + 1; j < explicit_starts.size(); ++j) {
+    if (explicit_starts[j].has_value()) {
+      return InvalidManifest("early available Period precedes a timed Period");
+    }
+  }
+  return std::nullopt;
+}
+
+absl::StatusOr<std::optional<penumbra::TimeDelta>> ResolvePeriodDuration(
+    const Node& period, penumbra::TimeDelta period_start,
+    const RootMetadata& metadata,
+    std::optional<penumbra::TimeDelta> next_explicit_start, bool is_last) {
+  const absl::Time base_anchor = metadata.anchor.value_or(absl::UnixEpoch());
+  const absl::Time period_anchor =
+      base_anchor + absl::Microseconds(period_start.InMicroseconds());
+  auto duration = DurationAttribute(period, "duration", period_anchor);
+  if (!duration.ok()) {
+    return duration.status();
+  }
+  if (duration->has_value()) {
+    return *duration;
+  }
+  if (next_explicit_start.has_value()) {
+    const penumbra::TimeDelta inferred = *next_explicit_start - period_start;
+    if (inferred <= penumbra::TimeDelta::Zero()) {
+      return InvalidManifest("Period starts must be increasing");
+    }
+    return std::optional(inferred);
+  }
+  if (is_last && metadata.duration.has_value()) {
+    const std::int64_t remaining =
+        metadata.duration->InMicroseconds() - period_start.InMicroseconds();
+    if (remaining < 0) {
+      return InvalidManifest("last Period starts beyond presentation duration");
+    }
+    return std::optional(penumbra::TimeDelta::FromMicroseconds(remaining));
+  }
+  return std::nullopt;
+}
+
 absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
                          Presentation& presentation) {
   const auto periods = Children(root, "Period");
@@ -2431,49 +2484,41 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
     explicit_starts.push_back(*start);
   }
 
-  auto next_start = penumbra::TimeDelta::Zero();
+  std::optional<penumbra::TimeDelta> next_start = penumbra::TimeDelta::Zero();
   for (std::size_t i = 0; i < periods.size(); ++i) {
-    const penumbra::TimeDelta period_start =
-        explicit_starts[i].value_or(next_start);
-    const absl::Time base_anchor = metadata.anchor.value_or(absl::UnixEpoch());
-    const absl::Time period_anchor =
-        base_anchor + absl::Microseconds(period_start.InMicroseconds());
-    auto duration = DurationAttribute(*periods[i], "duration", period_anchor);
+    auto start =
+        ResolvePeriodStart(explicit_starts, i, next_start, presentation.type);
+    if (!start.ok()) {
+      return start.status();
+    }
+    if (!start->has_value()) {
+      break;
+    }
+    const penumbra::TimeDelta period_start = start->value();
+    const std::optional<penumbra::TimeDelta> next_explicit_start =
+        i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
+    auto duration =
+        ResolvePeriodDuration(*periods[i], period_start, metadata,
+                              next_explicit_start, i + 1 == periods.size());
     if (!duration.ok()) {
       return duration.status();
     }
-    std::optional<penumbra::TimeDelta> period_duration = *duration;
-    const std::optional<penumbra::TimeDelta> next_explicit_start =
-        i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
-    if (!period_duration.has_value() && next_explicit_start.has_value()) {
-      const penumbra::TimeDelta inferred = *next_explicit_start - period_start;
-      if (inferred <= penumbra::TimeDelta::Zero()) {
-        return InvalidManifest("Period starts must be increasing");
-      }
-      period_duration = inferred;
-    }
-    if (!period_duration.has_value() && i + 1 == periods.size() &&
-        metadata.duration.has_value()) {
-      const std::int64_t remaining =
-          metadata.duration->InMicroseconds() - period_start.InMicroseconds();
-      if (remaining < 0) {
-        return InvalidManifest(
-            "last Period starts beyond presentation duration");
-      }
-      period_duration = penumbra::TimeDelta::FromMicroseconds(remaining);
-    }
+    const auto period_duration = *duration;
     const auto period_end = ReadPeriodEnd(period_start, period_duration);
     if (!period_end.ok()) {
       return period_end.status();
     }
-    auto period =
-        ParsePeriod(root, *periods[i], i, period_start, period_duration,
-                    metadata.base_urls, metadata.anchor, metadata.publish_time,
-                    i + 1 == periods.size(), presentation);
+    auto period = ParsePeriod(
+        root, *periods[i], i, period_start, period_duration, metadata.base_urls,
+        metadata.anchor, metadata.publish_time,
+        i + 1 == periods.size() ||
+            (presentation.type == PresentationType::kDynamic &&
+             !period_end->has_value() && !next_explicit_start.has_value()),
+        presentation);
     if (!period.ok()) {
       return period.status();
     }
-    next_start = period_end->value_or(next_start);
+    next_start = *period_end;
     presentation.periods.push_back(Freeze(std::move(*period)));
   }
   return absl::OkStatus();
