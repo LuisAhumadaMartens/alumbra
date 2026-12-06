@@ -437,6 +437,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
   [[nodiscard]] std::optional<fetch::StreamSelection> AlternativeForPeriod(
       const manifest::Period& period, penumbra::StreamType type,
       const manifest::TrackId& failed) const {
+    if (model_->protocol == manifest::Protocol::kHls &&
+        type == penumbra::StreamType::kAudio) {
+      return std::nullopt;
+    }
     for (const auto& set : period.switching_sets) {
       if (set->type != type) {
         continue;
@@ -504,6 +508,13 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
       const manifest::HlsTrackExtension& primary,
       const std::shared_ptr<const manifest::Track>& primary_track) const {
     std::vector<fetch::RedundantSource> sources;
+    if (primary_track->type() == penumbra::StreamType::kAudio) {
+      sources.push_back({.pathway_id = primary.pathway_id.value_or(""),
+                         .track = primary_track,
+                         .base_url = base_url_});
+      AddClones(primary_track, primary, sources);
+      return sources;
+    }
     for (const auto& period : model_->periods) {
       for (const auto& set : period->switching_sets) {
         for (const auto& track : set->tracks) {
