@@ -42,6 +42,10 @@ removes the dropped prefix from its frame queue and keeps audio consumption
 independent of video selection. A late prefix is removed even when the next
 frame is still early, so it is counted only once and does not occupy queue
 capacity. Late frames beyond the consumed prefix are counted when removed.
+The bounded reference-player queue also counts decoded frames rejected when
+it is full. This accounts for frames that were never presented, but does not
+provide backpressure: early frames can still be lost when decoding outruns
+presentation.
 
 These components provide the clock, cadence and late-frame policy. The
 platform player's audio callback, vsync deadline source, decoder keyframe-skip
