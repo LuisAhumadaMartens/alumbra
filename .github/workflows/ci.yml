@@ -274,6 +274,8 @@ jobs:
         run: node scripts/wasm-loader.unit.test.mjs
       - name: Test media bindings in headless Chromium
         working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/bindings.browser.test.mjs
       - name: Test fetch transport in headless Chromium
         working-directory: src/tools/site
