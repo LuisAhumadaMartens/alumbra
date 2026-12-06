@@ -355,6 +355,37 @@ class MachineTest : public ::testing::Test {
   bool allow_playback_ = true;
 };
 
+class RejectingControlRunner final : public penumbra::ControlTaskRunner {
+ public:
+  explicit RejectingControlRunner(
+      std::shared_ptr<penumbra::ControlTaskRunner> delegate)
+      : delegate_(std::move(delegate)) {}
+
+  absl::Status PostTask([[maybe_unused]] Task task,
+                        [[maybe_unused]] absl::Duration delay) override {
+    return absl::UnavailableError("control runner rejected task");
+  }
+
+  [[nodiscard]] bool RunsTasksInCurrentSequence() const override {
+    return delegate_->RunsTasksInCurrentSequence();
+  }
+
+ private:
+  std::shared_ptr<penumbra::ControlTaskRunner> delegate_;
+};
+
+TEST_F(MachineTest, NoSourceResetPostFailureReportsAnError) {
+  Do([this] {
+    machine_ = std::make_unique<PlaybackStateMachine>(
+        port_, std::make_shared<RejectingControlRunner>(control_), config_);
+    machine_->Load(nullptr);
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
+  EXPECT_EQ(Pull(), Names({"error"}));
+}
+
 TEST_F(MachineTest, LoadStartsResourceSelection) {
   Create();
   Load();
@@ -458,13 +489,33 @@ TEST_F(MachineTest, LoadingNothingCancelsAPendingSelection) {
       return nullptr;
     });
     machine_->Load(nullptr);
-    EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kEmpty);
+    EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kNoSource);
     EXPECT_EQ(Pull(), (Names{"emptied"}));
   });
   EXPECT_EQ(resolved, 0);
   EXPECT_EQ(machine_->GetState(), S::kIdle);
   EXPECT_FALSE(machine_->GetError().has_value());
   EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(MachineTest, SourceLoadSupersedesPendingNoSourceReset) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this] {
+    machine_->Load(nullptr);
+    ASSERT_TRUE(control_
+                    ->PostTask(
+                        [this] {
+                          EXPECT_EQ(machine_->GetNetworkState(),
+                                    NetworkState::kNoSource);
+                        },
+                        absl::ZeroDuration())
+                    .ok());
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+  });
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
+  EXPECT_TRUE(source_->opened);
 }
 
 TEST_F(MachineTest, ShutdownCancelsAPendingSelection) {
@@ -974,9 +1025,11 @@ TEST_F(MachineTest, SeekStormCoalescesToTheLatestTarget) {
   Do([this, &current_time] { current_time = machine_->CurrentTime(); });
   EXPECT_EQ(current_time, MediaTime::FromSeconds(3));
   Preroll(1);
-  EXPECT_EQ(Pull(), (Names{"progress", "suspend", "timeupdate", "seeked",
-                           "canplay", "canplaythrough"}));
+  EXPECT_EQ(Pull(),
+            (Names{"progress", "suspend", "timeupdate", "seeked", "canplay",
+                   "canplaythrough", "timeupdate", "ended"}));
   EXPECT_FALSE(machine_->IsSeeking());
+  EXPECT_TRUE(machine_->IsEnded());
 }
 
 TEST_F(MachineTest, SeekDuringPrerollReturnsToPrerolling) {
@@ -1059,6 +1112,43 @@ TEST_F(MachineTest, PlayAfterEndSeeksToTheStart) {
   EXPECT_FALSE(machine_->IsPaused());
   EXPECT_EQ(machine_->GetState(), S::kSeeking);
   EXPECT_EQ(Fake()->Seeks().back(), MediaTime::Zero());
+}
+
+TEST_F(MachineTest, PlayAfterEndEndsAgainWhenThePortDrainsBeforeReady) {
+  Create();
+  Load(600);
+  Open();
+  Preroll();
+  Feed(1);
+  ASSERT_TRUE(machine_->IsEnded());
+  Pull();
+  StartPlayback();
+  ASSERT_EQ(machine_->GetState(), S::kSeeking);
+  Pull();
+  Feed(3);
+  EXPECT_EQ(Pull(), (Names{"progress", "suspend", "timeupdate", "seeked",
+                           "canplay", "playing", "play:ok", "canplaythrough",
+                           "timeupdate", "pause", "ended"}));
+  EXPECT_TRUE(machine_->IsEnded());
+  EXPECT_TRUE(machine_->IsPaused());
+  EXPECT_EQ(machine_->GetState(), S::kEnded);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+}
+
+TEST_F(MachineTest, SeekCompletesAndEndsWhenThePortDrainsBeforeReady) {
+  Create();
+  Load(600);
+  Open();
+  Preroll();
+  Pull();
+  Seek(300);
+  ASSERT_EQ(machine_->GetState(), S::kSeeking);
+  Feed(2);
+  EXPECT_EQ(Pull(),
+            (Names{"seeking", "progress", "suspend", "timeupdate", "seeked",
+                   "canplay", "canplaythrough", "timeupdate", "ended"}));
+  EXPECT_TRUE(machine_->IsEnded());
+  EXPECT_EQ(machine_->GetState(), S::kEnded);
 }
 
 TEST_F(MachineTest, LoopRestartsInsteadOfEnding) {

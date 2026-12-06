@@ -50,6 +50,12 @@ PLAYER_BINDINGS = {
     "error": ("LuxPlayer.mediaError", "Bound as a Swift error value."),
     "text_tracks": (None, "Excluded because the C ABI has no text-track handle model."),
     "AddTextTrack": (None, "Excluded because the C ABI has no text-track handle model."),
+    "AddTextTrackFromUrl": (None, "Excluded because the C ABI has no entry point that loads a text track from a URL."),
+    "audio_tracks": (None, "Excluded because the C ABI has no audio track list entry point."),
+    "video_tracks": (None, "Excluded because the C ABI has no video track list entry point."),
+    "SelectAudioTrack": (None, "Excluded because the C ABI has no audio track selection entry point."),
+    "SelectVideoTrack": (None, "Excluded because the C ABI has no video rendition selection entry point."),
+    "ClearVideoTrackSelection": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "Statistics": (None, "Excluded because the C ABI has no statistics entry point."),
     "DispatchEvents": ("LuxPlayer.drainEvents", "Bound as main-actor event draining."),
     "AddEventListener": ("LuxPlayer.events", "Bound as a main-actor AsyncStream."),
@@ -61,6 +67,11 @@ EVENT_TYPES = [
     "SeekingEvent", "SeekedEvent", "EndedEvent", "DurationChangeEvent",
     "TimeUpdateEvent", "PlayEvent", "PauseEvent", "RateChangeEvent", "ResizeEvent",
     "VolumeChangeEvent", "WarningEvent",
+]
+EXCLUDED_EVENT_TYPES = [
+    "AudioTrackAddEvent", "AudioTrackRemoveEvent", "AudioTracksChangeEvent",
+    "VideoTrackAddEvent", "VideoTrackRemoveEvent", "VideoTracksChangeEvent",
+    "TextTrackAddEvent", "TextTrackRemoveEvent", "TextTracksChangeEvent",
 ]
 EXTRA_PUBLIC_TYPES = {
     "PlayerOptions": "Excluded because the C ABI owns task-runner configuration and does not accept C++ callbacks.",
@@ -107,7 +118,7 @@ def report():
     if missing:
         raise RuntimeError("Unclassified Player declarations: " + ", ".join(missing))
     event_declarations = set(re.findall(r"struct (\w+Event)\s*\{", EVENTS_HEADER.read_text(encoding="utf-8")))
-    if event_declarations != set(EVENT_TYPES):
+    if event_declarations != set(EVENT_TYPES) | set(EXCLUDED_EVENT_TYPES):
         raise RuntimeError("Event type inventory differs from events.h")
     abi = ABI_HEADER.read_text(encoding="utf-8")
     swift = SWIFT_HEADER.read_text(encoding="utf-8")
@@ -135,6 +146,12 @@ def report():
     lines.extend(["", "## Events", "", "| C++ event | Swift surface | Status |", "|---|---|---|"])
     for event in EVENT_TYPES:
         lines.append(f"| `{event}` | `LuxEvent` case | Bound |")
+    for event in EXCLUDED_EVENT_TYPES:
+        lines.append(f"| `{event}` | — | Excluded |")
+    lines.extend([
+        "",
+        "Track list events are excluded because the C ABI has no audio, video or text track list events.",
+    ])
     lines.extend(["", "## Public types", "", "| C++ type | Status | Reason |", "|---|---|---|"])
     for name, reason in sorted(EXTRA_PUBLIC_TYPES.items()):
         status = "Bound" if reason.startswith("Bound") else "Excluded"

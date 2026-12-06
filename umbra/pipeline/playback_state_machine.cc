@@ -543,7 +543,9 @@ void PlaybackStateMachine::Load(SourceFactory resolve_source) {
   AbortAndReset();
   can_autoplay_ = true;
   recreate_attempts_ = 0;
+  ++no_source_generation_;
   if (!resolve_source) {
+    SetNoSourceForCurrentTask();
     return;
   }
   network_ = NetworkState::kNoSource;
@@ -556,6 +558,32 @@ void PlaybackStateMachine::Load(SourceFactory resolve_source) {
         if (machine != nullptr && machine->source_generation_ == generation) {
           machine->SelectResource(resolve);
         }
+      },
+      absl::ZeroDuration());
+  if (!status.ok()) {
+    FailFatal(DetailForStatus(status, base::ErrorCode::kPlayerInternal));
+  }
+}
+
+void PlaybackStateMachine::SetNoSourceForCurrentTask() {
+  if (network_ != NetworkState::kEmpty || source_ != nullptr ||
+      error_.has_value()) {
+    return;
+  }
+  network_ = NetworkState::kNoSource;
+  UpdateState();
+  const uint64_t generation = ++no_source_generation_;
+  const absl::Status status = control_->PostTask(
+      [anchor = anchor_, generation] {
+        PlaybackStateMachine* machine = anchor->machine;
+        if (machine == nullptr ||
+            machine->no_source_generation_ != generation ||
+            machine->network_ != NetworkState::kNoSource ||
+            machine->source_ != nullptr || machine->error_.has_value()) {
+          return;
+        }
+        machine->network_ = NetworkState::kEmpty;
+        machine->UpdateState();
       },
       absl::ZeroDuration());
   if (!status.ok()) {
@@ -613,8 +641,9 @@ void PlaybackStateMachine::AbortAndReset() {
   duration_ = penumbra::MediaTime::Unknown();
   description_ = {};
   default_start_position_.reset();
+  default_start_position_seconds_.reset();
   default_start_mode_ = SeekMode::kAccurate;
-  if (previous != NetworkState::kEmpty && !paused_) {
+  if (!paused_) {
     paused_ = true;
     CompletePendingPlays(PlayResultCode::kAbort, std::nullopt);
   }
@@ -662,6 +691,7 @@ void PlaybackStateMachine::Play(PlayCallback done) {
   if (shut_down_) {
     return;
   }
+  SetNoSourceForCurrentTask();
   if (!PlaybackAllowed()) {
     PushCompletion(std::move(done), PlayResultCode::kNotAllowed);
     return;
@@ -702,6 +732,7 @@ void PlaybackStateMachine::Pause() {
   if (shut_down_) {
     return;
   }
+  SetNoSourceForCurrentTask();
   InternalPause();
 }
 
@@ -719,26 +750,26 @@ void PlaybackStateMachine::InternalPause() {
 }
 
 absl::Status PlaybackStateMachine::Seek(penumbra::MediaTime position) {
-  assert(sequence_.CalledOnValidSequence());
-  if (shut_down_) {
-    return absl::FailedPreconditionError("player is shut down");
-  }
-  if (!position.is_finite()) {
-    return absl::InvalidArgumentError("seek position must be finite");
-  }
-  if (error_.has_value()) {
-    return absl::FailedPreconditionError("playback has failed");
-  }
-  if (ready_ == ReadyState::kHaveNothing) {
-    default_start_position_ = position;
-    default_start_mode_ = SeekMode::kAccurate;
-    return absl::OkStatus();
-  }
-  RunSeek(position, SeekMode::kAccurate);
-  return absl::OkStatus();
+  return SeekInternal(position, std::nullopt, SeekMode::kAccurate);
+}
+
+absl::Status PlaybackStateMachine::Seek(penumbra::MediaTime position,
+                                        double requested_seconds) {
+  return SeekInternal(position, requested_seconds, SeekMode::kAccurate);
 }
 
 absl::Status PlaybackStateMachine::FastSeek(penumbra::MediaTime position) {
+  return SeekInternal(position, std::nullopt, SeekMode::kFast);
+}
+
+absl::Status PlaybackStateMachine::FastSeek(penumbra::MediaTime position,
+                                            double requested_seconds) {
+  return SeekInternal(position, requested_seconds, SeekMode::kFast);
+}
+
+absl::Status PlaybackStateMachine::SeekInternal(
+    penumbra::MediaTime position, std::optional<double> requested_seconds,
+    SeekMode mode) {
   assert(sequence_.CalledOnValidSequence());
   if (shut_down_) {
     return absl::FailedPreconditionError("player is shut down");
@@ -751,10 +782,12 @@ absl::Status PlaybackStateMachine::FastSeek(penumbra::MediaTime position) {
   }
   if (ready_ == ReadyState::kHaveNothing) {
     default_start_position_ = position;
-    default_start_mode_ = SeekMode::kFast;
+    default_start_position_seconds_ = requested_seconds.value_or(
+        static_cast<double>(position.InMicroseconds()) / 1'000'000.0);
+    default_start_mode_ = mode;
     return absl::OkStatus();
   }
-  RunSeek(position, SeekMode::kFast);
+  RunSeek(position, mode);
   return absl::OkStatus();
 }
 
@@ -1301,6 +1334,7 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
     const penumbra::MediaTime start = *default_start_position_;
     const SeekMode mode = default_start_mode_;
     default_start_position_.reset();
+    default_start_position_seconds_.reset();
     default_start_mode_ = SeekMode::kAccurate;
     RunSeek(start, mode);
     return;
@@ -1490,6 +1524,9 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       break;
     case penumbra::PlayerState::kEndOfStream:
       port_state_ = PortState::kEnded;
+      if (seeking_) {
+        Reevaluate();
+      }
       HandleEndOfPlayback();
       return;
   }
