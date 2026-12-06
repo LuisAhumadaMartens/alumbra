@@ -1266,11 +1266,15 @@ absl::StatusOr<std::int64_t> NegativeRepeatCount(
 
 absl::StatusOr<std::vector<TimelineRun>> ParseTimelineRuns(
     const Node& timeline, std::int64_t timescale,
-    penumbra::TimeDelta period_duration, std::int64_t presentation_offset) {
+    penumbra::TimeDelta period_duration, std::int64_t presentation_offset,
+    std::optional<std::int64_t> remaining_segments = std::nullopt) {
   const std::vector<const Node*> entries = Children(timeline, "S");
   std::vector<TimelineRun> runs;
   std::int64_t next_start = 0;
   for (std::size_t i = 0; i < entries.size(); ++i) {
+    if (remaining_segments.has_value() && *remaining_segments == 0) {
+      break;
+    }
     const Node& entry = *entries[i];
     const std::int64_t start = Integer(entry, "t").value_or(next_start);
     const std::optional<std::int64_t> length = Integer(entry, "d");
@@ -1284,12 +1288,18 @@ absl::StatusOr<std::vector<TimelineRun>> ParseTimelineRuns(
     if (!repeat_count.ok()) {
       return repeat_count.status();
     }
-    const std::int64_t count = *repeat_count;
+    const std::int64_t count =
+        remaining_segments.has_value()
+            ? std::min(*repeat_count, *remaining_segments)
+            : *repeat_count;
     if (count < 1 || count > kMaxSegmentsPerIndex) {
       return InvalidManifest("SegmentTimeline run exceeds the segment limit");
     }
     runs.push_back(TimelineRun{
         .start_ticks = start, .duration_ticks = *length, .count = count});
+    if (remaining_segments.has_value()) {
+      *remaining_segments -= count;
+    }
     if (__builtin_mul_overflow(*length, count, &next_start) ||
         __builtin_add_overflow(start, next_start, &next_start)) {
       return InvalidManifest("SegmentTimeline tick range overflows");
@@ -1356,6 +1366,7 @@ absl::Status ReadTemplateRuns(
     const Node& segment_template, std::int64_t timescale, std::int64_t offset,
     penumbra::TimeDelta model_period_duration,
     const std::optional<penumbra::TimeDelta>& period_duration,
+    std::optional<std::int64_t> segment_limit,
     TemplateSegmentIndexParameters& parameters);
 
 absl::Status ApplyTemplateAvailabilityOffset(
@@ -1428,12 +1439,14 @@ absl::Status BoundDynamicTemplateRuns(
   return absl::OkStatus();
 }
 
-absl::Status ApplyTemplateEndNumber(
-    const Node& segment_template, std::int64_t sequence,
-    TemplateSegmentIndexParameters& parameters) {
+absl::StatusOr<std::optional<std::int64_t>> TemplateSegmentLimit(
+    const Node& segment_template, std::int64_t sequence) {
   const auto end_number = Integer(segment_template, "endNumber");
   if (!end_number.has_value()) {
-    return absl::OkStatus();
+    if (Attribute(segment_template, "endNumber") != nullptr) {
+      return InvalidManifest("invalid SegmentTemplate endNumber");
+    }
+    return std::optional<std::int64_t>();
   }
   if (*end_number < sequence) {
     return InvalidManifest("SegmentTemplate endNumber precedes startNumber");
@@ -1444,19 +1457,7 @@ absl::Status ApplyTemplateEndNumber(
       remaining > kMaxSegmentsPerIndex) {
     return InvalidManifest("SegmentTemplate endNumber exceeds the limit");
   }
-  for (TimelineRun& run : parameters.runs) {
-    if (remaining <= 0) {
-      run.count = 0;
-    } else if (run.count > remaining) {
-      run.count = remaining;
-      remaining = 0;
-    } else {
-      remaining -= run.count;
-    }
-  }
-  std::erase_if(parameters.runs,
-                [](const TimelineRun& run) { return run.count == 0; });
-  return absl::OkStatus();
+  return std::optional<std::int64_t>(remaining);
 }
 
 absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
@@ -1512,20 +1513,19 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       is_dynamic && !model_period.duration.is_finite()
           ? run_duration.value_or(model_period.duration)
           : model_period.duration;
-  if (absl::Status status =
-          ReadTemplateRuns(*segment_template, timescale, offset,
-                           timeline_duration, run_duration, parameters);
+  const auto segment_limit = TemplateSegmentLimit(*segment_template, sequence);
+  if (!segment_limit.ok()) {
+    return segment_limit.status();
+  }
+  if (absl::Status status = ReadTemplateRuns(
+          *segment_template, timescale, offset, timeline_duration, run_duration,
+          *segment_limit, parameters);
       !status.ok()) {
     return status;
   }
   if (absl::Status status =
           BoundDynamicTemplateRuns(is_dynamic, availability_offset, timescale,
                                    offset, run_duration, parameters);
-      !status.ok()) {
-    return status;
-  }
-  if (absl::Status status =
-          ApplyTemplateEndNumber(*segment_template, sequence, parameters);
       !status.ok()) {
     return status;
   }
@@ -1577,10 +1577,11 @@ absl::Status ReadTemplateRuns(
     const Node& segment_template, std::int64_t timescale, std::int64_t offset,
     penumbra::TimeDelta model_period_duration,
     const std::optional<penumbra::TimeDelta>& period_duration,
+    std::optional<std::int64_t> segment_limit,
     TemplateSegmentIndexParameters& parameters) {
   if (const Node* timeline = Child(segment_template, "SegmentTimeline")) {
-    auto runs =
-        ParseTimelineRuns(*timeline, timescale, model_period_duration, offset);
+    auto runs = ParseTimelineRuns(*timeline, timescale, model_period_duration,
+                                  offset, segment_limit);
     if (!runs.ok()) {
       return runs.status();
     }
@@ -1605,6 +1606,9 @@ absl::Status ReadTemplateRuns(
         return InvalidManifest("SegmentTemplate duration range overflows");
       }
       count = (*ticks / *duration) + (*ticks % *duration == 0 ? 0 : 1);
+      if (segment_limit.has_value()) {
+        count = std::min(count, *segment_limit);
+      }
     }
     if (count < 1 || count > kMaxSegmentsPerIndex) {
       return InvalidManifest("SegmentTemplate exceeds segment limit");

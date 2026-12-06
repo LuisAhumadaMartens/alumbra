@@ -226,10 +226,10 @@ immutable snapshot. It runs on the parsing sequence, so the control sequence onl
 2. For each matched track, `MergeSegmentIndexes` compares the segments that both indexes list. They must have the
    same sequence number, start, duration, URI and byte range, or the refresh fails with `ManifestInvalid`. A window
    that moves backwards or loses segments at its end fails too. Sequence numbers are never renumbered.
-3. An explicit index keeps the previous `Segment` for each overlapping sequence number, fills its missing
-   programme-date-time from the update when available, and appends the new segments. The init and key tables are
-   rebuilt from the segments that remain, so they do not grow. A template index is replaced by the new one after the
-   overlap check, because it stores no segments.
+3. An explicit index keeps the previous `Segment` for each overlapping sequence number, updates its gap flag from
+   the new playlist, fills its missing programme-date-time from the update when available, and appends the new
+   segments. The init and key tables are rebuilt from the segments that remain, so they do not grow. A template index
+   is replaced by the new one after the overlap check, because it stores no segments.
 4. A node that equals its predecessor is reused as the same `shared_ptr`. If nothing changed, the call returns
    `previous` itself, so `result == previous` is a cheap "no change" test.
 5. A track that is deferred in the draft keeps the index that `previous` loaded for the same location. A refresh of

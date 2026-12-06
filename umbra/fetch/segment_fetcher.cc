@@ -12,7 +12,6 @@
 #include <set>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,7 +39,6 @@
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/source/cmcd.h"
-#include "umbra/source/credentials.h"
 #include "umbra/source/url.h"
 
 namespace umbra::fetch {
@@ -249,37 +247,6 @@ absl::StatusOr<std::string> ResolveUrl(const std::string& base,
   return resolved->ToString();
 }
 
-absl::Status AddCmcdQuery(std::string& url, const std::string& cmcd) {
-  const size_t fragment = url.find('#');
-  const size_t end = fragment == std::string::npos ? url.size() : fragment;
-  const size_t query = url.find('?');
-  const bool has_query = query != std::string::npos && query < end;
-  if (has_query) {
-    size_t start = query + 1;
-    while (start < end) {
-      const size_t separator = url.find('&', start);
-      const size_t param_end =
-          separator == std::string::npos ? end : std::min(separator, end);
-      const auto parameter =
-          std::string_view(url).substr(start, param_end - start);
-      const size_t equals = parameter.find('=');
-      const auto name = source::PercentDecode(parameter.substr(0, equals));
-      if (name.has_value() && *name == "CMCD") {
-        return absl::InvalidArgumentError("URL already contains CMCD");
-      }
-      start = param_end + 1;
-    }
-  }
-  std::string prefix;
-  if (!has_query) {
-    prefix = "?";
-  } else if (end > query + 1 && url[end - 1] != '&') {
-    prefix = "&";
-  }
-  url.insert(end, prefix + cmcd);
-  return absl::OkStatus();
-}
-
 absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                      StreamKind kind, bool initialization,
                      std::optional<std::int64_t> bandwidth) {
@@ -306,7 +273,7 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
     if (!query.ok()) {
       return query.status();
     }
-    return AddCmcdQuery(request.url, *query);
+    return source::AddCmcdQuery(request.url, *query);
   }
   auto headers = source::SerializeCmcdHeaders(data);
   if (!headers.ok()) {
