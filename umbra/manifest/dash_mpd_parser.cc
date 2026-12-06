@@ -1185,12 +1185,17 @@ absl::StatusOr<DurationParts> ParseDurationParts(std::string_view text) {
 
 absl::StatusOr<std::int64_t> CalendarDurationMicros(const DurationParts& parts,
                                                     absl::Time anchor) {
-  if (parts.years > std::numeric_limits<std::int64_t>::max() / 12) {
+  constexpr std::int64_t kMaxCalendarMonths = 12LL * 100'000;
+  if (parts.years > kMaxCalendarMonths / 12 ||
+      parts.months > kMaxCalendarMonths) {
     return InvalidManifest("xs:duration calendar value overflows");
   }
   const absl::TimeZone utc = absl::UTCTimeZone();
   const absl::CivilSecond civil = absl::ToCivilSecond(anchor, utc);
   const std::int64_t total_months = (parts.years * 12) + parts.months;
+  if (total_months > kMaxCalendarMonths) {
+    return InvalidManifest("xs:duration calendar value overflows");
+  }
   const absl::CivilMonth month =
       absl::CivilMonth(civil.year(), civil.month()) + total_months;
   const absl::CivilDay month_end = absl::CivilDay(month + 1) - 1;
@@ -1579,10 +1584,12 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   }
   const std::string* mpd_type = Attribute(mpd, "type");
   const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
-  std::optional<penumbra::TimeDelta> run_duration =
-      is_dynamic && model_period.duration.is_finite()
-          ? std::optional<penumbra::TimeDelta>(model_period.duration)
-          : availability_duration;
+  std::optional<penumbra::TimeDelta> run_duration;
+  if (is_dynamic && model_period.duration.is_finite()) {
+    run_duration.emplace(model_period.duration);
+  } else if (availability_duration.has_value()) {
+    run_duration.emplace(*availability_duration);
+  }
   if (is_dynamic && availability_offset != nullptr &&
       *availability_offset == "INF" && !model_period.duration.is_finite() &&
       run_duration.has_value() && run_duration->is_finite() &&
