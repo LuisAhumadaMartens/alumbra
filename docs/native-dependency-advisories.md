@@ -273,6 +273,91 @@ which names the 3.5 branch, was open when checked on 5 December 2026. Do
 not infer a fix from the tag mapping; confirm the backport and DTLS
 reachability.
 
+## Further native scan matches
+
+The macOS arm64 provenance scan matched the following sources by Git commit.
+A source-tree match does not establish that the affected component is built,
+shipped, or reachable. The Git submodule commits below are the observed
+identifiers, not inferred release versions. The scan still reports these
+matches; the observations below are not scanner exemptions.
+
+### `HarfBuzz` 14.6.0
+
+The installed arm64 macOS release header `harfbuzz/hb-features.h` has
+`HB_HAS_WASM` undefined. Both findings concern the experimental Wasm shaper.
+The [manifest](../vcpkg.json) disables default HarfBuzz features, but that
+alone does not prove the shaper is off for every build. The generated debug
+configuration was unavailable for inspection, and other triplets have not
+been verified. Confirm their configurations and upgrade to a verified fixed
+release or backport the relevant fixes; do not waive the scan based on this
+release-header observation alone.
+
+| Advisory | Severity | Fix and action |
+|---|---|---|
+| [CVE-2026-113679](https://osv.dev/vulnerability/CVE-2026-113679) | High 7.3, CVSS 4 | Out-of-bounds write; OSV identifies [fix commit](https://github.com/harfbuzz/harfbuzz/commit/5e821de8256d01780566b5c8ab7886fae4c93da8). This was a scan match. |
+| [CVE-2026-113680](https://osv.dev/vulnerability/CVE-2026-113680) | Medium 6.8, CVSS 4 | Null dereference; OSV identifies [fix commit](https://github.com/harfbuzz/harfbuzz/commit/a71aa86c2bac114fafb6b47f8da02024ecb44fa6). This was identified separately, not reported in the latest scan. |
+
+### `OpenSSL` external-test submodules
+
+The [OpenSSL 3.5.10 source tree](https://github.com/openssl/openssl/tree/openssl-3.5.10)
+records `cloudflare-quiche` at `7ab6a55cfe471267d61e4d28ba43d41defcd87e0`
+and `pyca-cryptography` at `7e33b0e7739d633c77b8c478620167f693ed13f4`;
+their paths are listed in [`.gitmodules`](https://github.com/openssl/openssl/blob/openssl-3.5.10/.gitmodules).
+The [quiche recipe](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/recipes/95-test_external_cf_quiche.t)
+and its [build script](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/recipes/95-test_external_cf_quiche_data/quiche-build.sh),
+and the [pyca recipe](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/recipes/95-test_external_pyca.t),
+use these submodules for [external tests](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/README-external.md).
+The inspected arm64 macOS release and debug OpenSSL configuration dumps show
+tests, apps, and external tests turned off. They show OpenSSL's own QUIC enabled;
+that does not establish a quiche build. This evidence excludes those external
+test paths in the inspected configurations. It does not cover all possible
+uses in other builds. Verify build artefacts and other triplets before any
+scoped exclusion.
+
+If either submodule is built or shipped, investigate the matching commit and
+update the parent pin or apply a verified upstream fix. Fixed versions below
+are advisory guidance, not a claim that the pinned commit has a particular
+release version or includes a fix.
+
+| Advisory | Severity | Affected behaviour and upstream remediation |
+|---|---|---|
+| [CVE-2025-4821](https://osv.dev/vulnerability/CVE-2025-4821) | High 7.5, CVSS 3.1 | quiche congestion-window growth; fixed in quiche 0.24.4. |
+| [CVE-2026-12708](https://osv.dev/vulnerability/CVE-2026-12708) | High 8.7, CVSS 4 | tokio-quiche HTTP/3 datagram state exhaustion; fixed in tokio-quiche 0.23.0. Disabling datagrams is an upstream mitigation. Core quiche without this tokio-quiche path is not the affected component. |
+| [CVE-2023-49083](https://osv.dev/vulnerability/CVE-2023-49083) | High 7.5 NVD; medium 5.9 CVE record, CVSS 3.1 | PKCS7 certificate loading crash; fixed in cryptography 41.0.6. Alias of PYSEC-2023-254. |
+| [PYSEC-2023-254](https://osv.dev/vulnerability/PYSEC-2023-254) | High 7.5, CVSS 3.1 | Same finding and fix as CVE-2023-49083; the two records have different CVSS vectors. |
+| [CVE-2023-50782](https://osv.dev/vulnerability/CVE-2023-50782) | High 7.5, CVSS 3.1 | RSA decryption timing oracle; fixed in cryptography 42.0.0. |
+| [CVE-2024-26130](https://osv.dev/vulnerability/CVE-2024-26130) | High 7.5, CVSS 3.1 | PKCS12 serialisation crash; fixed in cryptography 42.0.4. Alias of PYSEC-2024-225. |
+| [PYSEC-2024-225](https://osv.dev/vulnerability/PYSEC-2024-225) | High 7.5, CVSS 3.1 | Same finding and fix as CVE-2024-26130. |
+| [CVE-2026-26007](https://osv.dev/vulnerability/CVE-2026-26007) | High 8.2, CVSS 4 | Missing subgroup validation for SECT curves; fixed in cryptography 46.0.5. |
+
+### `nghttp2` mruby submodule
+
+The [nghttp2 1.70.0 source tree](https://github.com/nghttp2/nghttp2/tree/v1.70.0/third-party)
+records `third-party/mruby` at `831da26b9021de0369d17b71b5667e2941a1a32d`.
+The [pinned vcpkg recipe](https://github.com/microsoft/vcpkg/blob/9a5dfef5d1a0438a7d24856a85bd60f309d355e9/ports/nghttp2/portfile.cmake)
+sets library-only and disables testing. In the inspected x64 macOS release
+configuration, `ENABLE_LIB_ONLY` is on, `ENABLE_APP` and `BUILD_TESTING` are
+off, `WITH_MRUBY` is off, and `HAVE_MRUBY` is undefined. Upstream
+[CMake configuration](https://github.com/nghttp2/nghttp2/blob/v1.70.0/CMakeLists.txt)
+turns applications and examples off in library-only mode and sets
+`HAVE_MRUBY` to zero when third-party app components are off;
+the [app build](https://github.com/nghttp2/nghttp2/blob/v1.70.0/src/CMakeLists.txt)
+links mruby conditionally. The same recipe is selected for arm64, but its
+actual generated configuration was unavailable. Verify that configuration,
+other triplets, and built artefacts before drawing a broader conclusion.
+
+All four OSS-Fuzz matches have unknown severity in OSV and remain fail-closed
+scan findings. If mruby is built or shipped, investigate the relevant source
+and update the parent pin or apply verified fixes. For the first three records
+OSV does not provide a fixed commit; do not assume one.
+
+| Advisory | Severity | Finding and upstream fix evidence |
+|---|---|---|
+| [OSV-2022-599](https://osv.dev/vulnerability/OSV-2022-599) | Unknown | Uninitialized value in `mrb_bint_as_int`; no fixed commit recorded. |
+| [OSV-2022-652](https://osv.dev/vulnerability/OSV-2022-652) | Unknown | Uninitialized value in `udiv`; no fixed commit recorded. |
+| [OSV-2022-679](https://osv.dev/vulnerability/OSV-2022-679) | Unknown | Heap-buffer-overflow in `udiv`; no fixed commit recorded. |
+| [OSV-2026-1220](https://osv.dev/vulnerability/OSV-2026-1220) | Unknown | Uninitialized value in `str_escape`; OSV records [fix commit](https://github.com/mruby/mruby/commit/cafbd6691d971b110dcaedf64b37833d7a4f34cf), but a fixed release was not verified. |
+
 ## Outstanding coverage
 
 - Other triplets and downstream builds need their own component and
@@ -281,8 +366,8 @@ reachability.
 - Shared-code reachability and many 9.1 fixes listed here remain unverified.
   Six remaining FFmpeg findings lack even a local component observation.
   No empty OSV result establishes that every advisory is fixed.
-- This review does not cover every native dependency. HarfBuzz 14.6.0 is
-  still flagged by the scan; its experimental Wasm shaper was turned off in
-  the inspected macOS build, but other builds need separate verification.
+- This review does not cover every native dependency. HarfBuzz and the
+  preceding submodule matches remain scan findings; build inclusion, reachability,
+  and fixes need verification within the stated configuration boundaries.
 - Runtime deployment, release packaging, and source-delivery obligations are
   separate from this advisory review.
