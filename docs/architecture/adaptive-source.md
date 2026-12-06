@@ -24,6 +24,12 @@ finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
 the first affected sample.
 
+When a presentation refresh replaces the automatic video rendition while a
+manual quality is selected, the source retains the refreshed rendition for
+returning to automatic selection. If that rendition disappears or leaves the
+selected switching set, it resumes automatic selection from the still-selected
+manual rendition instead.
+
 For a dynamic DASH presentation, the source resolves UTC timing before it
 starts the segment fetcher. It then refreshes the MPD at its minimum update
 period, applies stable presentation snapshots to the selected streams and
