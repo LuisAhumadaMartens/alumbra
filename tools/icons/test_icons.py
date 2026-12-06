@@ -181,6 +181,28 @@ class IconGoldenTest(unittest.TestCase):
 
 
 class LiteralLintTest(unittest.TestCase):
+    def test_detects_swift_arc_literals(self):
+        for value in (
+            'path.addArc(center: CGPoint(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)',
+            'path.addRelativeArc(\n center: .init(x: -.5, y: 1e1),\n radius: +2.5, startAngle: 0, delta: .pi)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            'path.addArc(center: position, radius: radius, startAngle: 0, endAngle: .pi, clockwise: false)',
+            'path.addArc(center: CGPoint(x: 1, y: 2), radius: 8 * scale, startAngle: 0, endAngle: .pi, clockwise: false)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_swift_arc_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text('let path = Path()\npath.addArc(center: .init(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)')
+            self.assertEqual(check_literals.check(root), ['antumbra/apple/Controls.swift:2: literal icon path'])
+
     def test_detects_vector_paths(self):
         for value in ('<path\n d="M 0 0 L 2 2 Z"/>', '<path android:pathData="M 0 0 L 2 2 Z"/>', 'const shape = "M 0 0 L 2 2 Z";', 'context.moveTo(2, 4);', 'Polygon({{1, 2}, {3, 4}})'):
             self.assertTrue(check_literals.violations(value, 'ui'), value)
@@ -208,11 +230,16 @@ class LiteralLintTest(unittest.TestCase):
                       'path.move(to: .init(x: 1, y: 2))',
                       'path.addLine(to: CGPoint(x: 2, y: 3))',
                       'path.addQuadCurve(to: CGPoint(x: 2, y: 3), control: point)',
-                      'path.addCurve(to: CGPoint(x: 2, y: 3), control1: a, control2: b)'):
+                      'path.addCurve(to: CGPoint(x: 2, y: 3), control1: a, control2: b)',
+                      'path.addLines([CGPoint(x: 1, y: 2), CGPoint(x: 3, y: 4)])',
+                      'path.addLines([\n  .init(x: -1, y: .5),\n  CGPoint(x: 3e1, y: 4),\n])',
+                      'path.addLines([position, CGPoint(x: 2, y: 3)])'):
             with self.subTest(value=value):
                 self.assertTrue(check_literals.violations(value, 'ui'))
         for value in ('context.moveTo(x, y)', 'path.move(to: position)',
-                      'path.move(to: CGPoint(x: x, y: y))'):
+                      'path.move(to: CGPoint(x: x, y: y))',
+                      'path.addLines([CGPoint(x: x, y: y), position])',
+                      'path.addLines(points)\nother([CGPoint(x: 1, y: 2)])'):
             with self.subTest(value=value):
                 self.assertFalse(check_literals.violations(value, 'ui'))
 
