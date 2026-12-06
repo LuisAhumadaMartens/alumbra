@@ -4,6 +4,8 @@ import pathlib
 import shutil
 import subprocess
 
+from icon_bundle import build_icon_bundle
+
 
 SLICES = {
     "ios-arm64": ("apple-ios-arm64", "iphoneos", "ios", "arm64"),
@@ -101,6 +103,7 @@ def main():
             args.source, args.build_root, slice_name, preset, sdk, platform, arch
         )
         frameworks.extend(["-framework", str(framework)])
+        build_icon_bundle(args.source, args.build_root / "ui" / slice_name / "LuxIcons.bundle", sdk)
 
     xcframework = args.build_root / "Lux.xcframework"
     if xcframework.exists():
