@@ -977,6 +977,30 @@ void VerifySupersededPresentationUpdate(
   sink->on_end = nullptr;
 }
 
+void VerifyReentrantPresentationUpdate(
+    AdaptiveSource& source, const std::shared_ptr<RecordingSink>& sink,
+    base::TestTaskEnvironment& environment,
+    const std::shared_ptr<base::SequencedTaskRunner>& runner,
+    const manifest::Presentation& model) {
+  const auto refreshed = ExtendedSecondPeriod(model);
+  bool invoked = false;
+  sink->on_open = [&] {
+    if (!invoked) {
+      invoked = true;
+      EXPECT_TRUE(source.UpdatePresentation(refreshed).ok());
+    }
+  };
+  runner->PostTask(
+      [&] { source.Seek(5, penumbra::MediaTime::FromSeconds(4)); });
+  environment.RunUntilIdle();
+  ASSERT_TRUE(invoked);
+  runner->PostTask(
+      [&] { EXPECT_TRUE(source.UpdatePresentation(refreshed).ok()); });
+  environment.RunUntilIdle();
+  EXPECT_FALSE(sink->error.has_value());
+  sink->on_open = nullptr;
+}
+
 void RunDashCachedInitialisationSeek(int reentrant_mode) {
   const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
   const std::array<uint8_t, 4> moof = {'m', 'o', 'o', 'f'};
@@ -1013,7 +1037,7 @@ void RunDashCachedInitialisationSeek(int reentrant_mode) {
     period.switching_sets.front() = manifest::Freeze(std::move(set));
     presentation.periods[i] = manifest::Freeze(std::move(period));
   }
-  if (reentrant_mode == 7 || reentrant_mode == 8) {
+  if (reentrant_mode >= 7) {
     presentation.type = manifest::PresentationType::kDynamic;
     presentation.duration = penumbra::TimeDelta::Unknown();
     manifest::LiveInfo live;
@@ -1096,23 +1120,9 @@ void RunDashCachedInitialisationSeek(int reentrant_mode) {
     EXPECT_EQ(*pts, *first_pts + penumbra::TimeDelta::FromSeconds(seconds));
     EXPECT_EQ(transport->primary->Requests().size(), 1U);
   }
-  if (reentrant_mode == 9) {
-    const auto refreshed = ExtendedSecondPeriod(*model);
-    bool invoked = false;
-    sink->on_open = [&] {
-      if (!invoked) {
-        invoked = true;
-        EXPECT_TRUE(source->UpdatePresentation(refreshed).ok());
-      }
-    };
-    runner->PostTask(
-        [&] { source->Seek(5, penumbra::MediaTime::FromSeconds(4)); });
-    environment.RunUntilIdle();
-    ASSERT_TRUE(invoked);
-    runner->PostTask(
-        [&] { EXPECT_TRUE(source->UpdatePresentation(refreshed).ok()); });
-    environment.RunUntilIdle();
-    EXPECT_FALSE(sink->error.has_value());
+  if (reentrant_mode == -1) {
+    VerifyReentrantPresentationUpdate(*source, sink, environment, runner,
+                                      *model);
     source->Close();
     return;
   }
@@ -1147,7 +1157,7 @@ void RunDashCachedInitialisationSeek(int reentrant_mode) {
     });
     environment.RunUntilIdle();
     EXPECT_TRUE(invoked);
-    if (reentrant_mode == 4 || reentrant_mode == 5) {
+    if (reentrant_mode >= 4) {
       const size_t requests_after_close = transport->urls.size();
       EXPECT_TRUE(source->SelectedVideoTrackId().empty());
       source->Seek(9, penumbra::MediaTime::Zero());
@@ -1226,7 +1236,7 @@ TEST(AdaptiveSourceTest, SupersededLiveUpdateKeepsNewestPendingSnapshot) {
 }
 
 TEST(AdaptiveSourceTest, CachedInitSeekRetainsReentrantPresentationUpdate) {
-  RunDashCachedInitialisationSeek(9);
+  RunDashCachedInitialisationSeek(-1);
 }
 
 void ScriptRefreshMedia(RefreshTransport& transport) {
