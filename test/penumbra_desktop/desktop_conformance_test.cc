@@ -21,10 +21,14 @@
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "http_test_server.h"
+#include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/http_transport.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/control_runner_adapter.h"
@@ -67,6 +71,33 @@ class DesktopHarness final : public conformance::PortHarness {
   }
 
   Port& UnderTest() override { return *port_; }
+
+  absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
+      override {
+    auto stream = decode_test::ReadFirstStream("h264_high_bframes.mp4",
+                                               StreamType::kVideo);
+    if (!stream.ok()) {
+      return stream.status();
+    }
+    const auto times = decode_test::SortedPresentationMicros(*stream);
+    const auto& video = std::get<VideoInfo>(stream->info.format);
+    conformance::DecoderVideoFixture fixture;
+    fixture.config.info = stream->info;
+    fixture.config.output_mode = OutputMode::kTexture;
+    fixture.samples = std::move(stream->samples);
+    for (const int64_t time : times) {
+      fixture.presentation_times.push_back(MediaTime::FromMicroseconds(time));
+    }
+    fixture.width = video.coded_width;
+    fixture.height = video.coded_height;
+    fixture.frame_digests =
+        decode_test::ReadFrameMd5("h264_high_bframes.mp4.framemd5");
+    if (fixture.frame_digests.empty()) {
+      return absl::NotFoundError("decoder reference frame digests are missing");
+    }
+    fixture.digest_frame = decode_test::DigestVideoFrame;
+    return fixture;
+  }
 
   absl::StatusOr<std::string> ServeHttp(
       const conformance::HttpFixture& fixture) override {
@@ -231,6 +262,7 @@ const std::vector<conformance::PortCase>& Cases() {
            },
        .capabilities = {conformance::Capability::kTextureOutput,
                         conformance::Capability::kComponents,
+                        conformance::Capability::kDecoderVideoFixture,
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,

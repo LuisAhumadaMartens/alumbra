@@ -63,8 +63,9 @@ something changes (a completion, `Seek`, `SelectTrack`, `UpdateTrack`, `OnBuffer
    when the URI is reused. Media and init requests wait until their key is available.
 5. At most `max_queued_segments_per_stream` media items wait in a queue.
 
-Segment, init and index URLs are resolved against `StreamSelection::base_url`, which the caller sets to the final
-URL of the manifest after redirects (RFC 3986 section 5). A byte range becomes a `Range` request and must be
+Index URLs and URLs from an already resolved track use `StreamSelection::base_url`, which the caller sets to the final
+URL of the manifest after redirects (RFC 3986 section 5). Deferred HLS playlists instead supply the base for their
+own segment, init and key URLs. A byte range becomes a `Range` request and must be
 answered with 206 and exactly that many bytes. A body of the wrong size is `DataLoss`. Other statuses map to
 `PermissionDenied`, `NotFound`, `DeadlineExceeded`, `Unavailable` or `InvalidArgument`.
 
@@ -121,13 +122,12 @@ retain the original URL; query injection affects only the outgoing request.
 DASH SegmentBase index requests use `ot=o` for the binary index, while HLS
 media-playlist index requests use `ot=m`; both omit bitrate and other unavailable
 metrics. They share the session identifier and current live/VOD classification,
-while remaining `kManifest` requests. The resolver
-receives the original resolved request URL, not the CMCD-annotated URL or the
-response's final URL, even after a redirect; byte ranges and cache identities
-are unchanged. A resolver using that URL as the base for relative HLS media
-references can therefore resolve them incorrectly after a redirect. Existing
-URL query arguments and fragments are preserved, and query mode rejects an
-existing CMCD parameter.
+while remaining `kManifest` requests. For HLS indexes, the resolver and subsequent
+relative media, initialisation and key references use the final playlist URL.
+Query mode removes the injected CMCD value from that URL before using it as a base;
+if it cannot be identified safely, the fetch fails. DASH index resolution retains
+the original URL and byte-range identity. Existing URL query arguments and
+fragments are preserved, and query mode rejects an existing CMCD parameter.
 
 Initial source-router manifest requests do not carry CMCD: the byte-stream
 request contract cannot carry per-request headers, and the source type is not
@@ -196,9 +196,10 @@ Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond s
 metadata is preserved when specified. When it is absent and the index response begins at offset zero with adjacent,
 complete `ftyp` and `moov` boxes before the `sidx`, the resolver infers their combined byte range as initialisation.
 The fetcher reuses those bytes from the index response. Other layouts are not inferred. When unencrypted
-initialisation and index ranges overlap or are adjacent in the same resource, the fetcher requests their union and
-passes only the index bytes to the resolver. Other cases use separate requests. A SegmentBase without an index range
-fetches the complete resource.
+initialisation and index ranges share a resource, the fetcher requests their union if they overlap, are adjacent, or
+the gap is at most 64 KiB and no larger than the sum of their lengths. It passes only the index bytes to the resolver.
+Larger gaps and other cases use separate requests to bound unnecessary transfers. A SegmentBase without an index
+range fetches the complete resource.
 
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
