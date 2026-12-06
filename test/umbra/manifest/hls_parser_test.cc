@@ -174,6 +174,37 @@ TEST(HlsParserTest, RejectsMalformedValuesForEveryAttributeKind) {
   }
 }
 
+TEST(HlsParserTest, ReportsSourceLineForDeferredVariantErrors) {
+  constexpr std::array<std::string_view, 10> variants = {
+      "BANDWIDTH=0",
+      "BANDWIDTH=1,CODECS=\"avc1.invalid\"",
+      "BANDWIDTH=1,RESOLUTION=0x720",
+      "BANDWIDTH=1,FRAME-RATE=0",
+      "BANDWIDTH=1,VIDEO-RANGE=INVALID",
+      "BANDWIDTH=1,AVERAGE-BANDWIDTH=0",
+      "BANDWIDTH=1,SCORE=invalid",
+      "BANDWIDTH=1,HDCP-LEVEL=invalid",
+      "BANDWIDTH=1,SUPPLEMENTAL-CODECS=\"invalid\"",
+      "BANDWIDTH=1,SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p\"",
+  };
+  for (const std::string_view attributes : variants) {
+    const std::string playlist =
+        "#EXTM3U\n#EXT-X-STREAM-INF:" + std::string(attributes) +
+        "\nfirst.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nsecond.m3u8\n";
+    const auto parsed = ParseHlsPlaylist(playlist);
+    ASSERT_FALSE(parsed.ok()) << attributes;
+    EXPECT_NE(parsed.status().message().find("line 2 EXT-X-STREAM-INF"),
+              std::string::npos)
+        << attributes << ": " << parsed.status();
+  }
+  const auto second = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nfirst.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=0\nsecond.m3u8\n");
+  ASSERT_FALSE(second.ok());
+  EXPECT_NE(second.status().message().find("line 4 EXT-X-STREAM-INF"),
+            std::string::npos);
+}
+
 TEST(HlsParserTest, ParsesMultivariantPlaylistAndDeferredMedia) {
   constexpr std::string_view input =
       "#EXTM3U\n"

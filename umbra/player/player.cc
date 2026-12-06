@@ -303,7 +303,15 @@ class Settings::Impl {
   std::optional<base::ErrorDetail> SetTyped(settings::Layer layer,
                                             std::string_view key,
                                             const SettingValue& value) {
-    const absl::Status status = store_.SetTyped(layer, key, value);
+    return FinishChange(key, store_.SetTyped(layer, key, value));
+  }
+
+  std::optional<base::ErrorDetail> ResetUser(std::string_view key) {
+    return FinishChange(key, store_.Reset(settings::Layer::kUser, key));
+  }
+
+  std::optional<base::ErrorDetail> FinishChange(std::string_view key,
+                                                const absl::Status& status) {
     if (!status.ok()) {
       return base::ErrorDetail(base::ErrorCode::kSettingsInvalid,
                                base::ErrorCategory::kPlayer,
@@ -413,6 +421,10 @@ std::optional<base::ErrorDetail> Settings::Set(std::string_view key,
 std::optional<base::ErrorDetail> Settings::SetUser(std::string_view key,
                                                    const SettingValue& value) {
   return impl_->SetTyped(settings::Layer::kUser, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::ResetUser(std::string_view key) {
+  return impl_->ResetUser(key);
 }
 
 std::optional<SettingValue> Settings::Get(std::string_view key) const {

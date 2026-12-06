@@ -933,6 +933,20 @@ absl::Status SegmentFetcher::Impl::DeliverIndex(StreamKind kind, Stream& stream,
   if (!parsed.ok()) {
     return parsed.status();
   }
+  if (!item.location.init_section.has_value() &&
+      (*parsed)->InitSections().size() == 1) {
+    const auto& init = (*parsed)->InitSections().front();
+    if (init.uri == item.url && init.byte_range.has_value() &&
+        !init.key_index.has_value() &&
+        std::in_range<std::int64_t>(item.bytes.size())) {
+      const auto response_range = item.range.value_or(manifest::ByteRange{
+          .offset = 0, .length = static_cast<std::int64_t>(item.bytes.size())});
+      init_bytes = SliceRange(item.bytes, response_range, *init.byte_range);
+      if (init_bytes.has_value()) {
+        item.cache_key = InitCacheKey(item.url, init.byte_range);
+      }
+    }
+  }
   if (init_bytes.has_value()) {
     stream.combined_init.emplace(item.cache_key, *init_bytes);
     cache_.Insert(item.cache_key, std::move(*init_bytes));
