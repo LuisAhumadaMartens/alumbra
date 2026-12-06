@@ -100,6 +100,25 @@ class FakeHarness final : public PortHarness {
     return port_.Http().Pump(max_events);
   }
 
+  absl::StatusOr<conformance::ByteStreamFixture> LoadByteStreamFixture()
+      override {
+    conformance::ByteStreamFixture fixture{.url = "fake://conformance/fixture",
+                                           .bytes = {0, 1, 2, 127, 128, 255},
+                                           .seekable = false};
+    ByteStreamScript script;
+    script.info.seekable = fixture.seekable;
+    script.info.size = fixture.bytes.size();
+    script.info.final_url = fixture.url;
+    script.chunks.push_back({.data = SharedBytes::Adopt(fixture.bytes),
+                             .arrival_time = absl::Milliseconds(1)});
+    port_.ByteStreams().SetScript(std::move(script));
+    return fixture;
+  }
+
+  size_t StepByteStream(size_t max_events) override {
+    return port_.ByteStreams().Pump(max_events);
+  }
+
  private:
   static absl::Status NotFake() {
     return absl::InternalError("object was not created by the fake port");
@@ -120,7 +139,9 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
                        Capability::kFragmentInput, Capability::kPunchOutOutput,
                        Capability::kTextureOutput, Capability::kComponents,
                        Capability::kVsyncDrive, Capability::kAudioRenderDrive,
-                       Capability::kHttpFixture, Capability::kTransportStep},
+                       Capability::kHttpFixture, Capability::kTransportStep,
+                       Capability::kByteStreamFixture,
+                       Capability::kByteStreamStep},
       .capability_query_budget = absl::Milliseconds(1)};
 }
 
