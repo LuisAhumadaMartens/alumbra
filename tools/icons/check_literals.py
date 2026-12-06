@@ -22,7 +22,11 @@ PATTERNS = (
         + r'(?:\s*[MmLlHhVvCcQqSsTtAa](?=[\s,+\-.\d])|\s*[Zz](?=\s*(?:["\'`]|[MmLlHhVvCcQqSsTtAa]))|'
         + SVG_SEPARATOR + SVG_NUMBER + SVG_SEPARATOR + SVG_NUMBER + r')'
     ),
-    re.compile(r'\b(?:moveTo|lineTo|quadTo|cubicTo|bezierCurveTo|quadraticCurveTo)\s*\(\s*-?\d', re.IGNORECASE),
+    re.compile(r'\b(?:moveTo|lineTo|quadTo|cubicTo|bezierCurveTo|quadraticCurveTo)\s*\(\s*' + SVG_NUMBER, re.IGNORECASE),
+    re.compile(
+        r'\b(?:move|addLine|addQuadCurve|addCurve)\s*\(\s*to\s*:\s*'
+        r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER + r'\s*,\s*y\s*:\s*' + SVG_NUMBER
+    ),
     re.compile(r'\bPolygon\s*\(\s*\{\s*\{\s*-?\d'),
 )
 
