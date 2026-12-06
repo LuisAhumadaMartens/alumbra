@@ -832,7 +832,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Record the toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
@@ -868,7 +868,12 @@ jobs:
       - name: Build debug
         run: cmake --build --preset debug
       - name: Test debug
-        run: ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          else
+            ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          fi
       - name: Check test labels and list quarantined tests
         run: python3 tools/testing/check_test_labels.py --test-dir build/debug >> "$GITHUB_STEP_SUMMARY"
       - name: Run quarantined tests without gating
@@ -879,7 +884,12 @@ jobs:
       - name: Build release
         run: cmake --build --preset release
       - name: Test release
-        run: ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          else
+            ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          fi
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
@@ -1005,7 +1015,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Keep the software Vulkan driver loaded for leak checks
         if: matrix.id == 'linux-asan'
         run: |
@@ -1052,7 +1062,12 @@ jobs:
           SANITIZER: ${{ matrix.sanitizer }}
         run: python3 tools/ci/verify_sanitizer_instrumentation.py --build-dir "build/${{ matrix.preset }}" --triplet "$TRIPLET" --sanitizer "$SANITIZER"
       - name: Test full sanitizer suite
-        run: ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          else
+            ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          fi
       - name: Configure sanitizer canaries
         run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DLUX_SANITIZER_CANARIES=ON
       - name: Build sanitizer canaries
