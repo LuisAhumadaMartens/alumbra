@@ -366,6 +366,43 @@ TEST(HlsParserTest, AppliesQueryAndImportedVariablesAndRejectsUndefinedNames) {
   EXPECT_TRUE(with_import.ok()) << with_import.status();
 }
 
+TEST(HlsParserTest, ExpandsStandardVariableReferencesInPlaylistUris) {
+  HlsParserOptions options;
+  options.query_parameters.emplace("token", "a1");
+  const auto master = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:QUERYPARAM=\"token\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{$token}/{$token}.m3u8\n",
+      options);
+  ASSERT_TRUE(master.ok()) << master.status();
+  const auto* video =
+      master->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/a1/a1.m3u8");
+
+  options.imported_variables.emplace("host", "cdn.test");
+  const auto media = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"host\"\n"
+      "#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n"
+      "https://{$host}/segment.ts\n#EXT-X-ENDLIST\n",
+      options);
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->periods[0]
+                ->switching_sets[0]
+                ->tracks[0]
+                ->segments.Index()
+                ->At(0)
+                .uri,
+            "https://cdn.test/segment.ts");
+
+  const auto undefined = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{$missing}.m3u8\n");
+  EXPECT_FALSE(undefined.ok());
+}
+
 TEST(HlsParserTest, IgnoresUnknownTagsAndUnknownRequiredVariant) {
   const auto parsed = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-VENDOR-THING:yes\n"
