@@ -1400,8 +1400,9 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
     location.source = manifest::IndexLocation::Source::kDashSegmentBase;
     location.uri = "https://cdn.test/video.mp4";
     location.byte_range = test.index;
-    location.init_section =
-        manifest::InitSection{.uri = location.uri, .byte_range = test.init};
+    location.init_section = manifest::InitSection{.uri = location.uri,
+                                                  .byte_range = test.init,
+                                                  .key_index = std::nullopt};
     manifest::ExplicitSegmentIndexParameters parameters;
     parameters.init_sections.push_back(*location.init_section);
     manifest::Segment segment;
@@ -1484,7 +1485,8 @@ TEST(SegmentFetcherTest, CombinedInitSurvivesSeekDuringIndexCallback) {
   location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::ExplicitSegmentIndexParameters parameters;
   parameters.init_sections.push_back(*location.init_section);
   manifest::Segment segment;
@@ -1524,7 +1526,8 @@ void CheckCombinedInitAfterEviction(bool seek_during_init) {
   video.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   video.init_section = manifest::InitSection{
       .uri = video.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::IndexLocation audio = video;
   audio.uri = "https://cdn.test/audio.mp4";
   audio.init_section->uri = audio.uri;
@@ -1619,7 +1622,8 @@ TEST(SegmentFetcherTest, SeparateDashRangesFetchInitializationNormally) {
     location.byte_range = manifest::ByteRange{.offset = 10, .length = 4};
     location.init_section = manifest::InitSection{
         .uri = different_url ? "https://cdn.test/init.mp4" : location.uri,
-        .byte_range = manifest::ByteRange{.offset = 5, .length = 4}};
+        .byte_range = manifest::ByteRange{.offset = 5, .length = 4},
+        .key_index = std::nullopt};
     if (different_url) {
       location.init_section->byte_range->offset = 6;
     }
@@ -1669,7 +1673,8 @@ TEST(SegmentFetcherTest, RejectsIncompleteCombinedDashResponse) {
   location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::Track track = *MakeDeferredTrack("v1", location.uri);
   track.segments = manifest::SegmentIndexProvider::Deferred(location);
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(2, 206)).ok());
@@ -1690,7 +1695,8 @@ TEST(SegmentFetcherTest, CancelledCombinedDashRequestDoesNotPopulateCache) {
   location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::Track track = *MakeDeferredTrack("v1", location.uri);
   track.segments = manifest::SegmentIndexProvider::Deferred(location);
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(4, 206)).ok());
@@ -1714,7 +1720,8 @@ TEST(SegmentFetcherTest, RejectsOverflowingDashIndexRangeBeforeRequest) {
       .offset = std::numeric_limits<std::int64_t>::max() - 1, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::Track track = *MakeDeferredTrack("v1", location.uri);
   track.segments = manifest::SegmentIndexProvider::Deferred(location);
   fixture.Create();
@@ -1769,8 +1776,9 @@ TEST(SegmentFetcherTest, DoesNotCombineIneligibleDashRanges) {
     location.source = test.source;
     location.uri = "https://cdn.test/video.mp4";
     location.byte_range = test.index;
-    location.init_section =
-        manifest::InitSection{.uri = test.init_uri, .byte_range = test.init};
+    location.init_section = manifest::InitSection{.uri = test.init_uri,
+                                                  .byte_range = test.init,
+                                                  .key_index = std::nullopt};
     manifest::Track track = *MakeDeferredTrack("v1", location.uri);
     track.segments = manifest::SegmentIndexProvider::Deferred(location);
     fixture.Create();
