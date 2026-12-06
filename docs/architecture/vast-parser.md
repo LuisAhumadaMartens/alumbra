@@ -42,6 +42,11 @@ The built-in selector skips mezzanine files, VPAID files, files with an unsuppor
 
 The VAST `bitrate` attribute is expressed in kilobits per second. Parsed media files store it in bits per second so selection can compare it with the capability query and bandwidth estimate. `ads.media.max_bitrate_kbps` converts to bits per second when the setting snapshot is read.
 
+For inline schedules, creative duration and clock or percentage skip offsets
+are converted to ad times. A percentage requires a valid creative duration.
+The built-in provider reports skip availability at the offset and rejects early
+skip requests. Playback and UI integration still need to supply ad progress.
+
 ## VMAP schedule parsing
 
 The VMAP parser uses the same bounded XML reader. It converts linear breaks to
