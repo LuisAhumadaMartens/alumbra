@@ -345,7 +345,20 @@ absl::StatusOr<std::string> Expand(
     }
     const std::size_t close = input.find('}', cursor + 1);
     if (close == std::string_view::npos) {
-      return InvalidManifest("unterminated variable reference");
+      if (input.find("{$", cursor) != std::string_view::npos) {
+        return InvalidManifest("unterminated variable reference");
+      }
+      result.append(input.substr(cursor));
+      break;
+    }
+    if (input[cursor + 1] != '$') {
+      const auto inner =
+          input.substr(cursor + 1, close - cursor - 1).find("{$");
+      if (inner != std::string_view::npos) {
+        result.append(input.substr(cursor, inner + 1));
+        cursor += inner + 1;
+        continue;
+      }
     }
     auto name = input.substr(cursor + 1, close - cursor - 1);
     if (name.starts_with('$')) {
