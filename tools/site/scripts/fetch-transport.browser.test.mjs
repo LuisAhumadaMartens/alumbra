@@ -19,6 +19,8 @@ let mediaServer;
 let pageOrigin;
 let mediaOrigin;
 let page;
+let bridgeSource;
+let bridgeWasm;
 const streams = new Map();
 
 async function listen(server) {
@@ -37,9 +39,17 @@ async function closeServer(server) {
 
 before(async () => {
   const source = await readFile(new URL("../../../web/fetch_transport.mjs", import.meta.url));
+  if (process.env.LUX_TEST_WASM_FETCH_BRIDGE === "1") {
+    bridgeSource = await readFile(new URL("../../../build/wasm-debug/test/wasm/web_fetch_http_bridge.mjs", import.meta.url));
+    bridgeWasm = await readFile(new URL("../../../build/wasm-debug/test/wasm/web_fetch_http_bridge.wasm", import.meta.url));
+  }
   pageServer = createServer((request, response) => {
     if (request.url === "/fetch_transport.mjs") {
       response.writeHead(200, { "content-type": "text/javascript" }).end(source);
+    } else if (request.url === "/web_fetch_http_bridge.mjs" && bridgeSource) {
+      response.writeHead(200, { "content-type": "text/javascript" }).end(bridgeSource);
+    } else if (request.url === "/web_fetch_http_bridge.wasm" && bridgeWasm) {
+      response.writeHead(200, { "content-type": "application/wasm" }).end(bridgeWasm);
     } else {
       response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
     }
@@ -177,4 +187,74 @@ test("cross-origin range exposes only permitted response headers", { timeout: 15
   assert.equal(headers["x-private"], undefined);
   assert.equal(result.at(-2)[0], "complete");
   assert.equal(new TextDecoder().decode(new Uint8Array(result.slice(1, -2).flatMap(event => event[1]))), "bytes=5-7");
+});
+
+async function startBridge(path) {
+  await page.evaluate(async url => {
+    const { default: createModule } = await import("/web_fetch_http_bridge.mjs");
+    const module = await createModule();
+    module.onTransportTestEvent = () => {};
+    globalThis.bridgeReleased = false;
+    module.onTransportTestDestroyed = () => { globalThis.bridgeReleased = true; };
+    const size = module.lengthBytesUTF8(url) + 1;
+    const pointer = module._malloc(size);
+    module.stringToUTF8(url, pointer, size);
+    const request = module._FetchTestStart(pointer);
+    module._free(pointer);
+    if (!request) throw new Error("Could not start WASM transport request");
+    globalThis.bridgeTest = { module, request };
+  }, `${mediaOrigin}${path}`);
+}
+
+test("browser fetch delivers streaming bytes through the real WASM transport", {
+  timeout: 15000,
+  skip: process.env.LUX_TEST_WASM_FETCH_BRIDGE !== "1"
+}, async () => {
+  await startBridge("/stream");
+  await page.waitForFunction(() => {
+    const { module, request } = globalThis.bridgeTest;
+    return module._FetchTestBytes(request) === 2;
+  });
+  assert.equal(streams.get("/stream").response.writableEnded, false);
+  assert.equal(await page.evaluate(() => {
+    const { module, request } = globalThis.bridgeTest;
+    return module._FetchTestCompletions(request);
+  }), 0);
+  streams.get("/stream").response.end(Buffer.from([3, 4]));
+  await page.waitForFunction(() => {
+    const { module, request } = globalThis.bridgeTest;
+    return module._FetchTestCompletions(request) !== 0 || module._FetchTestErrors(request) !== 0;
+  });
+  const result = await page.evaluate(() => {
+    const { module, request } = globalThis.bridgeTest;
+    const result = [module._FetchTestResponses(request), module._FetchTestBytes(request),
+      module._FetchTestCompletedBytes(request), module._FetchTestCompletions(request),
+      module._FetchTestErrors(request)];
+    module._FetchTestDestroy(request);
+    return result;
+  });
+  assert.deepEqual(result, [1, 4, 4, 1, 0]);
+  await page.waitForFunction(() => globalThis.bridgeReleased === true);
+});
+
+test("destroying a WASM request during a browser body read releases its callbacks", {
+  timeout: 15000,
+  skip: process.env.LUX_TEST_WASM_FETCH_BRIDGE !== "1"
+}, async () => {
+  await startBridge("/cancel");
+  await page.waitForFunction(() => {
+    const { module, request } = globalThis.bridgeTest;
+    return module._FetchTestBytes(request) === 2;
+  });
+  const stream = streams.get("/cancel");
+  const result = await page.evaluate(() => {
+    const { module, request } = globalThis.bridgeTest;
+    const result = [module._FetchTestCompletions(request), module._FetchTestErrors(request)];
+    module._FetchTestDestroy(request);
+    return result;
+  });
+  assert.deepEqual(result, [0, 0]);
+  await stream.disconnected;
+  assert.equal(stream.response.writableFinished, false);
+  await page.waitForFunction(() => globalThis.bridgeReleased === true);
 });

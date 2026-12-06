@@ -14,6 +14,7 @@ tests = [
   "WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads",
   "WptResourceSelectionInvoke.SettingSrcAfterPlayLeavesTheElementPaused",
   "WptResourceSelectionInvoke.SettingAnEmptySrcAfterPlayLeavesTheElementPaused",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
 ]
 deviations = [
@@ -35,11 +36,9 @@ tests = [
   "WptLoadEventsNetworkState.EmptiedIsFiredBeforeTimeupdate",
   "WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied",
   "WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
   "WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty",
   "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove drained events (#409)",
 ]
 
 [[row]]
@@ -137,11 +136,9 @@ since = "M1"
 stability = "stable"
 tests = [
   "PlayerTest.EndedIsTrueAfterPlaybackReachesTheEnd",
+  "WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded",
   "WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart",
   "WptReplay.PlayingAgainAfterTheEndReachesTheEndAgain",
-]
-deviations = [
-  "WptLoopFromEnded.DISABLED_SettingLoopAfterTheEndClearsEnded: ended stays true after loop is set (#411)",
 ]
 
 [[row]]
@@ -173,6 +170,7 @@ stability = "stable"
 tests = [
   "PlayerTest.FlagsAndHintsRoundTrip",
   "WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart",
+  "WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded",
   "WptAudioLoopSeekToEos.SeekingToTheEndOfALoopingElementKeepsItPlaying",
 ]
 
@@ -546,10 +544,9 @@ tests = [
   "EventsTest.ErrorAfterMetadataKeepsTheCatalogueMapping",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove a drained error event (#409)",
 ]
 
 [[row]]

@@ -110,7 +110,7 @@ class PlaybackStateMachine {
   [[nodiscard]] ReadyState GetReadyState() const { return ready_; }
   [[nodiscard]] bool IsPaused() const { return paused_; }
   [[nodiscard]] bool IsSeeking() const { return seeking_; }
-  [[nodiscard]] bool IsEnded() const { return playback_ended_; }
+  [[nodiscard]] bool IsEnded() const { return playback_ended_ && !loop_; }
   [[nodiscard]] bool GetLoop() const { return loop_; }
   [[nodiscard]] bool GetAutoplay() const { return autoplay_; }
   [[nodiscard]] player::Preload GetPreload() const { return preload_; }

@@ -227,6 +227,25 @@ class ValidatorTest(unittest.TestCase):
                          ("boolean", True, "next_load"))
         self.assertEqual(grain["platforms"], ["linux", "macos", "windows"])
 
+    def test_android_video_settings(self):
+        _, settings, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, default, values in (
+                ("playback.video.surface_type", "surface_view",
+                 {"surface_view", "texture_view"}),
+                ("playback.video.tunneling", "off", {"off", "auto", "on"})):
+            with self.subTest(key=key):
+                record = settings[key]
+                self.assertEqual(record["type"], "enum")
+                self.assertEqual(record["default"], default)
+                self.assertEqual(record["unit"], "")
+                self.assertEqual(set(record["platforms"]), {"android", "google_tv"})
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual({value["value"] for value in record["values"]},
+                                 values)
+                with self.assertRaises(validate.ValidationError):
+                    validate.validate_setting(dict(record, default="invalid"), (0, 1, 0))
+
     def test_root_validation(self):
         for document in ({}, dict(self.document, schema_version=True),
                          dict(self.document, settings=[]),
