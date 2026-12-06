@@ -14,8 +14,12 @@ parser. It emits:
 - Android vector drawables and a token map under `antumbra/generated/android/`;
 - an Apple vector asset catalogue and token map under `antumbra/generated/apple/`.
 
-The desktop renderer consumes its atlas now. Web, Android and Apple UI renderers are future work and do not yet
-package or consume these assets. The source paths are Lux-owned; no third-party icon licence is required.
+The desktop renderer consumes its atlas now. The WASM build copies the web assets and a token-to-URL resolver to
+`build/<preset>/web/ui/`; the resolver returns `null` for unknown tokens. Android's generated `res` directory
+contains vector drawables and parallel `lux_icon_tokens` and `lux_icon_drawables` resource arrays for aliases.
+The [Apple packaging workflow](apple-packaging.md) builds a separate icon bundle for each slice. Web, Android and
+Apple UI renderers are future work and do not yet consume these assets. Android resource compilation remains
+unverified. The source paths are Lux-owned; no third-party icon licence is required.
 
 `python3 tools/icons/generate.py --check` detects missing, changed and unexpected generated files. The icon tests
 compare platform paths and token maps to the source, check the atlas silhouette and compare the icon sheet against
