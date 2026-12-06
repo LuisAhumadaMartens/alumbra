@@ -9,8 +9,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
-def run(command):
-    return subprocess.run(command, check=False, cwd=ROOT).returncode
+def run(command, cwd=ROOT):
+    return subprocess.run(command, check=False, cwd=cwd).returncode
 
 
 def main():
@@ -22,6 +22,7 @@ def main():
         return 2
     runner, analyser = sys.argv[1:3]
     rate = sys.argv[3] if len(sys.argv) == 4 else None
+    runner = str(pathlib.Path(runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
         clip = root / "capture.mp4"
@@ -41,7 +42,7 @@ def main():
         invocation = [runner]
         if rate is not None:
             invocation += ["--rate", rate]
-        result = run([*invocation, str(clip), str(capture)])
+        result = run([*invocation, str(clip), str(capture)], cwd=root)
         if result != 0:
             return result
         invocation = [

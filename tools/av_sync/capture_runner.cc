@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "absl/strings/numbers.h"
+#include "../path_validation.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "umbra/player/play_result.h"
@@ -215,6 +216,8 @@ int RunCapture(int argc, char** argv) {
   if (!arguments.has_value()) {
     return 2;
   }
+  const auto clip_path = lux::tools::ValidatePath(arguments->clip);
+  const auto capture_path = lux::tools::ValidatePath(arguments->output, true);
   TaskQueue tasks;
   const std::thread::id main_thread = std::this_thread::get_id();
   umbra::player::PlayerOptions options;
@@ -242,8 +245,7 @@ int RunCapture(int argc, char** argv) {
     std::cerr << "could not create the capture player\n";
     return 1;
   }
-  player->set_src("file://" +
-                  std::filesystem::absolute(arguments->clip).generic_string());
+  player->set_src("file://" + clip_path.generic_string());
   player->Load();
   if (!player->set_playback_rate(arguments->rate) ||
       player->playback_rate() != arguments->rate) {
@@ -284,7 +286,7 @@ int RunCapture(int argc, char** argv) {
     return 1;
   }
   player.reset();
-  if (!WriteCapture(arguments->output, *capture, arguments->rate)) {
+  if (!WriteCapture(capture_path, *capture, arguments->rate)) {
     std::cerr << "capture did not contain video and audio observations\n";
     return 1;
   }
