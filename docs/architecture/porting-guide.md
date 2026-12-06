@@ -195,6 +195,7 @@ Each of these is tracked on #71:
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
-  is verified with the stepped fake transport. A desktop-specific loopback test holds a callback in flight and
-  checks that `Stop` cannot succeed until it finishes. It does not independently prove that later callbacks
-  cannot begin, or exercise cancellation or pause on desktop.
+  is verified with the stepped fake transport. Desktop-specific loopback tests hold a callback in flight and
+  check that `Stop` cannot succeed until it finishes and that cancellation suppresses later events while another
+  request completes. They do not prove the absence of later callbacks after `Stop` independently of transport
+  destruction, or exercise a real pause barrier.
