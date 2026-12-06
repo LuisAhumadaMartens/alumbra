@@ -47,7 +47,8 @@ available `MACaptionAppearance` APIs and notification. They follow the same opti
 lifetime rules. Platform adapters do not persist app preferences; the app owns persistence and writes the `text.*`
 user settings.
 The C++ player exposes these through `Settings::SetUser`; `Settings::Set` writes the integrator layer and does not
-mark a caption field as an explicit user preference. There is not yet a public per-key reset for user preferences.
+mark a caption field as an explicit user preference. `Settings::ResetUser` clears one user preference so platform
+or author styling can apply again.
 
 On the player control sequence, the desktop window polls the platform preference snapshot and the player's settings
 snapshot before each frame, resolves them, and supplies active cues from showing caption and subtitle tracks to the
