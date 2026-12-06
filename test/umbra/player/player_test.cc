@@ -962,6 +962,24 @@ TEST_F(PlayerTest, CreateRejectsAnInvalidPrerollAndAMissingRunner) {
   EXPECT_EQ(Player::Create(options), nullptr);
 }
 
+TEST_F(PlayerTest, PublicCreateRejectsAnEmptyCaBundlePath) {
+  PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  options.ca_bundle_path = "";
+  EXPECT_EQ(Player::Create(std::move(options)), nullptr);
+}
+
+#ifndef LUX_PLAYER_DESKTOP_E2E
+TEST_F(PlayerTest, PublicCreateRejectsUnsupportedCaBundle) {
+  PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  options.ca_bundle_path = "roots.pem";
+  EXPECT_EQ(Player::Create(std::move(options)), nullptr);
+}
+#endif
+
 TEST_F(PlayerTest, CreateRejectsInvalidAudibleRateBounds) {
   options_.minimum_audible_rate = 4.5;
   Create();

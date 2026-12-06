@@ -71,6 +71,7 @@ class FrameQueue final : public VideoFrameSource {
     const size_t head = head_.load(std::memory_order_relaxed);
     const size_t tail = tail_.load(std::memory_order_acquire);
     if (head - tail == kCapacity) {
+      ++overflow_drops_;
       return;
     }
     slots_[head % kCapacity] = frame;
@@ -128,10 +129,11 @@ class FrameQueue final : public VideoFrameSource {
     latest_.reset();
     selector_.Reset();
     dropped_frames_.store(0, std::memory_order_relaxed);
+    overflow_drops_ = 0;
   }
 
   [[nodiscard]] uint64_t DroppedFrames() const {
-    return dropped_frames_.load(std::memory_order_relaxed);
+    return dropped_frames_.load(std::memory_order_relaxed) + overflow_drops_;
   }
 
  private:
@@ -142,6 +144,7 @@ class FrameQueue final : public VideoFrameSource {
   std::optional<DecodedVideoFrame> latest_;
   VideoFrameSelector selector_;
   std::atomic<uint64_t> dropped_frames_{0};
+  uint64_t overflow_drops_ = 0;
 };
 
 class PcmRing final : public AudioSource {
@@ -838,6 +841,7 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
   }
   PlaybackSnapshot result = snapshot_;
   result.media_time = clock_.Now(monotonic_micros_());
+  bool found_audio_sink = false;
   for (const auto& track : tracks_) {
     if (track.frames != nullptr) {
       result.frames.dropped += track.frames->DroppedFrames();
@@ -847,12 +851,12 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
       result.frames.dropped += stats.Dropped();
       result.frames.corrupted += stats.corrupted;
     }
-    if (track.audio_sink != nullptr) {
+    if (track.audio_sink != nullptr && !found_audio_sink) {
+      found_audio_sink = true;
       auto latency = track.audio_sink->GetOutputLatency();
       if (latency.ok()) {
         result.audio_output_latency = *latency;
       }
-      break;
     }
   }
   return result;
