@@ -88,13 +88,18 @@ TEST(CeaDecoderTest, IgnoresReserved608PacWithoutChangingSelectedChannel) {
 
 TEST(CeaDecoderTest, IgnoresReserved608ControlsWithoutChangingChannel) {
   CeaDecoder decoder;
-  const std::array<uint8_t, 18> data = {0xFC, 0x1C, 0x29, 0xFC, 0x41, 0x00,
-                                        0xFC, 0x16, 0x20, 0xFC, 0x17, 0x2F,
-                                        0xFC, 0x42, 0x00, 0xFC, 0x1F, 0x2D};
+  const std::array<uint8_t, 30> data = {
+      0xFC, 0x1C, 0x29, 0xFC, 0x41, 0x00, 0xFC, 0x16, 0x20, 0xFC,
+      0x17, 0x2F, 0xFC, 0x42, 0x00, 0xFC, 0x17, 0x2D, 0xFC, 0x43,
+      0x00, 0xFC, 0x14, 0x29, 0xFC, 0x1F, 0x2D, 0xFC, 0x44, 0x00};
   const std::vector<CaptionSnapshot> output = decoder.Push(data, 4.0);
-  ASSERT_EQ(output.size(), 2U);
+  ASSERT_EQ(output.size(), 4U);
   EXPECT_EQ(output[1].service, 2);
   EXPECT_EQ(output[1].text, "AB");
+  EXPECT_EQ(output[2].service, 2);
+  EXPECT_EQ(output[2].text, "ABC");
+  EXPECT_EQ(output[3].service, 1);
+  EXPECT_EQ(output[3].text, "D");
 }
 
 TEST(CeaDecoderTest, Decodes608PacRowElevenOnBothChannels) {

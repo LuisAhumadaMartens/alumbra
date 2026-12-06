@@ -312,8 +312,7 @@ class CeaDecoder::Impl {
   static bool IsValid608ControlPair(uint8_t first, uint8_t second) {
     return (first >= 0x10 && first <= 0x15 && second >= 0x20 &&
             second <= 0x2F) ||
-           (first == 0x17 &&
-            ((second >= 0x21 && second <= 0x23) || second == 0x2D)) ||
+           (first == 0x17 && second >= 0x21 && second <= 0x23) ||
            (first >= 0x11 && first <= 0x13 && second >= 0x30 &&
             second <= 0x3F) ||
            (first >= 0x11 && first <= 0x17 && second >= 0x40 &&
