@@ -371,14 +371,18 @@ TEST_F(WptLoopFromEnded, PlayWithLoopSetAfterTheEndSeeksBackToTheStart) {
   EXPECT_LT(seeked->state.current_time, seeked->state.duration);
 }
 
-TEST_F(WptLoopFromEnded, DISABLED_SettingLoopAfterTheEndClearsEnded) {
+TEST_F(WptLoopFromEnded, SettingLoopAfterTheEndClearsEnded) {
   ReachPlaying(600);
   FinishPlayback();
   Pull();
   EXPECT_TRUE(player_->ended());
-  Do([this] { player_->set_loop(true); });
-  EXPECT_FALSE(player_->ended());
-  EXPECT_TRUE(player_->paused());
+  Do([this] {
+    player_->set_loop(true);
+    EXPECT_FALSE(player_->ended());
+    EXPECT_TRUE(player_->paused());
+    EXPECT_EQ(player_->current_time(), player_->duration());
+  });
+  EXPECT_TRUE(Pull().empty());
 }
 
 TEST_F(WptAudioLoopSeekToEos, SeekingToTheEndOfALoopingElementKeepsItPlaying) {
