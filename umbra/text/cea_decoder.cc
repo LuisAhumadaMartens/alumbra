@@ -89,6 +89,65 @@ std::string Utf8(uint32_t value) {
   return text;
 }
 
+uint32_t Map708G2(uint8_t value) {
+  switch (value) {
+    case 0x20:
+      return 0x0020;
+    case 0x21:
+      return 0x00A0;
+    case 0x25:
+      return 0x2026;
+    case 0x2A:
+      return 0x0160;
+    case 0x2C:
+      return 0x0152;
+    case 0x30:
+      return 0x2588;
+    case 0x31:
+      return 0x2018;
+    case 0x32:
+      return 0x2019;
+    case 0x33:
+      return 0x201C;
+    case 0x34:
+      return 0x201D;
+    case 0x35:
+      return 0x2022;
+    case 0x39:
+      return 0x2122;
+    case 0x3A:
+      return 0x0161;
+    case 0x3C:
+      return 0x0153;
+    case 0x3D:
+      return 0x2120;
+    case 0x3F:
+      return 0x0178;
+    case 0x76:
+      return 0x215B;
+    case 0x77:
+      return 0x215C;
+    case 0x78:
+      return 0x215D;
+    case 0x79:
+      return 0x215E;
+    case 0x7A:
+      return 0x2502;
+    case 0x7B:
+      return 0x2510;
+    case 0x7C:
+      return 0x2514;
+    case 0x7D:
+      return 0x2500;
+    case 0x7E:
+      return 0x2518;
+    case 0x7F:
+      return 0x250C;
+    default:
+      return 0;
+  }
+}
+
 std::string ScreenText(const Screen& screen) {
   std::string text;
   for (const auto& row : screen) {
@@ -454,7 +513,7 @@ class CeaDecoder::Impl {
         Append708(service, code, time, output);
         return true;
       case 0x10:
-        return Skip708Extension(data, offset);
+        return Process708Extension(service, data, offset, time, output);
       case 0x18:
         if (!Skip708Bytes(data, offset, 2)) {
           return false;
@@ -529,13 +588,22 @@ class CeaDecoder::Impl {
     return true;
   }
 
-  static bool Skip708Extension(std::span<const uint8_t> data, size_t& offset) {
+  bool Process708Extension(uint8_t service, std::span<const uint8_t> data,
+                           size_t& offset, double time,
+                           std::vector<CaptionSnapshot>& output) {
     if (!Skip708Bytes(data, offset, 1)) {
       return false;
     }
     const uint8_t extended = data[offset - 1];
     if (extended <= 0x1F) {
       return Skip708Bytes(data, offset, extended / 8);
+    }
+    if (extended >= 0x20 && extended <= 0x7F) {
+      const uint32_t character = Map708G2(extended);
+      if (character != 0) {
+        Append708(service, character, time, output);
+      }
+      return true;
     }
     if (extended >= 0x80 && extended <= 0x8F) {
       return Skip708Bytes(data, offset, extended < 0x88 ? 4 : 5);
