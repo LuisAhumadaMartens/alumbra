@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "absl/status/status.h"
 #include "gtest/gtest.h"
@@ -190,6 +191,59 @@ TEST(TtmlParserTest, AcceptsCommentsAndLeadingPredefinedEntities) {
   EXPECT_FALSE(
       ParseTtml("<tt><body><p dur='1s'>&unknown;</p></body></tt>").ok());
   EXPECT_FALSE(ParseTtml("<tt><!ENTITY x 'x'></tt>").ok());
+}
+
+TEST(TtmlParserTest, DecodesNumericReferencesInTextAndAttributes) {
+  for (const auto& [reference, expected] :
+       {std::pair{"&#9;&#10;&#13;&#32;", "\x09\x0a\x0d\x20"},
+        std::pair{"&#x7F;&#128;&#x7ff;&#2048;",
+                  "\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80"},
+        std::pair{"&#xD7FF;&#xE000;&#65533;",
+                  "\xed\x9f\xbf\xee\x80\x80\xef\xbf\xbd"},
+        std::pair{"&#x10000;&#128512;&#x10FFFF;",
+                  "\xf0\x90\x80\x80\xf0\x9f\x98\x80\xf4\x8f\xbf\xbf"},
+        std::pair{"&#000000000000000000065;&#x0004a;&#38;#60;&#60;&#34;"
+                  "&#38;xxe;",
+                  "AJ&#60;<\"&xxe;"}}) {
+    const std::string input = "<tt><body><p dur='1s' xml:lang='" +
+                              std::string(reference) + "'>" +
+                              std::string(reference) + "</p></body></tt>";
+    const auto parsed = ParseTtml(input);
+    ASSERT_TRUE(parsed.ok()) << reference << ": " << parsed.status();
+    ASSERT_EQ(parsed->text_cues.size(), 1U);
+    ASSERT_EQ(parsed->text_cues[0].runs.size(), 1U);
+    EXPECT_EQ(parsed->text_cues[0].runs[0].text, expected) << reference;
+    EXPECT_EQ(parsed->text_cues[0].runs[0].language, expected) << reference;
+  }
+}
+
+TEST(TtmlParserTest, RejectsInvalidNumericReferencesInTextAndAttributes) {
+  for (const std::string_view reference :
+       {"&#0;",          "&#8;",
+        "&#11;",         "&#12;",
+        "&#14;",         "&#31;",
+        "&#xD800;",      "&#xDFFF;",
+        "&#xFFFE;",      "&#xFFFF;",
+        "&#x110000;",    "&#1114112;",
+        "&#4294967296;", "&#999999999999999999999999;",
+        "&#x100000000;", "&#;",
+        "&#x;",          "&#X41;",
+        "&#-1;",         "&# +1;",
+        "&#1a;",         "&#x1g;",
+        "&#x 41;",       "&#65",
+        "&#x41"}) {
+    for (const bool attribute : {false, true}) {
+      const std::string input =
+          attribute ? "<tt><body><p dur='1s' xml:lang='" +
+                          std::string(reference) + "'>x</p></body></tt>"
+                    : "<tt><body><p dur='1s'>" + std::string(reference) +
+                          "</p></body></tt>";
+      const auto parsed = ParseTtml(input);
+      ASSERT_FALSE(parsed.ok()) << reference << " attribute=" << attribute;
+      EXPECT_EQ(parsed.status().code(), absl::StatusCode::kDataLoss)
+          << reference << " attribute=" << attribute;
+    }
+  }
 }
 
 TEST(TtmlParserTest, InheritsLanguageAndRegionFromAncestors) {
