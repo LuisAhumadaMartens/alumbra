@@ -129,8 +129,9 @@ the closer keyframe. Targets are clamped to zero and the known duration before r
 
 A seek advances the port ticket and resets per-track grants. A newer seek invalidates callbacks and samples from
 older tickets and replaces the in-flight target. The `seeking` event is queued only when entering the seeking
-state; completion queues `timeupdate` and `seeked` once the port has presentable data. A seek while paused leaves
-the port paused and still waits for the target frame to become ready.
+state; completion queues `timeupdate` and `seeked` once the port has presentable data, or once it reports that every
+stream drained, after which playback ends. A seek while paused leaves the port paused and still waits for the
+target frame to become ready.
 
 The `playback.seek.default_mode` setting is for UI controls. The HTML `currentTime` setter remains accurate and
 `fastSeek()` remains fast regardless of that UI default. The source contract and fake source cover keyframe

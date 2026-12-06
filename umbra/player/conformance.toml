@@ -12,6 +12,8 @@ tests = [
   "PlayerTest.AnEmptySrcFailsAsUnsupported",
   "WptResourceSelectionInvoke.SettingSrcInvokesTheLoadAlgorithm",
   "WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads",
+  "WptResourceSelectionInvoke.SettingSrcAfterPlayLeavesTheElementPaused",
+  "WptResourceSelectionInvoke.SettingAnEmptySrcAfterPlayLeavesTheElementPaused",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
 ]
 deviations = [
@@ -34,10 +36,10 @@ tests = [
   "WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied",
   "WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied",
   "WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty",
+  "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
 ]
 deviations = [
   "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove drained events (#409)",
-  "WptResourceSelectionInvoke.DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
 [[row]]
@@ -56,9 +58,7 @@ tests = [
   "WptMimeTypesCanPlayType.KnownCodecsOnAKnownContainerAreProbablySupported",
   "WptMimeTypesCanPlayType.ABogusCodecIsNotSupported",
   "WptMimeTypesCanPlayType.CodecOrderDoesNotChangeTheAnswer",
-]
-deviations = [
-  "WptMimeTypesCanPlayType.DISABLED_ADanglingParameterIsMaybe: a dangling or empty parameter answers the empty string (#414)",
+  "WptMimeTypesCanPlayType.ADanglingParameterIsMaybe",
 ]
 
 [[row]]
@@ -72,11 +72,11 @@ tests = [
   "PlayerTest.InitialStateMatchesTheHtmlDefaults",
   "WptNetworkState.InitialValueIsEmpty",
   "WptNetworkState.IsLoadingDuringLoadstartAndProgress",
+  "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
+  "WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds",
+  "WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds",
   "WptResourceSelectionInvoke.PlayWithoutSrcSettlesAtNetworkEmpty",
   "WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty",
-]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
 [[row]]
@@ -95,11 +95,8 @@ tests = [
   "WptReplay.PlayingAgainAfterTheEndReachesTheEndAgain",
   "WptErrorSequence.ADecodeErrorDoesNotRejectAPendingPlay",
   "WptReadyStatesAutoplay.AutoplayAndPlayFiresPlayBeforeCanplay",
+  "WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
-  "WptResourceSelectionInvoke.DISABLED_SettingSrcAfterPlayLeavesTheElementPaused: paused stays false when src is set after play() without a source (#415)",
 ]
 
 [[row]]
@@ -114,14 +111,11 @@ tests = [
   "WptEventPause.FiresWhenPlaybackIsPaused",
   "WptPausedDuringEvents.IsFalseDuringPlayAndTrueDuringPause",
   "WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty",
+  "WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds",
   "WptResourceSelectionInvoke.PauseWhenNetworkStateIsNotEmptyDoesNotReload",
   "WptReadyStatesAutoplay.AutoplayAndPauseDoNotStartPlayback",
   "TraceReplayTest.ReplaysWithoutDifference",
 ]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PauseWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
-]
-
 [[row]]
 name = "paused"
 kind = "attribute"
@@ -194,12 +188,10 @@ tests = [
   "PlayerTest.SeekingUpdatesPositionAndSeekingAtOnce",
   "WptOffsetsCurrentTime.InitialValueIsZero",
   "WptOffsetsCurrentTime.SettingItAtHaveNothingKeepsTheValueWithoutSeeking",
+  "WptOffsetsCurrentTime.NumberMaxValueIsKeptAtHaveNothing",
   "WptOffsetsCurrentTime.SettingItAfterMetadataStartsSeeking",
   "WptSeekingSeekToMaxValue.ClampsToTheEndOfTheSeekableRange",
   "WptSeekingSeekToNegativeTime.ClampsToTheStartOfTheSeekableRange",
-]
-deviations = [
-  "WptOffsetsCurrentTime.DISABLED_NumberMaxValueIsKeptAtHaveNothing: a value before metadata is clamped to the MediaTime range (#410)",
 ]
 
 [[row]]
