@@ -120,16 +120,27 @@ bool IsHlsAudioSelectionAllowed(
       video->allowed_audio.empty()) {
     return true;
   }
+  const manifest::SwitchingSet* original_set = nullptr;
   for (const auto& period : presentation.periods) {
     for (const auto& set : period->switching_sets) {
-      if (set->type == penumbra::StreamType::kAudio &&
-          std::ranges::find(set->tracks, audio) != set->tracks.end()) {
+      if (set->type != penumbra::StreamType::kAudio) {
+        continue;
+      }
+      if (std::ranges::find(set->tracks, audio) != set->tracks.end()) {
         return std::ranges::find(video->allowed_audio, set->id) !=
                video->allowed_audio.end();
       }
+      if (original_set == nullptr &&
+          std::ranges::any_of(set->tracks, [&](const auto& track) {
+            return track->id == audio->id;
+          })) {
+        original_set = set.get();
+      }
     }
   }
-  return false;
+  return original_set != nullptr &&
+         std::ranges::find(video->allowed_audio, original_set->id) !=
+             video->allowed_audio.end();
 }
 
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
@@ -1115,6 +1126,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
          .manifest_url = config_.manifest_url,
          .transport = config_.transport,
          .runner = config_.runner,
+         .max_mpd_bytes = config_.max_mpd_bytes,
          .cmcd = config_.fetch.cmcd.has_value()
                      ? std::make_optional(manifest::DashRefreshCmcd{
                            .query = config_.fetch.cmcd->query,
@@ -1351,6 +1363,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                                     selected)) {
       return absl::InvalidArgumentError(
           "audio rendition is not allowed by the selected video");
+    }
+    if (kind == fetch::StreamKind::kVideo && audio_track_ != nullptr &&
+        !IsHlsAudioSelectionAllowed(*config_.presentation, selected.get(),
+                                    audio_track_)) {
+      return absl::InvalidArgumentError(
+          "video rendition does not allow the selected audio");
     }
     if (kind == fetch::StreamKind::kVideo && !manual_video_selection_) {
       automatic_video_track_ = current;
@@ -2551,6 +2569,8 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
   }
   if (config.settings.has_value()) {
     const settings::Snapshot& snapshot = *config.settings;
+    config.max_mpd_bytes =
+        static_cast<std::size_t>(snapshot.Get(settings::kDashMpdMaxBytes));
     config.recovery.failover_enabled =
         snapshot.Get(settings::kStreamingFailoverEnabled);
     config.recovery.content_steering_enabled =
