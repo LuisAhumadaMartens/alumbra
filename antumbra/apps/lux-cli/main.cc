@@ -95,8 +95,22 @@ std::string FileUrl(const std::string& path) {
 }
 
 std::string ResolveSource(const std::string& source) {
-  if (source.find("://") != std::string::npos) {
-    return source;
+  const std::size_t scheme_end = source.find("://");
+  const auto is_alpha = [](char character) noexcept {
+    return (character >= 'a' && character <= 'z') ||
+           (character >= 'A' && character <= 'Z');
+  };
+  if (scheme_end != std::string::npos && scheme_end > 0 &&
+      is_alpha(source.front())) {
+    const std::string_view remainder =
+        std::string_view(source).substr(1, scheme_end - 1);
+    if (std::ranges::all_of(remainder, [is_alpha](char character) noexcept {
+          return is_alpha(character) ||
+                 (character >= '0' && character <= '9') || character == '+' ||
+                 character == '-' || character == '.';
+        })) {
+      return source;
+    }
   }
   return FileUrl(source);
 }
