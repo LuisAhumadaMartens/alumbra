@@ -253,7 +253,7 @@ TEST_F(WptOffsetsCurrentTime,
   EXPECT_FALSE(player_->seeking());
 }
 
-TEST_F(WptOffsetsCurrentTime, DISABLED_NumberMaxValueIsKeptAtHaveNothing) {
+TEST_F(WptOffsetsCurrentTime, NumberMaxValueIsKeptAtHaveNothing) {
   StartElement();
   Do([this] {
     EXPECT_TRUE(player_->set_current_time(std::numeric_limits<double>::max()));
@@ -950,7 +950,7 @@ TEST_F(WptMimeTypesCanPlayType, CodecOrderDoesNotChangeTheAnswer) {
       CanPlayTypeResult::kProbably);
 }
 
-TEST_F(WptMimeTypesCanPlayType, DISABLED_ADanglingParameterIsMaybe) {
+TEST_F(WptMimeTypesCanPlayType, ADanglingParameterIsMaybe) {
   StartElement();
   for (const char* type :
        {"video/mp4;", "video/mp4;codecs", "video/mp4;codecs="}) {
