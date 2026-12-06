@@ -39,7 +39,96 @@ def load_exemptions(path, today):
     return exemptions
 
 
-def assess(report, paths, exemptions):
+def native_features(value):
+    if (not isinstance(value, list) or not value
+            or any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", item)
+                   for item in value)
+            or len(set(value)) != len(value) or "core" not in value):
+        raise ScanError("invalid native features")
+    return tuple(sorted(value))
+
+
+def load_native_exemptions(path, today):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ScanError("native exemptions must be a list")
+    exemptions = set()
+    for entry in data:
+        fields = {"id", "name", "commit", "port", "version", "triplet",
+                  "features", "reason", "expires", "evidence"}
+        if not isinstance(entry, dict) or set(entry) != fields:
+            raise ScanError("invalid native exemption fields")
+        for field in fields - {"features"}:
+            if not isinstance(entry[field], str) or not entry[field].strip():
+                raise ScanError(f"native exemption requires {field}")
+        if len(entry["reason"].strip()) < 20:
+            raise ScanError("native exemption reason must explain the decision")
+        if (not re.fullmatch(r"(?:github\.com|gitlab\.freedesktop\.org)/[\w.-]+/[\w.-]+", entry["name"])
+                or not re.fullmatch(r"[0-9a-f]{40}", entry["commit"])):
+            raise ScanError("invalid native exemption Git source")
+        try:
+            expires = datetime.date.fromisoformat(entry["expires"])
+        except ValueError as error:
+            raise ScanError("invalid native exemption expiry") from error
+        if expires < today:
+            raise ScanError(f"expired native exemption: {entry['id']}")
+        key = (entry["id"], entry["name"], entry["commit"], entry["port"], entry["version"], entry["triplet"],
+               native_features(entry["features"]))
+        if key in exemptions:
+            raise ScanError(f"duplicate native exemption: {entry['id']}")
+        exemptions.add(key)
+    return exemptions
+
+
+def native_uses(inventory_path, provenance_path, paths):
+    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    if not isinstance(inventory, list) or not inventory:
+        raise ScanError("native inventory is empty or invalid")
+    if (not isinstance(provenance, dict) or not isinstance(provenance.get("unresolved"), list)
+            or provenance["unresolved"] or not isinstance(provenance.get("resolved"), list)):
+        raise ScanError("native provenance is incomplete or invalid; exemptions cannot be applied")
+    ports = {}
+    port_identities = set()
+    for port in inventory:
+        if not isinstance(port, dict):
+            raise ScanError("invalid native inventory port")
+        key = tuple(port.get(field) for field in ("name", "version", "triplet"))
+        if (any(not isinstance(value, str) or not value for value in key)
+                or (key[0], key[2]) in port_identities):
+            raise ScanError("invalid or duplicate native inventory port")
+        ports[key] = native_features(port.get("features"))
+        port_identities.add((key[0], key[2]))
+    uses = {}
+    covered = set()
+    for entry in provenance["resolved"]:
+        if not isinstance(entry, dict):
+            raise ScanError("invalid native provenance entry")
+        port = tuple(entry.get(field) for field in ("port", "version", "triplet"))
+        name, commit = entry.get("name"), entry.get("commit")
+        if (port not in ports or not isinstance(name, str)
+                or not re.fullmatch(r"(?:github\.com|gitlab\.freedesktop\.org)/[\w.-]+/[\w.-]+", name)
+                or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)):
+            raise ScanError("native provenance entry does not match inventory or Git source")
+        uses.setdefault((name, commit), set()).add((*port, ports[port]))
+        covered.add(port)
+    if covered != set(ports):
+        raise ScanError("native provenance does not cover every installed port")
+    requested = set()
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for result in data["results"]:
+            for item in result["packages"]:
+                package = item["package"]
+                if set(package) != {"name", "commit"}:
+                    raise ScanError("native scanner input contains a non-Git package")
+                requested.add((package["name"], package["commit"]))
+    if not uses or requested != set(uses):
+        raise ScanError("native provenance does not match scanner input")
+    return uses
+
+
+def assess(report, paths, exemptions, native=None):
     results = report.get("results")
     if not isinstance(results, list):
         raise ScanError("missing scanner results")
@@ -111,14 +200,24 @@ def assess(report, paths, exemptions):
                 score = scores.get(advisory)
                 key = (ecosystem, name, version, advisory)
                 severity = vulnerability.get("database_specific", {}).get("severity")
-                if (score is None or score >= 7 or severity in ("HIGH", "CRITICAL")) and key not in exemptions:
-                    blocked.append(f"{ecosystem} {name}@{version} {advisory}: {score if score is not None else 'unknown'}")
+                if score is None or score >= 7 or severity in ("HIGH", "CRITICAL"):
+                    finding = f"{ecosystem} {name}@{version} {advisory}: {score if score is not None else 'unknown'}"
+                    if native is not None and ecosystem == "GIT":
+                        uses, native_exemptions = native
+                        if (name, version) not in uses:
+                            raise ScanError(f"Git finding lacks native provenance: {name}@{version}")
+                        for port, port_version, triplet, features in sorted(uses[(name, version)]):
+                            if (advisory, name, version, port, port_version, triplet, features) not in native_exemptions:
+                                blocked.append(f"{finding}; unexempted {port}@{port_version}:{triplet}"
+                                               f" features={','.join(features)}")
+                    elif ecosystem == "GIT" or key not in exemptions:
+                        blocked.append(finding)
     if seen != expected:
         raise ScanError(f"no packages extracted from: {', '.join(sorted(expected - seen))}")
     return count, blocked, list(components.values())
 
 
-def scan(scanner, paths, exemptions, output, custom=False):
+def scan(scanner, paths, exemptions, output, custom=False, native=None):
     command = [scanner, "scan", "source", "--all-packages", "--all-vulns",
                "--format=json", f"--output-file={output / 'results.json'}"]
     for path in paths:
@@ -128,7 +227,7 @@ def scan(scanner, paths, exemptions, output, custom=False):
     if result.returncode not in (0, 1):
         raise ScanError(f"scanner failed with exit code {result.returncode}")
     report = json.loads((output / "results.json").read_text(encoding="utf-8"))
-    count, blocked, components = assess(report, paths, exemptions)
+    count, blocked, components = assess(report, paths, exemptions, native)
     if custom:
         expected = set()
         for path in paths:
@@ -165,6 +264,9 @@ def main():
     parser.add_argument("--exemptions", type=pathlib.Path, required=True)
     parser.add_argument("--custom", action="store_true")
     parser.add_argument("--no-git-exemptions", action="store_true")
+    parser.add_argument("--native-inventory", type=pathlib.Path)
+    parser.add_argument("--native-provenance", type=pathlib.Path)
+    parser.add_argument("--native-exemptions", type=pathlib.Path)
     parser.add_argument("lockfiles", nargs="+", type=pathlib.Path)
     args = parser.parse_args()
     try:
@@ -172,6 +274,14 @@ def main():
         for name in ("results.json", "lockfiles.cdx.json"):
             (args.output / name).unlink(missing_ok=True)
         exemptions = load_exemptions(args.exemptions, datetime.date.today())
+        native_paths = (args.native_inventory, args.native_provenance, args.native_exemptions)
+        if any(native_paths):
+            if not all(native_paths) or not args.custom or args.no_git_exemptions:
+                raise ScanError("native exemptions require --custom and all three native inputs, "
+                                "without --no-git-exemptions")
+            native = (native_uses(args.native_inventory, args.native_provenance, args.lockfiles),
+                      load_native_exemptions(args.native_exemptions, datetime.date.today()))
+            return int(scan(args.scanner, args.lockfiles, exemptions, args.output, custom=True, native=native))
         if args.no_git_exemptions:
             exemptions = {entry for entry in exemptions if entry[0] != "GIT"}
         return int(scan(args.scanner, args.lockfiles, exemptions, args.output, args.custom))
