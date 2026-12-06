@@ -40,9 +40,20 @@ Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` 
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
 origin. Text before, between and after inline elements retains its document order and inherited run styling.
 Inline bold, italic and underline styles inherit through content ancestors; `normal`, `noUnderline` and `none`
-can reset the corresponding inherited style. Referential and chained style definitions are not yet resolved.
+can reset the corresponding inherited style. For these run styles, `style` references resolve definitions that
+are descendants of `styling`, including forward references and chains. Following
+[TTML1 specified style set processing](https://www.w3.org/TR/2018/REC-ttml1-20181108/#semantics-style-resolution-processing-sss),
+references are merged in listed order (later values win), then the element's inline values override them;
+unspecified properties inherit from the content parent. Duplicate nonempty IDs, unknown processed style references
+and cycles in style definitions are rejected as corrupt input. Definitions are resolved once using an iterative graph
+walk, bounded by the document and node limits. IDs and element names follow the parser's existing local-name
+handling rather than full XML namespace resolution.
+Paragraph direction also resolves inline and referenced `ltr` and `rtl` values with the same precedence and
+inherits from content ancestors. Other nonempty values fall back to `ltr`. Individual runs cannot represent
+direction changes within a paragraph.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
-IMSC style tree or decode embedded PNG images.
+IMSC style tree or decode embedded PNG images. Referenced styles do not yet apply to region layout,
+writing mode, ruby or other properties; nested style elements and style animations are not resolved.
 Inherited `xml:space` controls paragraph whitespace: `default` collapses XML whitespace across inline spans and
 removes it at paragraph and explicit line boundaries, while `preserve` retains it, including line feeds. A nested
 `default` resets an inherited `preserve`. Literal XML line endings are normalised before text processing.

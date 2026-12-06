@@ -304,6 +304,56 @@ TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
   EXPECT_TRUE(video->tracks[1]->allowed_audio.empty());
 }
 
+TEST(HlsParserTest, RetainsAlternateVideoRenditionsAndVariantGroup) {
+  constexpr std::string_view input =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"angles\",NAME=\"Main\","
+      "DEFAULT=YES,AUTOSELECT=YES\n"
+      "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"angles\",NAME=\"Other\","
+      "LANGUAGE=\"en\",ASSOC-LANGUAGE=\"es\","
+      "CHARACTERISTICS=\"public.accessibility.sign-language\","
+      "URI=\"other.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2000000,VIDEO=\"angles\"\nmain.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000000\nplain.m3u8\n";
+  const auto parsed = ParseHlsPlaylist(input);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->renditions.size(), 2U);
+  const HlsRendition& main = parsed->hls->renditions[0];
+  EXPECT_EQ(main.type, RenditionType::kVideo);
+  EXPECT_EQ(main.group_id, "angles");
+  EXPECT_EQ(main.name, "Main");
+  EXPECT_TRUE(main.is_default);
+  EXPECT_TRUE(main.autoselect);
+  EXPECT_FALSE(main.uri.has_value());
+  const HlsRendition& other = parsed->hls->renditions[1];
+  EXPECT_EQ(other.type, RenditionType::kVideo);
+  EXPECT_EQ(other.uri, "other.m3u8");
+  EXPECT_EQ(other.language, "en");
+  EXPECT_EQ(other.associated_language, "es");
+  EXPECT_EQ(other.characteristics,
+            std::vector<std::string>{"public.accessibility.sign-language"});
+  const Period& period = *parsed->periods.front();
+  ASSERT_EQ(period.switching_sets.size(), 1U);
+  const SwitchingSet* variants =
+      period.FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(variants, nullptr);
+  ASSERT_EQ(variants->tracks.size(), 2U);
+  const auto* first =
+      std::get_if<HlsTrackExtension>(&variants->tracks[0]->extension);
+  const auto* second =
+      std::get_if<HlsTrackExtension>(&variants->tracks[1]->extension);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(first->video_group, "angles");
+  EXPECT_FALSE(second->video_group.has_value());
+  const auto initial = RefreshPresentation(nullptr, *parsed);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto refreshed = RefreshPresentation(*initial, *parsed);
+  ASSERT_TRUE(refreshed.ok()) << refreshed.status();
+  EXPECT_EQ(*initial, *refreshed);
+}
+
 TEST(HlsParserTest, ParsesMediaSegmentsAndSplitsPeriodsAtDiscontinuities) {
   constexpr std::string_view input =
       "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:17\n"
@@ -808,6 +858,38 @@ TEST(HlsParserTest, LeavesProgramDateTimeAbsentWithoutAnAnchor) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   EXPECT_FALSE(
       ProgramDateTimeAt(*parsed, penumbra::MediaTime::FromMicroseconds(0)));
+}
+
+TEST(HlsParserTest, ProgramDateTimeFollowsRoundedPresentationTimeline) {
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.000Z\n";
+  for (int i = 0; i < 3000; ++i) {
+    playlist += "#EXTINF:1.0000005,\na.ts\n";
+  }
+  playlist +=
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:1.0000005,\nb.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T01:00:00.000Z\n"
+      "#EXTINF:1.0000005,\nc.ts\n"
+      "#EXTINF:1.0000005,\nd.ts\n#EXT-X-ENDLIST\n";
+  const auto parsed = ParseHlsPlaylist(playlist);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->periods.size(), 2U);
+  const auto& second_period = *parsed->periods[1];
+  const SegmentIndex* index =
+      second_period.switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 3U);
+  const auto first = index->At(0).start;
+  const auto anchor = index->At(1).start;
+  const auto after_anchor = index->At(2).start;
+  EXPECT_EQ(ProgramDateTimeAt(*parsed, first),
+            absl::FromUnixMillis(1'704'067'200'000) +
+                absl::Microseconds(first.InMicroseconds()));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed, after_anchor),
+            absl::FromUnixMillis(1'704'070'800'000) +
+                absl::Microseconds((after_anchor - anchor).InMicroseconds()));
 }
 
 TEST(HlsParserTest, RefreshFillsMissingProgramDateTimesFromLaterAnchor) {

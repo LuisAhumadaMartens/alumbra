@@ -1242,8 +1242,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   void ApplyAutomaticRendition() {
-    if (closed_ || pending_seek_.has_value() || fetcher_ == nullptr ||
-        video_track_ == nullptr || dash_at_end_) {
+    if (closed_ || pending_seek_.has_value() || !ticket_.has_value() ||
+        fetcher_ == nullptr || sink_ == nullptr || video_track_ == nullptr ||
+        dash_at_end_) {
       return;
     }
     const manifest::SwitchingSet* active_set =
@@ -1254,11 +1255,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     abr::AbrSnapshot snapshot;
     snapshot.bandwidth_estimate_bps =
         bandwidth_estimator_->GetEstimate().bandwidth_bps;
+    const auto position = sink_->PlaybackPosition(*ticket_);
+    if (!position.has_value() || !position->is_finite()) {
+      return;
+    }
     const penumbra::MediaTime buffered_end = video_queue_.last_end;
-    if (buffered_end.is_finite() && config_.initial_position.is_finite() &&
-        buffered_end > config_.initial_position) {
-      snapshot.buffer_ms =
-          (buffered_end - config_.initial_position).InMicroseconds() / 1000;
+    if (buffered_end.is_finite() && buffered_end > *position) {
+      snapshot.buffer_ms = (buffered_end - *position).InMicroseconds() / 1000;
     }
     snapshot.now_ms = absl::ToInt64Milliseconds(
         (config_.clock == nullptr ? base::GetDefaultTickClock()

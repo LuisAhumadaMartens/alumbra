@@ -104,7 +104,9 @@ encryption-key, initialisation and media segment requests, DASH SegmentBase defe
 requests. `network.cmcd.mode` selects headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
 session identifier as its segments. The segment request
 includes the streaming format, session identifier and, for media, the declared
-bitrate when known. Segment requests also identify the presentation as live
+bitrate and playback duration when known. Duration is rounded to the nearest
+millisecond and omitted when it cannot be represented as a CMCD integer.
+Segment requests also identify the presentation as live
 (`st=l`) or VOD (`st=v`) using the selected track's current presentation type;
 live DASH refreshes carry `st=l`. A presentation update from dynamic to static
 changes the value on subsequent segment requests. DASH video and audio requests
@@ -137,8 +139,10 @@ including HLS playlist refreshes, are not connected. For DASH refreshes, query
 mode removes the injected value from the final URL before resolving segments or scheduling
 another refresh, including after redirects; other
 server parameters are preserved. Buffer and startup state, integrator-supplied
-content IDs and CMSD response hints are not yet connected. Redirected CMCD
-values that cannot be identified as the injected value, or multiple identical
+content IDs and CMSD response hints are not yet connected. When supplied, buffer
+length is serialised only for audio, video or muxed audio/video objects, as
+recommended by CMCD v1. Redirected CMCD values that cannot be identified as
+the injected value, or multiple identical
 values, fail the refresh rather than being silently removed. CMCD errors are
 reported and stop the refresher; ordinary refresh failures retain their retry
 behaviour. The web player uses query mode as its port default, while an explicit

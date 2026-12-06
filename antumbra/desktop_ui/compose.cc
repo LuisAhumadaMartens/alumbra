@@ -255,8 +255,17 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
       .input = &input, .style = &style, .scale = scale, .max_size = max_size};
   for (const umbra::text::PositionedCaption& positioned : positioned_cues) {
     const umbra::player::TextCue& cue = *active_cues[positioned.cue_index];
-    const Rect box{positioned.rect.x, positioned.rect.y, positioned.rect.width,
-                   positioned.rect.height};
+    Rect box{positioned.rect.x, positioned.rect.y, positioned.rect.width,
+             positioned.rect.height};
+    if (active_cues.size() == 1 && input.viewport.height >= 0 &&
+        input.viewport.height < box_height) {
+      box.height = box_height;
+      box.y = (input.viewport.height *
+               (cue_layouts[positioned.cue_index].line_percent.value_or(
+                    static_cast<float>(std::centi::den) / 2.0F) /
+                static_cast<float>(std::centi::den))) -
+              box_height;
+    }
     PaintPositionedCaption(list, cue, box, context);
   }
 }
