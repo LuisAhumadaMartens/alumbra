@@ -449,6 +449,39 @@ TEST_P(VideoFramingTest, DecodesLengthPrefixedAndAnnexBStreamsEquivalently) {
   EXPECT_EQ(Digests(actual.video), Digests(expected.video));
 }
 
+TEST_P(VideoFramingTest, PreservesConfigurationAfterMalformedSample) {
+  const VideoFramingFixture fixture = GetParam();
+  const ClipStream stream = Load(fixture.file, StreamType::kVideo);
+  const auto length_size = NalLengthSizeOf(stream.info);
+  ASSERT_TRUE(length_size.ok()) << length_size.status();
+  auto annex_b = AnnexBOf(stream, *length_size);
+  ASSERT_TRUE(annex_b.ok()) << annex_b.status();
+  ASSERT_FALSE(annex_b->samples.empty());
+  ASSERT_FALSE(annex_b->info.codec_config.empty());
+
+  ClipStream initial = *annex_b;
+  initial.info.codec_config = {};
+  const Session session(fixture.decoder, initial, Threads(1));
+  ASSERT_TRUE(session.Status().ok()) << session.Status();
+
+  EncodedSample malformed = annex_b->samples.front();
+  malformed.data = SharedBytes::Copy(std::vector<uint8_t>{1, 2, 3});
+  malformed.config_change = std::make_shared<StreamInfo>(annex_b->info);
+  std::vector<EncodedSample> samples = {malformed};
+  samples.insert(samples.end(), annex_b->samples.begin(),
+                 annex_b->samples.end());
+  const DecodeOutput output = session.Run(samples);
+  EXPECT_FALSE(output.timed_out);
+  EXPECT_TRUE(output.end_of_stream);
+  ASSERT_EQ(output.errors.size(), 1U);
+  EXPECT_EQ(output.errors.front().status.code(), absl::StatusCode::kDataLoss);
+  EXPECT_EQ(output.errors.front().recovery, RecoveryHint::kTransient);
+  const auto expected =
+      decode_test::ReadFrameMd5(absl::StrCat(fixture.file, ".framemd5"));
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(Digests(output.video), expected);
+}
+
 INSTANTIATE_TEST_SUITE_P(Codecs, VideoFramingTest,
                          ::testing::ValuesIn(kVideoFramingFixtures),
                          [](const auto& info) {
