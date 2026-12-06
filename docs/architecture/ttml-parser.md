@@ -48,8 +48,11 @@ unspecified properties inherit from the content parent. Duplicate nonempty IDs, 
 and cycles in style definitions are rejected as corrupt input. Definitions are resolved once using an iterative graph
 walk, bounded by the document and node limits. IDs and element names follow the parser's existing local-name
 handling rather than full XML namespace resolution.
+Paragraph direction also resolves inline and referenced `ltr` and `rtl` values with the same precedence and
+inherits from content ancestors. Other nonempty values fall back to `ltr`. Individual runs cannot represent
+direction changes within a paragraph.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
-IMSC style tree or decode embedded PNG images. Referenced styles do not yet apply to region layout, direction,
+IMSC style tree or decode embedded PNG images. Referenced styles do not yet apply to region layout,
 writing mode, ruby or other properties; nested style elements and style animations are not resolved.
 Inherited `xml:space` controls paragraph whitespace: `default` collapses XML whitespace across inline spans and
 removes it at paragraph and explicit line boundaries, while `preserve` retains it, including line feeds. A nested
