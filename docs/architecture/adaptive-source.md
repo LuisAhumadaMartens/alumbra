@@ -17,7 +17,10 @@ budgets and keeps delivery ordered. Its default load policy uses the supplied
 buffer forward goal and audio/video byte limits; an embedder may supply a
 `LoadPolicy` that also accounts for current port budgets and buffered samples.
 When a DASH manifest declares no base URL, relative segment references use the
-manifest URL, including when recovery is enabled.
+manifest URL, including when recovery is enabled. Static DASH manifests resolve
+relative base URLs against the manifest URL before constructing segment indexes.
+Live refresh identity and alternative-base recovery for these resolved URLs
+remain follow-up work.
 Static presentations report their declared duration. Dynamic presentations
 report an infinite duration.
 

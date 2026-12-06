@@ -14,11 +14,14 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/base/error_catalogue.h"
+#include "umbra/base/status.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
@@ -121,6 +124,97 @@ TEST(DashMpdParserTest, PreservesAuthorityInNestedBaseUrls) {
     const SegmentIndex* index = track->segments.Index();
     ASSERT_NE(index, nullptr);
     EXPECT_EQ(index->At(0).uri, expected);
+  }
+}
+
+TEST(DashMpdParserTest, ResolvesRelativeBaseUrlsAgainstManifestUrl) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>assets/</BaseURL>"
+      "<BaseURL>https://backup.example/video/</BaseURL>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number%05d$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result =
+      ParseDashMpd(xml, "https://cdn.example/path/manifest.mpd?token=1");
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& track = result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  const auto* extension = std::get_if<DashTrackExtension>(&track->extension);
+  ASSERT_NE(extension, nullptr);
+  EXPECT_EQ(extension->base_urls,
+            (std::vector<std::string>{"https://cdn.example/path/assets/",
+                                      "https://backup.example/video/"}));
+  const SegmentIndex* index = track->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri, "https://cdn.example/path/assets/00001.m4s");
+}
+
+TEST(DashMpdParserTest, ResolvesQueryOnlyBaseAndMediaReferences) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>?base=2</BaseURL>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentList duration='1'><SegmentURL media='?segment=3'/>"
+      "</SegmentList>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result =
+      ParseDashMpd(xml, "https://cdn.example/path/manifest.mpd?manifest=1");
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& track = result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  const auto* extension = std::get_if<DashTrackExtension>(&track->extension);
+  ASSERT_NE(extension, nullptr);
+  ASSERT_EQ(extension->base_urls.size(), 1U);
+  EXPECT_EQ(extension->base_urls[0],
+            "https://cdn.example/path/manifest.mpd?base=2");
+  const SegmentIndex* index = track->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri,
+            "https://cdn.example/path/manifest.mpd?segment=3");
+}
+
+TEST(DashMpdParserTest, KeepsAbsoluteMediaReferencesDistinctFromBaseUrls) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.example/path/</BaseURL>"
+      "<BaseURL>https://backup.example/path/</BaseURL>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate "
+      "media='https://cdn.example/path/segment-$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result =
+      ParseDashMpd(xml, "https://cdn.example/path/manifest.mpd");
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& track = result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  const SegmentIndex* index = track->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri, "https://cdn.example/path/segment-1.m4s");
+}
+
+TEST(DashMpdParserTest, ReportsInvalidUrlReferencesAsManifestErrors) {
+  for (const std::string_view body : {
+           "<BaseURL>bad%zz/</BaseURL><Period id='p'>"
+           "<AdaptationSet id='a'><Representation id='r'>"
+           "<SegmentBase/></Representation></AdaptationSet></Period>",
+           "<BaseURL>assets/</BaseURL><Period id='p'>"
+           "<AdaptationSet id='a'><Representation id='r'>"
+           "<SegmentList duration='1'><SegmentURL media='bad%zz.m4s'/>"
+           "</SegmentList></Representation></AdaptationSet></Period>",
+       }) {
+    SCOPED_TRACE(body);
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT2S'>" +
+        std::string(body) + "</MPD>";
+    const auto result =
+        ParseDashMpd(xml, "https://cdn.example/path/manifest.mpd");
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().code(), absl::StatusCode::kInvalidArgument);
+    const auto detail = base::GetErrorDetail(result.status());
+    ASSERT_TRUE(detail.ok());
+    ASSERT_TRUE(detail->has_value());
+    EXPECT_EQ(detail->value().code, base::ErrorCode::kManifestInvalid);
   }
 }
 
