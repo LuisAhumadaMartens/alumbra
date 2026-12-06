@@ -1846,9 +1846,9 @@ class HlsParser {
                        "invalid SUPPLEMENTAL-CODECS");
       }
       auto& format = std::get<VideoTrackFormat>(track.format);
-      for (const codec::CodecDescription& description : *supplemental) {
+      for (const codec::SupplementalCodec& description : *supplemental) {
         if (const auto* dolby =
-                std::get_if<codec::DolbyVisionCodec>(&description)) {
+                std::get_if<codec::DolbyVisionCodec>(&description.codec)) {
           format.dolby_vision =
               penumbra::DolbyVisionConfig{.profile = dolby->profile,
                                           .level = dolby->level,
