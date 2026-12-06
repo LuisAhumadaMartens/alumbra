@@ -514,19 +514,9 @@ class RoutedSource final : public pipeline::SampleSource {
           });
     }
 
-    void SelectInitialAudioTrack(const manifest::Presentation& presentation) {
-      std::vector<std::shared_ptr<const manifest::SwitchingSet>> audio_sets;
-      for (const auto& period : presentation.periods) {
-        for (const auto& set : period->switching_sets) {
-          if (set->type == penumbra::StreamType::kAudio &&
-              !set->tracks.empty()) {
-            audio_sets.push_back(set);
-          }
-        }
-        if (!audio_sets.empty()) {
-          break;
-        }
-      }
+    void SelectInitialAudioTrack(
+        const std::vector<std::shared_ptr<const manifest::SwitchingSet>>&
+            audio_sets) {
       if (audio_sets.empty()) {
         return;
       }
@@ -577,13 +567,14 @@ class RoutedSource final : public pipeline::SampleSource {
                     text, {.base_uri = resolved_.url.ToString(),
                            .query_parameters = {},
                            .imported_variables = {},
-                           .strict = false})
+                           .strict = false,
+                           .warning_sink = {}})
               : manifest::ParseDashMpd(text);
       if (!presentation.ok()) {
         Fail(presentation.status());
         return;
       }
-      SelectInitialAudioTrack(*presentation);
+      SelectInitialAudioTrack(AudioSwitchingSets(*presentation));
       pipeline::AdaptiveSourceConfig config;
       AddManifestTextTracks(*presentation);
       config.presentation =
@@ -600,6 +591,23 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       active_ = std::move(*created);
       active_->Open(sink_);
+    }
+
+    static std::vector<std::shared_ptr<const manifest::SwitchingSet>>
+    AudioSwitchingSets(const manifest::Presentation& presentation) {
+      std::vector<std::shared_ptr<const manifest::SwitchingSet>> sets;
+      for (const auto& period : presentation.periods) {
+        for (const auto& set : period->switching_sets) {
+          if (set->type == penumbra::StreamType::kAudio &&
+              !set->tracks.empty()) {
+            sets.push_back(set);
+          }
+        }
+        if (!sets.empty()) {
+          break;
+        }
+      }
+      return sets;
     }
 
     void AddManifestTextTracks(const manifest::Presentation& presentation) {
@@ -756,7 +764,8 @@ class RoutedSource final : public pipeline::SampleSource {
                 manifest::ParseHlsPlaylist(*payload, {.base_uri = playlist_url,
                                                       .query_parameters = {},
                                                       .imported_variables = {},
-                                                      .strict = false});
+                                                      .strict = false,
+                                                      .warning_sink = {}});
             if (!playlist.ok()) {
               return;
             }
@@ -887,15 +896,15 @@ class RoutedSource final : public pipeline::SampleSource {
       }
     }
 
-    bool SelectAudioTrack(std::string_view id) {
+    bool SelectAudioTrack(std::string_view id) const {
       return active_ != nullptr && active_->SelectAudioTrack(id);
     }
 
-    bool SelectVideoTrack(std::string_view id) {
+    bool SelectVideoTrack(std::string_view id) const {
       return active_ != nullptr && active_->SelectVideoTrack(id);
     }
 
-    bool ClearVideoTrackSelection() {
+    bool ClearVideoTrackSelection() const {
       return active_ != nullptr && active_->ClearVideoTrackSelection();
     }
 

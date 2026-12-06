@@ -22,12 +22,12 @@
 #include "umbra/c_api/testing.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
+#include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
-#include "umbra/settings/platform.h"
+#include "umbra/player/settings_access.h"
+#include "umbra/player/text_track.h"
 #include "umbra/settings/setting_value.h"
-#include "umbra/settings/settings_keys.h"
-#include "umbra/settings/store.h"
 
 namespace {
 
@@ -66,10 +66,6 @@ lux_status ToCStatus(const absl::Status& status) {
   }
 }
 
-umbra::settings::Platform CurrentPlatform() {
-  return static_cast<umbra::settings::Platform>(LUX_SETTINGS_PLATFORM);
-}
-
 struct PlayerContext {
   struct PostedTask {
     std::chrono::steady_clock::time_point due;
@@ -77,8 +73,6 @@ struct PlayerContext {
   };
 
   std::unique_ptr<umbra::player::Player> player;
-  umbra::settings::Store settings{umbra::settings::GetRegistry(),
-                                  CurrentPlatform()};
   std::vector<umbra::player::Subscription> subscriptions;
   std::mutex event_mutex;
   std::deque<lux_event> events;
@@ -518,81 +512,135 @@ lux_status lux_player_can_play_type(lux_handle player, const char* type,
 
 lux_status lux_player_get_paused(lux_handle player, uint8_t* paused) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (paused == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (paused == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *paused = context->player->paused() ? 1 : 0;
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_get_ended(lux_handle player, uint8_t* ended) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (ended == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (ended == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *ended = context->player->ended() ? 1 : 0;
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_get_autoplay(lux_handle player, uint8_t* autoplay) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (autoplay == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (autoplay == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *autoplay = context->player->autoplay() ? 1 : 0;
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_set_autoplay(lux_handle player, uint8_t autoplay) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (autoplay > 1) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (autoplay > 1) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   context->player->set_autoplay(autoplay != 0);
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_get_loop(lux_handle player, uint8_t* loop) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (loop == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (loop == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *loop = context->player->loop() ? 1 : 0;
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_set_loop(lux_handle player, uint8_t loop) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (loop > 1) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (loop > 1) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   context->player->set_loop(loop != 0);
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_get_duration(lux_handle player, double* seconds) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (seconds == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (seconds == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *seconds = context->player->duration();
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_get_preload(lux_handle player, uint32_t* preload) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (preload == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (preload == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *preload = static_cast<uint32_t>(context->player->preload());
   return LUX_STATUS_OK;
 }
 
 lux_status lux_player_set_preload(lux_handle player, uint32_t preload) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (preload > LUX_PRELOAD_AUTO) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (preload > LUX_PRELOAD_AUTO) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   context->player->set_preload(static_cast<umbra::player::Preload>(preload));
   return LUX_STATUS_OK;
 }
@@ -600,9 +648,15 @@ lux_status lux_player_set_preload(lux_handle player, uint32_t preload) {
 lux_status lux_player_get_default_playback_rate(lux_handle player,
                                                 double* rate) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (rate == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (rate == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *rate = context->player->default_playback_rate();
   return LUX_STATUS_OK;
 }
@@ -610,9 +664,15 @@ lux_status lux_player_get_default_playback_rate(lux_handle player,
 lux_status lux_player_set_default_playback_rate(lux_handle player,
                                                 double rate) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (!std::isfinite(rate)) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (!std::isfinite(rate)) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   return context->player->set_default_playback_rate(rate)
              ? LUX_STATUS_OK
              : LUX_STATUS_INVALID_ARGUMENT;
@@ -621,9 +681,15 @@ lux_status lux_player_set_default_playback_rate(lux_handle player,
 lux_status lux_player_get_preserves_pitch(lux_handle player,
                                           uint8_t* preserves_pitch) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (preserves_pitch == nullptr) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (preserves_pitch == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   *preserves_pitch = context->player->preserves_pitch() ? 1 : 0;
   return LUX_STATUS_OK;
 }
@@ -631,9 +697,15 @@ lux_status lux_player_get_preserves_pitch(lux_handle player,
 lux_status lux_player_set_preserves_pitch(lux_handle player,
                                           uint8_t preserves_pitch) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
-  if (preserves_pitch > 1) return LUX_STATUS_INVALID_ARGUMENT;
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (preserves_pitch > 1) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   context->player->set_preserves_pitch(preserves_pitch != 0);
   return LUX_STATUS_OK;
 }
@@ -641,11 +713,15 @@ lux_status lux_player_set_preserves_pitch(lux_handle player,
 lux_status lux_player_get_time_ranges(lux_handle player, uint32_t kind,
                                       size_t* count) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
   if (kind > LUX_TIME_RANGES_SEEKABLE || count == nullptr) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   const auto ranges = kind == LUX_TIME_RANGES_BUFFERED
                           ? context->player->buffered()
                           : context->player->seekable();
@@ -656,15 +732,21 @@ lux_status lux_player_get_time_ranges(lux_handle player, uint32_t kind,
 lux_status lux_player_get_time_range(lux_handle player, uint32_t kind,
                                      size_t index, double* start, double* end) {
   const auto context = FindPlayer(player);
-  if (context == nullptr) return LUX_STATUS_INVALID_HANDLE;
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
   if (kind > LUX_TIME_RANGES_SEEKABLE || start == nullptr || end == nullptr) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  if (const lux_status status = CheckOwner(context); status != 0) return status;
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
   const auto ranges = kind == LUX_TIME_RANGES_BUFFERED
                           ? context->player->buffered()
                           : context->player->seekable();
-  if (index >= ranges.length()) return LUX_STATUS_INVALID_ARGUMENT;
+  if (index >= ranges.length()) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
   *start = ranges.start(index);
   *end = ranges.end(index);
   return LUX_STATUS_OK;
@@ -984,13 +1066,11 @@ lux_status lux_settings_get(lux_handle player, const char* key, size_t key_size,
     return status;
   }
   const std::string_view key_view(key, key_size);
-  const auto found =
-      umbra::settings::FindSetting(context->settings.Schema(), key_view);
-  if (!found.has_value()) {
+  const auto setting = context->player->settings().Get(key_view);
+  if (!setting.has_value()) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  const std::string text = umbra::settings::FormatValue(
-      context->settings.TakeSnapshot().GetValue(found->index));
+  const std::string text = umbra::settings::FormatValue(*setting);
   const std::size_t capacity = *value_size;
   *value_size = text.size();
   if (value == nullptr || capacity < text.size()) {
@@ -1013,9 +1093,10 @@ lux_status lux_settings_set(lux_handle player, const char* key, size_t key_size,
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
-  const lux_status status = ToCStatus(context->settings.SetFromString(
-      umbra::settings::Layer::kUser, std::string_view(key, key_size),
-      std::string_view(value == nullptr ? "" : value, value_size)));
+  const lux_status status =
+      ToCStatus(umbra::player::internal::SettingsAccess::SetUserFromString(
+          context->player->settings(), std::string_view(key, key_size),
+          std::string_view(value == nullptr ? "" : value, value_size)));
   PumpTasks(context);
   return status;
 }
