@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "gtest/gtest.h"
@@ -731,7 +732,8 @@ TEST(DashMpdParserTest, LimitsDistinctProtectionInitDataDuringParsing) {
 }
 
 TEST(DashMpdParserTest, RejectsUnsupportedMp4ProtectionSchemesAtEitherLevel) {
-  for (const std::string_view value : {"cens", "cbc1", ""}) {
+  for (const std::string_view value :
+       {"cens", "cbc1", "", "cenc:", "cenc:123456789", "cenc:1g", "cenc:1:2"}) {
     for (const bool representation_level : {false, true}) {
       const std::string protection =
           "<ContentProtection schemeIdUri='urn:mpeg:dash:mp4protection:2011' "
@@ -752,6 +754,48 @@ TEST(DashMpdParserTest, RejectsUnsupportedMp4ProtectionSchemesAtEitherLevel) {
           parsed.status().message().find("unsupported DASH encryption scheme"),
           std::string_view::npos);
     }
+  }
+}
+
+TEST(DashMpdParserTest, AcceptsVersionQualifiedMp4ProtectionSchemes) {
+  for (const auto& [value, scheme] :
+       {std::pair{"cenc:00010000", penumbra::EncryptionScheme::kCenc},
+        std::pair{"CBCS:a", penumbra::EncryptionScheme::kCbcs}}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'>"
+        "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+        "mimeType='video/mp4'><ContentProtection "
+        "schemeIdUri='urn:mpeg:dash:mp4protection:2011' value='" +
+        std::string(value) +
+        "'/><Representation id='r' bandwidth='100'><SegmentBase/>"
+        "</Representation></AdaptationSet></Period></MPD>";
+    auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << value << " " << parsed.status();
+    const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+    ASSERT_TRUE(protection.has_value());
+    EXPECT_EQ(protection->scheme, scheme);
+  }
+}
+
+TEST(DashMpdParserTest, PreservesSplitLicenceText) {
+  for (const auto& [text, expected] :
+       {std::pair{" https://e.test/<!--x-->license?a=1&amp;<!--x-->b=2 ",
+                  "https://e.test/license?a=1&b=2"},
+        std::pair{" https://e.test/a <!--x--> b ", "https://e.test/a  b"}}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'>"
+        "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+        "mimeType='video/mp4'><ContentProtection "
+        "schemeIdUri='urn:mpeg:dash:mp4protection:2011' value='cenc'>"
+        "<Laurl>" +
+        std::string(text) +
+        "</Laurl></ContentProtection><Representation id='r' bandwidth='100'>"
+        "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+    auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+    ASSERT_TRUE(protection.has_value());
+    EXPECT_EQ(protection->key_uri, expected);
   }
 }
 

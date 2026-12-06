@@ -761,6 +761,9 @@ class HlsParser {
     key.key_format = Get(attributes, "KEYFORMAT").value_or("identity");
     key.key_format_versions =
         Get(attributes, "KEYFORMATVERSIONS").value_or("1");
+    if (key.key_format_versions.empty()) {
+      return Failure(line_number_, tag, "empty KEYFORMATVERSIONS");
+    }
     key.key_system = KeySystemForKeyFormat(key.key_format);
     if (key.key_system == KeySystem::kUnknown) {
       constexpr std::string_view warning =
