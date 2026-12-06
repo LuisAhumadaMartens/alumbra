@@ -534,10 +534,21 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
 class DesktopPort final : public Port,
                           public ReferenceAudioConverterProvider,
                           public DesktopWindowControl {
-  struct WindowBinding {
-    SDL_Window* window = nullptr;
+  struct WindowBinding final : DesktopVideoSinkObserver {
+    WindowBinding(SDL_Window* window_in, std::shared_ptr<void> lifetime_in,
+                  DesktopWindowObserver& observer_in)
+        : window(window_in),
+          lifetime(std::move(lifetime_in)),
+          observer(&observer_in) {}
+
+    void VideoSinkReleased() noexcept override {
+      presenter = nullptr;
+      observer->PresenterReleased();
+    }
+
+    SDL_Window* window;
     std::shared_ptr<void> lifetime;
-    std::function<void(GpuPresenter*)> on_presenter;
+    DesktopWindowObserver* observer;
     GpuPresenter* presenter = nullptr;
   };
 
@@ -566,15 +577,12 @@ class DesktopPort final : public Port,
   }
 
   bool AttachWindow(SDL_Window* window, std::shared_ptr<void> lifetime,
-                    std::function<void(GpuPresenter*)> on_presenter) override {
+                    DesktopWindowObserver& observer) override {
     if (window == nullptr || lifetime == nullptr || binding_ != nullptr) {
       return false;
     }
-    binding_ = std::make_shared<WindowBinding>(
-        WindowBinding{.window = window,
-                      .lifetime = std::move(lifetime),
-                      .on_presenter = std::move(on_presenter),
-                      .presenter = nullptr});
+    binding_ =
+        std::make_shared<WindowBinding>(window, std::move(lifetime), observer);
     return true;
   }
 
@@ -707,21 +715,10 @@ class DesktopPort final : public Port,
     (*presenter)->SetWindowLifetime(binding_->lifetime);
     GpuPresenter* const presenter_ptr = presenter->get();
     binding_->presenter = presenter_ptr;
-    if (binding_->on_presenter) {
-      binding_->on_presenter(presenter_ptr);
-    }
+    binding_->observer->PresenterAttached(*presenter_ptr);
     std::shared_ptr<Presenter> shared_presenter(std::move(*presenter));
     return std::unique_ptr<VideoSink>(std::make_unique<DesktopVideoSink>(
-        std::move(shared_presenter),
-        [binding = std::weak_ptr<WindowBinding>(binding_), presenter_ptr] {
-          if (auto current = binding.lock();
-              current != nullptr && current->presenter == presenter_ptr) {
-            current->presenter = nullptr;
-            if (current->on_presenter) {
-              current->on_presenter(nullptr);
-            }
-          }
-        }));
+        std::move(shared_presenter), binding_));
   }
 
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {

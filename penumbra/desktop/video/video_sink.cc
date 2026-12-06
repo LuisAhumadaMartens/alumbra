@@ -1,7 +1,5 @@
 #include "penumbra/desktop/video/video_sink.h"
 
-#include <exception>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -17,17 +15,12 @@
 
 namespace penumbra::desktop {
 
-DesktopVideoSink::DesktopVideoSink(std::shared_ptr<Presenter> presenter,
-                                   std::function<void()> on_release)
-    : presenter_(std::move(presenter)), on_release_(std::move(on_release)) {}
+DesktopVideoSink::DesktopVideoSink(
+    std::shared_ptr<Presenter> presenter,
+    std::weak_ptr<DesktopVideoSinkObserver> observer)
+    : presenter_(std::move(presenter)), observer_(std::move(observer)) {}
 
-DesktopVideoSink::~DesktopVideoSink() {
-  try {
-    static_cast<void>(Stop());
-  } catch (...) {
-    std::terminate();
-  }
-}
+DesktopVideoSink::~DesktopVideoSink() { Release(); }
 
 absl::Status DesktopVideoSink::Start(std::shared_ptr<VideoFrameSource> frames) {
   if (presenter_ == nullptr) {
@@ -53,14 +46,18 @@ absl::Status DesktopVideoSink::SetBounds(OutputBounds bounds) {
 }
 
 absl::Status DesktopVideoSink::Stop() {
+  Release();
+  return absl::OkStatus();
+}
+
+void DesktopVideoSink::Release() noexcept {
   frames_.reset();
-  auto on_release = std::move(on_release_);
-  on_release_ = {};
-  if (on_release) {
-    on_release();
+  auto observer = observer_.lock();
+  observer_.reset();
+  if (observer != nullptr) {
+    observer->VideoSinkReleased();
   }
   presenter_.reset();
-  return absl::OkStatus();
 }
 
 void DesktopVideoSink::SetVideoInfo(const VideoInfo& info) {

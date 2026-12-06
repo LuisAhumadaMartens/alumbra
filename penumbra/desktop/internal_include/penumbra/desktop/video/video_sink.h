@@ -2,7 +2,6 @@
 #define PENUMBRA_DESKTOP_VIDEO_VIDEO_SINK_H_
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 
@@ -21,10 +20,17 @@ struct VideoPlaybackQuality {
   uint64_t dropped_frames = 0;
 };
 
+class DesktopVideoSinkObserver {
+ public:
+  virtual ~DesktopVideoSinkObserver() = default;
+  virtual void VideoSinkReleased() noexcept = 0;
+};
+
 class DesktopVideoSink final : public VideoSink {
  public:
-  explicit DesktopVideoSink(std::shared_ptr<Presenter> presenter,
-                            std::function<void()> on_release = {});
+  explicit DesktopVideoSink(
+      std::shared_ptr<Presenter> presenter,
+      std::weak_ptr<DesktopVideoSinkObserver> observer = {});
   DesktopVideoSink(const DesktopVideoSink&) = delete;
   DesktopVideoSink& operator=(const DesktopVideoSink&) = delete;
   ~DesktopVideoSink() override;
@@ -38,8 +44,10 @@ class DesktopVideoSink final : public VideoSink {
   [[nodiscard]] VideoPlaybackQuality PlaybackQuality() const;
 
  private:
+  void Release() noexcept;
+
   std::shared_ptr<Presenter> presenter_;
-  std::function<void()> on_release_;
+  std::weak_ptr<DesktopVideoSinkObserver> observer_;
   std::shared_ptr<VideoFrameSource> frames_;
   std::optional<PixelRect> bounds_;
   Rational sample_aspect_ratio_ = Rational::Of(1, 1);

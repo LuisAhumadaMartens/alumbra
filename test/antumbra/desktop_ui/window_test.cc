@@ -116,35 +116,37 @@ TEST_F(DesktopWindowLifetimeTest, SinkReleaseNotifiesAndDetachRetainsWindow) {
   const std::weak_ptr<Lifetime> weak = lifetime;
   auto* control = penumbra::desktop::GetDesktopWindowControl(*port_);
   ASSERT_NE(control, nullptr);
-  int attachments = 0;
-  int releases = 0;
+  class Observer final : public penumbra::desktop::DesktopWindowObserver {
+   public:
+    void PresenterAttached(
+        [[maybe_unused]] penumbra::desktop::GpuPresenter& presenter) override {
+      ++attachments;
+    }
+    void PresenterReleased() noexcept override { ++releases; }
+
+    int attachments = 0;
+    int releases = 0;
+  } observer;
   ASSERT_TRUE(
-      control->AttachWindow(lifetime->window->get(), lifetime,
-                            [&](penumbra::desktop::GpuPresenter* presenter) {
-                              if (presenter == nullptr) {
-                                ++releases;
-                              } else {
-                                ++attachments;
-                              }
-                            }));
+      control->AttachWindow(lifetime->window->get(), lifetime, observer));
   auto sink = CreateSink();
   if (sink == nullptr) {
     GTEST_SKIP() << "Windowed GPU presenter unavailable";
   }
-  EXPECT_EQ(attachments, 1);
-  EXPECT_EQ(releases, 0);
+  EXPECT_EQ(observer.attachments, 1);
+  EXPECT_EQ(observer.releases, 0);
   ASSERT_TRUE(sink->Stop().ok());
-  EXPECT_EQ(releases, 1);
+  EXPECT_EQ(observer.releases, 1);
   sink.reset();
-  EXPECT_EQ(releases, 1);
+  EXPECT_EQ(observer.releases, 1);
   sink = CreateSink();
   ASSERT_NE(sink, nullptr);
-  EXPECT_EQ(attachments, 2);
+  EXPECT_EQ(observer.attachments, 2);
   control->DetachWindow(lifetime->window->get());
   lifetime.reset();
   EXPECT_FALSE(weak.expired());
   sink.reset();
-  EXPECT_EQ(releases, 1);
+  EXPECT_EQ(observer.releases, 1);
   EXPECT_TRUE(weak.expired());
 }
 

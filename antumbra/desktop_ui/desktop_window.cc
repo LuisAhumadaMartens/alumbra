@@ -48,7 +48,8 @@ struct WindowLifetime {
 
 }
 
-class DesktopWindow::Impl {
+class DesktopWindow::Impl final
+    : public penumbra::desktop::DesktopWindowObserver {
  public:
   Impl(umbra::player::Player& player,
        std::unique_ptr<penumbra::desktop::SdlVideoSession> session,
@@ -61,7 +62,7 @@ class DesktopWindow::Impl {
   Impl(const Impl&) = delete;
   Impl& operator=(const Impl&) = delete;
 
-  ~Impl() {
+  ~Impl() override {
     if (control_ != nullptr) {
       control_->DetachWindow(window_->window->get());
     }
@@ -71,20 +72,25 @@ class DesktopWindow::Impl {
 
   bool Attach(std::shared_ptr<penumbra::Port> port,
               penumbra::desktop::DesktopWindowControl& control) {
-    if (!control.AttachWindow(window_->window->get(), window_,
-                              [this](auto* presenter) {
-                                ++ui_generation_;
-                                ui_.reset();
-                                presenter_ = presenter;
-                                if (presenter_ != nullptr) {
-                                  InitialiseUi();
-                                }
-                              })) {
+    if (!control.AttachWindow(window_->window->get(), window_, *this)) {
       return false;
     }
     port_ = std::move(port);
     control_ = &control;
     return true;
+  }
+
+  void PresenterAttached(penumbra::desktop::GpuPresenter& presenter) override {
+    ++ui_generation_;
+    ui_.reset();
+    presenter_ = &presenter;
+    InitialiseUi();
+  }
+
+  void PresenterReleased() noexcept override {
+    ++ui_generation_;
+    ui_.reset();
+    presenter_ = nullptr;
   }
 
   bool PumpEvents() {
