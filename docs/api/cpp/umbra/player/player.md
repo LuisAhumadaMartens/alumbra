@@ -71,6 +71,8 @@ Optional per-player sink for trace records. Enabled categories come from this pl
 
 \var umbra::player::PlayerOptions::headless
 Creates the build's default port without a visible window or audio device where supported. Defaults to false.
+With the desktop port and `headless = false`, create a `lux::desktop_ui::DesktopWindow` before loading video.
+Without an attached window, desktop video sink creation fails.
 
 \var umbra::player::PlayerOptions::preroll_ms
 Media duration required ahead of the play position before playback starts. It must be from 0 to 10000 milliseconds.
