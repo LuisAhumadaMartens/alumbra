@@ -411,6 +411,13 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
       return callbacks_->OnError(absl::UnavailableError(
           absl::StrCat("HTTP byte stream returned ", head.status)));
     }
+    for (const HttpHeader& header : head.headers) {
+      if (EqualAsciiInsensitive(header.name, "content-encoding") &&
+          !EqualAsciiInsensitive(header.value, "identity")) {
+        return ReportInvalidResponse(
+            "HTTP byte stream response has a content encoding");
+      }
+    }
     return OnSuccessResponse(std::move(head));
   }
 
@@ -511,11 +518,6 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
     info.final_url = std::move(head.final_url);
     std::optional<ParsedContentRange> content_range;
     for (const HttpHeader& header : head.headers) {
-      if (EqualAsciiInsensitive(header.name, "content-encoding") &&
-          !EqualAsciiInsensitive(header.value, "identity")) {
-        return ReportInvalidResponse(
-            "HTTP byte stream response has a content encoding");
-      }
       if (EqualAsciiInsensitive(header.name, "content-type")) {
         info.content_type = header.value;
       } else if (EqualAsciiInsensitive(header.name, "content-length")) {
