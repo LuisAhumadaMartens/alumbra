@@ -191,8 +191,34 @@ TEST(SegmentFetcherTest, SendsCmcdHeadersOnlyWhenEnabled) {
   EXPECT_EQ(requests[0].headers[0].value, "ot=i");
   EXPECT_EQ(requests[0].headers[1].value, "sf=d,sid=\"session\",st=v");
   ASSERT_EQ(requests[1].headers.size(), 2U);
-  EXPECT_EQ(requests[1].headers[0].value, "br=2000,ot=v");
+  EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000,ot=v");
   EXPECT_EQ(requests[1].headers[1].value, "sf=d,sid=\"session\",st=v");
+}
+
+TEST(SegmentFetcherTest, CmcdMediaDurationRoundsAndOmitsUnrepresentableValues) {
+  for (const auto& [micros, expected] :
+       {std::pair{int64_t{1500499}, "br=2000,d=1500,ot=v"},
+        std::pair{int64_t{1500500}, "br=2000,d=1501,ot=v"},
+        std::pair{int64_t{1000000000000000000}, "br=2000,ot=v"}}) {
+    manifest::ExplicitSegmentIndexParameters parameters;
+    manifest::Segment segment;
+    segment.duration = penumbra::TimeDelta::FromMicroseconds(micros);
+    segment.uri = "https://cdn.test/media";
+    parameters.segments.push_back(segment);
+    auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+    ASSERT_TRUE(index.ok()) << index.status();
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = false, .session_id = "session", .format = CmcdFormat::kDash};
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo,
+                   MakeTrack("v1", StreamKind::kVideo, *index));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_EQ(requests.size(), 1U);
+    ASSERT_EQ(requests[0].headers.size(), 2U);
+    EXPECT_EQ(requests[0].headers[0].value, expected);
+  }
 }
 
 TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
@@ -210,9 +236,10 @@ TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
   const auto requests = fixture.transport->Requests();
   ASSERT_FALSE(requests.empty());
   EXPECT_TRUE(requests[0].headers.empty());
-  EXPECT_NE(requests[0].url.find("&CMCD=br%3D2000%2Cot%3Da%2Csf%3Dh%2C"
-                                 "sid%3D%22session%22%2Cst%3Dv#"),
-            std::string::npos);
+  EXPECT_NE(
+      requests[0].url.find("&CMCD=br%3D2000%2Cd%3D4000%2Cot%3Da%2Csf%3Dh%2C"
+                           "sid%3D%22session%22%2Cst%3Dv#"),
+      std::string::npos);
 }
 
 TEST(SegmentFetcherTest, CmcdStreamTypeTracksPresentationUpdates) {
@@ -1361,16 +1388,15 @@ TEST(SegmentFetcherTest, HlsIndexCmcdPreservesLogicalUrlAcrossRedirects) {
       EXPECT_THAT(fixture.resolver->urls, ElementsAre(url));
       requests = fixture.transport->Requests();
       ASSERT_THAT(requests, SizeIs(2));
-      EXPECT_EQ(
-          requests[1].url,
-          mode == 2
-              ? absl::StrCat("https://cdn.test/media/seg0.m4s?CMCD="
-                             "br%3D2000%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3D",
-                             dynamic ? "l" : "v")
-              : "https://cdn.test/media/seg0.m4s");
+      EXPECT_EQ(requests[1].url,
+                mode == 2 ? absl::StrCat("https://cdn.test/media/seg0.m4s?CMCD="
+                                         "br%3D2000%2Cd%3D4000%2Csf%3Dh%2Csid%"
+                                         "3D%22session%22%2Cst%3D",
+                                         dynamic ? "l" : "v")
+                          : "https://cdn.test/media/seg0.m4s");
       if (mode == 1) {
         ASSERT_THAT(requests[1].headers, SizeIs(2));
-        EXPECT_EQ(requests[1].headers[0].value, "br=2000");
+        EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000");
         EXPECT_EQ(
             requests[1].headers[1].value,
             absl::StrCat("sf=h,sid=\"session\",st=", dynamic ? "l" : "v"));
@@ -1513,8 +1539,9 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
     location.source = manifest::IndexLocation::Source::kDashSegmentBase;
     location.uri = "https://cdn.test/video.mp4";
     location.byte_range = test.index;
-    location.init_section =
-        manifest::InitSection{.uri = location.uri, .byte_range = test.init};
+    location.init_section = manifest::InitSection{.uri = location.uri,
+                                                  .byte_range = test.init,
+                                                  .key_index = std::nullopt};
     manifest::ExplicitSegmentIndexParameters parameters;
     parameters.init_sections.push_back(*location.init_section);
     manifest::Segment segment;
@@ -1597,7 +1624,8 @@ TEST(SegmentFetcherTest, CombinedInitSurvivesSeekDuringIndexCallback) {
   location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::ExplicitSegmentIndexParameters parameters;
   parameters.init_sections.push_back(*location.init_section);
   manifest::Segment segment;
@@ -1637,7 +1665,8 @@ void CheckCombinedInitAfterEviction(bool seek_during_init) {
   video.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   video.init_section = manifest::InitSection{
       .uri = video.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::IndexLocation audio = video;
   audio.uri = "https://cdn.test/audio.mp4";
   audio.init_section->uri = audio.uri;
@@ -1732,7 +1761,8 @@ TEST(SegmentFetcherTest, SeparateDashRangesFetchInitializationNormally) {
     location.byte_range = manifest::ByteRange{.offset = 10, .length = 4};
     location.init_section = manifest::InitSection{
         .uri = different_url ? "https://cdn.test/init.mp4" : location.uri,
-        .byte_range = manifest::ByteRange{.offset = 5, .length = 4}};
+        .byte_range = manifest::ByteRange{.offset = 5, .length = 4},
+        .key_index = std::nullopt};
     if (different_url) {
       location.init_section->byte_range->offset = 6;
     }
@@ -1782,7 +1812,8 @@ TEST(SegmentFetcherTest, RejectsIncompleteCombinedDashResponse) {
   location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::Track track = *MakeDeferredTrack("v1", location.uri);
   track.segments = manifest::SegmentIndexProvider::Deferred(location);
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(2, 206)).ok());
@@ -1803,7 +1834,8 @@ TEST(SegmentFetcherTest, CancelledCombinedDashRequestDoesNotPopulateCache) {
   location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::Track track = *MakeDeferredTrack("v1", location.uri);
   track.segments = manifest::SegmentIndexProvider::Deferred(location);
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(4, 206)).ok());
@@ -1827,7 +1859,8 @@ TEST(SegmentFetcherTest, RejectsOverflowingDashIndexRangeBeforeRequest) {
       .offset = std::numeric_limits<std::int64_t>::max() - 1, .length = 4};
   location.init_section = manifest::InitSection{
       .uri = location.uri,
-      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4},
+      .key_index = std::nullopt};
   manifest::Track track = *MakeDeferredTrack("v1", location.uri);
   track.segments = manifest::SegmentIndexProvider::Deferred(location);
   fixture.Create();
@@ -1882,8 +1915,9 @@ TEST(SegmentFetcherTest, DoesNotCombineIneligibleDashRanges) {
     location.source = test.source;
     location.uri = "https://cdn.test/video.mp4";
     location.byte_range = test.index;
-    location.init_section =
-        manifest::InitSection{.uri = test.init_uri, .byte_range = test.init};
+    location.init_section = manifest::InitSection{.uri = test.init_uri,
+                                                  .byte_range = test.init,
+                                                  .key_index = std::nullopt};
     manifest::Track track = *MakeDeferredTrack("v1", location.uri);
     track.segments = manifest::SegmentIndexProvider::Deferred(location);
     fixture.Create();
