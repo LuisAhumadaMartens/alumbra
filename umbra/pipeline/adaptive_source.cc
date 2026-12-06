@@ -113,6 +113,25 @@ std::shared_ptr<const manifest::Track> FindTrackOfType(
   return nullptr;
 }
 
+bool IsHlsAudioSelectionAllowed(
+    const manifest::Presentation& presentation, const manifest::Track* video,
+    const std::shared_ptr<const manifest::Track>& audio) {
+  if (presentation.protocol != manifest::Protocol::kHls || video == nullptr ||
+      video->allowed_audio.empty()) {
+    return true;
+  }
+  for (const auto& period : presentation.periods) {
+    for (const auto& set : period->switching_sets) {
+      if (set->type == penumbra::StreamType::kAudio &&
+          std::ranges::find(set->tracks, audio) != set->tracks.end()) {
+        return std::ranges::find(video->allowed_audio, set->id) !=
+               video->allowed_audio.end();
+      }
+    }
+  }
+  return false;
+}
+
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
     const manifest::Presentation& presentation, const manifest::Track& current,
     const manifest::TrackId& track_id) {
@@ -1326,6 +1345,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (selected == nullptr) {
       return absl::InvalidArgumentError(
           "rendition is not in the active switching set");
+    }
+    if (kind == fetch::StreamKind::kAudio &&
+        !IsHlsAudioSelectionAllowed(*config_.presentation, video_track_.get(),
+                                    selected)) {
+      return absl::InvalidArgumentError(
+          "audio rendition is not allowed by the selected video");
     }
     if (kind == fetch::StreamKind::kVideo && !manual_video_selection_) {
       automatic_video_track_ = current;
