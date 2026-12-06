@@ -516,6 +516,23 @@ def package_properties(package):
     return [unique[key] for key in sorted(unique)]
 
 
+def matching_purl(purl):
+    if not purl.startswith("pkg:npm/"):
+        return purl
+    before_fragment, marker, fragment = purl.partition("#")
+    base, separator, query = before_fragment.partition("?")
+    if not separator:
+        return purl
+    qualifiers = query.split("&")
+    source_qualifiers = [item for item in qualifiers
+                         if item.partition("=")[0].lower() == "source"]
+    if source_qualifiers != ["source=PUBLIC_REGISTRY"]:
+        return purl
+    qualifiers.remove("source=PUBLIC_REGISTRY")
+    return base + ("?" + "&".join(qualifiers) if qualifiers else "") + (
+        marker + fragment if marker else "")
+
+
 def merge_sbom(packages, sbom=None):
     if sbom is None:
         sbom = {
@@ -531,9 +548,10 @@ def merge_sbom(packages, sbom=None):
     by_purl = {}
     for component in sbom["components"]:
         if isinstance(component, dict) and isinstance(component.get("purl"), str):
-            by_purl.setdefault(component["purl"], []).append(component)
+            by_purl.setdefault(matching_purl(component["purl"]), []).append(component)
     for package in packages:
-        components = by_purl.get(package["purl"], [])
+        key = matching_purl(package["purl"])
+        components = by_purl.get(key, [])
         if not components:
             component = {
                 "type": "library",
@@ -543,7 +561,7 @@ def merge_sbom(packages, sbom=None):
             }
             sbom["components"].append(component)
             components = [component]
-            by_purl[package["purl"]] = components
+            by_purl[key] = components
         for component in components:
             component["licenses"] = cyclonedx_license_entries(package["license"])
             existing = component.get("properties", [])

@@ -329,6 +329,31 @@ class DependencyLockLicensesTest(unittest.TestCase):
             sbom["components"][1]["properties"],
         )
 
+    def test_scanner_public_registry_qualifier_matches_without_merging_other_sources(self):
+        package = {
+            "name": "example", "version": "1.2.3", "purl": "pkg:npm/example@1.2.3",
+            "license": ["MIT"], "lock_entries": [],
+        }
+        source = "pkg:npm/example@1.2.3?source=PUBLIC_REGISTRY"
+        distinct = [
+            "pkg:npm/example@1.2.3?arch=arm64&source=PUBLIC_REGISTRY",
+            "pkg:npm/example@1.2.3?source=PRIVATE_REGISTRY",
+            "pkg:npm/example@1.2.3?source=PUBLIC_REGISTRY&source=PRIVATE_REGISTRY",
+            "pkg:pypi/example@1.2.3?source=PUBLIC_REGISTRY",
+        ]
+        sbom = {
+            "bomFormat": "CycloneDX",
+            "components": [{"purl": purl} for purl in [source] + distinct],
+        }
+
+        result = licenses.merge_sbom([package], sbom)
+
+        self.assertEqual(len(result["components"]), 5)
+        self.assertEqual(result["components"][0]["purl"], source)
+        self.assertEqual(result["components"][0]["licenses"], [{"license": {"name": "MIT"}}])
+        for component in result["components"][1:]:
+            self.assertNotIn("licenses", component)
+
 
 if __name__ == "__main__":
     unittest.main()
