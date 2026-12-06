@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -281,7 +283,19 @@ void Deliver(const pipeline::MediaEvent& event, const Registry& registry,
 class Settings::Impl {
  public:
   explicit Impl(settings::Platform platform)
-      : store_(settings::GetRegistry(), platform) {}
+      : store_(settings::GetRegistry(), platform) {
+    if (platform == settings::Platform::kWeb) {
+      const absl::Status status =
+          store_.Set(settings::Layer::kPortDefault, settings::kNetworkCmcdMode,
+                     settings::NetworkCmcdMode::kQuery);
+      if (!status.ok()) {
+        const std::string message = absl::StrCat(
+            "Cannot configure web CMCD default: ", status.ToString(), "\n");
+        static_cast<void>(std::fputs(message.c_str(), stderr));
+        std::abort();
+      }
+    }
+  }
 
   settings::Store& Store() { return store_; }
   const settings::Store& Store() const { return store_; }
