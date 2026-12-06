@@ -19,7 +19,9 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
@@ -455,20 +457,36 @@ class Player::Impl {
     if (options.on_events_available) {
       machine_.Events().SetNotifyHook(std::move(options.on_events_available));
     }
-    settings_.SetChangeHandler(
-        [this, alive = std::weak_ptr<int>(alive_)](std::string_view key,
-                                                   const SettingValue& value) {
-          if (control_ == nullptr) {
-            return;
-          }
+    settings_.SetChangeHandler([this, alive = std::weak_ptr<int>(alive_)](
+                                   std::string_view key,
+                                   const SettingValue& value) {
+      if (key == "network.tls.post_quantum") {
+        const absl::Status status = ConfigureTlsPostQuantumMode(value);
+        if (!status.ok() && control_ != nullptr) {
+          const std::string message = absl::StrCat(status.message());
           static_cast<void>(control_->PostTask(
-              [this, alive, owned_key = std::string(key), value] {
+              [this, alive, message] {
                 if (!alive.expired()) {
-                  ApplySetting(owned_key, value);
+                  Log(TraceCategory::kNet, LogLevel::kError,
+                      absl::StrCat("cannot configure TLS post-quantum mode: ",
+                                   message));
                 }
               },
               absl::ZeroDuration()));
-        });
+        }
+        return;
+      }
+      if (control_ == nullptr) {
+        return;
+      }
+      static_cast<void>(control_->PostTask(
+          [this, alive, owned_key = std::string(key), value] {
+            if (!alive.expired()) {
+              ApplySetting(owned_key, value);
+            }
+          },
+          absl::ZeroDuration()));
+    });
     text_track_events_ =
         tracks_.AddEventListener([this](TextTrackListEventType type) {
           switch (type) {
@@ -853,6 +871,34 @@ class Player::Impl {
                                 ? pipeline::FastSeekSnap::kNearest
                                 : pipeline::FastSeekSnap::kPrevious;
     return config;
+  }
+
+  absl::Status ConfigureTlsPostQuantumMode(const SettingValue& value) {
+    if (!std::holds_alternative<std::string>(value)) {
+      return absl::InvalidArgumentError(
+          "TLS post-quantum mode must be a string");
+    }
+    const auto& selected = std::get<std::string>(value);
+    auto mode = penumbra::TlsPostQuantumMode::kPrefer;
+    if (selected == "prefer") {
+      mode = penumbra::TlsPostQuantumMode::kPrefer;
+    } else if (selected == "off") {
+      mode = penumbra::TlsPostQuantumMode::kOff;
+    } else if (selected == "require") {
+      mode = penumbra::TlsPostQuantumMode::kRequire;
+    } else {
+      return absl::InvalidArgumentError(
+          absl::StrCat("unsupported TLS post-quantum mode: ", selected));
+    }
+    if (port_ == nullptr) {
+      return absl::OkStatus();
+    }
+    const auto transport = port_->GetHttpTransport();
+    if (!transport.ok()) {
+      return transport.status();
+    }
+    (*transport)->SetTlsPostQuantumMode(mode);
+    return absl::OkStatus();
   }
 
   void ApplySetting(std::string_view key, const SettingValue& value) {
