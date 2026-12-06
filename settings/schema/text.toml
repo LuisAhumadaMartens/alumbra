@@ -311,6 +311,7 @@ audience = "end_user"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
+explicitly_set = true
 description = "Whether the user wants available text captions presented. This is a user-selectable presentation preference and defaults to enabled."
 
 [[settings]]
