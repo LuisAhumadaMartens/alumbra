@@ -471,6 +471,57 @@ TEST(HlsParserTest, ExpandsStandardVariableReferencesInPlaylistUris) {
   EXPECT_FALSE(undefined.ok());
 }
 
+TEST(HlsParserTest, PreservesUnmatchedBracesAfterVariableReferences) {
+  HlsParserOptions options;
+  options.query_parameters.emplace("token", "a1");
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:QUERYPARAM=\"token\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{token}/{$token}/open-{tail{\n",
+      options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/a1/a1/open-{tail{");
+}
+
+TEST(HlsParserTest, PreservesUnmatchedBracesInUriAttributes) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-SESSION-DATA:DATA-ID=\"example\",URI=\"https://cdn.test/open{\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/close}.m3u8\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->session_data.size(), 1U);
+  EXPECT_EQ(parsed->hls->session_data[0].uri, "https://cdn.test/open{");
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/close}.m3u8");
+}
+
+TEST(HlsParserTest, RejectsUnterminatedStandardVariableReferences) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{$token\n");
+  EXPECT_FALSE(parsed.ok());
+  EXPECT_NE(parsed.status().message().find("unterminated variable reference"),
+            std::string::npos);
+  const auto after_literal = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{literal/{$token\n");
+  EXPECT_FALSE(after_literal.ok());
+  EXPECT_NE(
+      after_literal.status().message().find("unterminated variable reference"),
+      std::string::npos);
+}
+
 TEST(HlsParserTest, IgnoresUnknownTagsAndUnknownRequiredVariant) {
   const auto parsed = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-VENDOR-THING:yes\n"
