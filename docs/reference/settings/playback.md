@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-13 settings in the `playback` namespace. See the [settings reference index](README.md).
+14 settings in the `playback` namespace. See the [settings reference index](README.md).
 
 <a id="playback.display.rate_match"></a>
 
@@ -25,6 +25,28 @@ Display refresh-rate matching, ADR-0030. The default is `seamless`.
 | `off` | Matching is disabled. |
 | `seamless` | Only switches that do not blank the screen are made. |
 | `always` | Mode switches that blank the screen are also allowed. |
+
+<a id="playback.path"></a>
+
+## `playback.path`
+
+Playback path preference on ports with a URL-player capability.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"auto"` |
+| Platforms | macOS, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `auto` | Choose the path for the session. |
+| `pipeline` | Use the sample-buffer pipeline. |
+| `avplayer` | Use the AVPlayer URL capability. |
 
 <a id="playback.preserves_pitch"></a>
 
