@@ -211,5 +211,7 @@ Each of these is tracked on #71:
   is verified with the stepped fake transport. Desktop-specific loopback tests hold a callback in flight and
   write another body chunk from the server. They check that `Stop` cannot succeed until the callback finishes and
   that no later callback is delivered before the stopped transport releases the recipient, while the transport
-  remains alive. Cancellation is also checked while another request completes. These tests do not establish that the
-  second chunk reached the client before `Stop`, or exercise a real pause barrier.
+  remains alive. Cancellation is also checked while another request completes. A pause during an in-flight callback
+  suppresses later callbacks while another request completes, and resuming delivers the complete body without loss
+  or duplication. These tests do not establish that the second chunk reached the client before `Stop` or while
+  paused, so they do not prove the client-queue barriers.
