@@ -390,6 +390,68 @@ TEST(DesktopPortTest, AcceptsPartialContentWithUnknownTotalSize) {
   EXPECT_FALSE(record.error.has_value());
 }
 
+TEST(DesktopPortTest, ByteStreamRequestsIdentityEncoding) {
+  auto server = test::HttpTestServer::Start(
+      false,
+      [](test::ServerConnection& connection, const test::ServerRequest&) {
+        test::SendResponse(connection, 200, {}, "0123456789");
+      });
+  ASSERT_TRUE(server.ok()) << server.status();
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  for (const uint64_t offset : {0, 2}) {
+    auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/encoding";
+    request.offset = offset;
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    ASSERT_TRUE(callbacks->WaitForTerminal());
+    EXPECT_TRUE(callbacks->Snapshot().ended);
+  }
+  const auto requests = (*server)->Requests();
+  ASSERT_EQ(requests.size(), 2U);
+  for (const auto& request : requests) {
+    const auto encoding = request.headers.find("accept-encoding");
+    ASSERT_NE(encoding, request.headers.end());
+    EXPECT_EQ(encoding->second, "identity");
+  }
+}
+
+TEST(DesktopPortTest, RejectsEncodedByteStreamResponses) {
+  for (const int status : {200, 206}) {
+    SCOPED_TRACE(status);
+    auto server = test::HttpTestServer::Start(
+        false, [status](test::ServerConnection& connection,
+                        const test::ServerRequest&) {
+          test::SendResponse(
+              connection, status,
+              {{.name = "Content-Encoding", .value = "gzip"},
+               {.name = "Content-Range", .value = "bytes 1-3/4"}},
+              "abc");
+        });
+    ASSERT_TRUE(server.ok()) << server.status();
+    auto port = CreatePort(HeadlessOptions());
+    ASSERT_TRUE(port.ok()) << port.status();
+    auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/encoded";
+    request.offset = 1;
+    request.length = 3;
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    ASSERT_TRUE(callbacks->WaitForTerminal());
+    const ByteStreamRecord record = callbacks->Snapshot();
+    EXPECT_FALSE(record.info.has_value());
+    EXPECT_TRUE(record.bytes.empty());
+    ASSERT_TRUE(record.error.has_value());
+    EXPECT_EQ(record.error->code(), absl::StatusCode::kDataLoss);
+    EXPECT_FALSE(record.ended);
+  }
+}
+
 TEST(DesktopPortTest, IgnoredRangeResponsesAreSlicedAndCapped) {
   auto server = test::HttpTestServer::Start(
       false,

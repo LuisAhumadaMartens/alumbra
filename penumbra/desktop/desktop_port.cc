@@ -511,6 +511,11 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
     info.final_url = std::move(head.final_url);
     std::optional<ParsedContentRange> content_range;
     for (const HttpHeader& header : head.headers) {
+      if (EqualAsciiInsensitive(header.name, "content-encoding") &&
+          !EqualAsciiInsensitive(header.value, "identity")) {
+        return ReportInvalidResponse(
+            "HTTP byte stream response has a content encoding");
+      }
       if (EqualAsciiInsensitive(header.name, "content-type")) {
         info.content_type = header.value;
       } else if (EqualAsciiInsensitive(header.name, "content-length")) {
@@ -669,6 +674,8 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
                               .allow_https_downgrade = allow_https_downgrade_};
     http_request.headers.push_back(
         {.name = "User-Agent", .value = user_agent_});
+    http_request.headers.push_back(
+        {.name = "Accept-Encoding", .value = "identity"});
     const bool zero_length = request.length == 0;
     std::optional<uint64_t> response_length =
         zero_length ? std::optional<uint64_t>(1) : request.length;
