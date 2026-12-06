@@ -17,7 +17,10 @@ offscreen GPU presenter and a paced PCM capture sink. The presenter reads back
 newly presented frames and records their media timestamps and luminance; the
 audio sink records RMS windows with sample positions. The capture session is
 owned by the port instance and is used by the A/V synchronisation integration
-runner. It does not change installed headers or the public player API.
+runner. Its presenter advances its media-time selection clock at the capture's
+configured playback rate using an independent monotonic clock, not the player's
+shared media clock. It does not change installed headers or the public player
+API.
 
 `DesktopPortOptions` carries the resolved decoder settings, decoder capability
 limits, display rate-match choice, audio device, HTTP timeouts and redirect
@@ -26,6 +29,10 @@ owns the HTTP idle-read timeout; the HTTP transport enforces connection timeout
 and redirect policy. Decoder fallback policy takes effect in the reference
 player. Display rate matching remains an integration point until the player
 receives presenter timing.
+
+For decoder blocklist exclusions and ignored entries, the port combines its
+options with the per-load player settings. Other decoder options come from the
+port options.
 
 The reference-player target remains an in-tree, uninstalled implementation
 library. Its internal Penumbra dependencies include Abseil and non-installed

@@ -43,6 +43,7 @@
 #include "umbra/player/player_access.h"
 #include "umbra/player/port_access.h"
 #include "umbra/player/settings.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
@@ -62,13 +63,7 @@ constexpr double kMicrosecondsPerSecond = 1e6;
 constexpr double kMaxMicroseconds = 9.0e18;
 
 settings::Platform CurrentPlatform() {
-#ifdef __APPLE__
-  return settings::Platform::kMacos;
-#elif _WIN32
-  return settings::Platform::kWindows;
-#else
-  return settings::Platform::kLinux;
-#endif
+  return static_cast<settings::Platform>(LUX_SETTINGS_PLATFORM);
 }
 
 double ToSeconds(penumbra::MediaTime time) {
@@ -385,7 +380,12 @@ std::optional<base::ErrorDetail> Settings::Set(std::string_view key,
         nullptr);
   }
   if (impl_->change_handler_) {
-    impl_->change_handler_(key, value);
+    const auto found = settings::FindSetting(impl_->Store().Schema(), key);
+    if (found.has_value()) {
+      impl_->change_handler_(
+          impl_->Store().Schema().settings[found->index].name,
+          impl_->Store().TakeSnapshot().GetValue(found->index));
+    }
   }
   return std::nullopt;
 }
@@ -402,6 +402,22 @@ std::optional<SettingValue> Settings::Get(std::string_view key) const {
 void Settings::SetChangeHandler(
     std::function<void(std::string_view, const SettingValue&)> handler) {
   impl_->change_handler_ = std::move(handler);
+}
+
+absl::Status internal::SettingsAccess::SetUserFromString(
+    Settings& settings, std::string_view key, std::string_view value) {
+  auto& store = settings.impl_->Store();
+  absl::Status status = store.SetFromString(settings::Layer::kUser, key, value);
+  if (!status.ok()) {
+    return status;
+  }
+  const auto found = settings::FindSetting(store.Schema(), key);
+  if (found.has_value() && settings.impl_->change_handler_) {
+    settings.impl_->change_handler_(
+        store.Schema().settings[found->index].name,
+        store.TakeSnapshot().GetValue(found->index));
+  }
+  return absl::OkStatus();
 }
 
 class Player::Impl {
@@ -488,6 +504,10 @@ class Player::Impl {
   void Load() {
     Log(TraceCategory::kPlayer, LogLevel::kInfo, "load requested");
     Trace(TraceCategory::kPlayer, "player.load");
+    const auto settings = settings_.impl_->Store().TakeSnapshot();
+    machine_.SetDecoderBlocklistOverrides(
+        settings.Get(settings::kDecodeBlocklistExtraDecoders),
+        settings.Get(settings::kDecodeBlocklistIgnoredEntries));
     if (!src_set_) {
       machine_.Load(nullptr);
       return;

@@ -535,6 +535,14 @@ bool PlaybackStateMachine::PlaybackAllowed() const {
   return !config_.allow_playback || config_.allow_playback();
 }
 
+void PlaybackStateMachine::SetDecoderBlocklistOverrides(
+    std::vector<std::string> extra_decoders,
+    std::vector<std::string> ignored_entries) {
+  assert(sequence_.CalledOnValidSequence());
+  decoder_settings_.blocklist_extra_decoders = std::move(extra_decoders);
+  decoder_settings_.blocklist_ignored_entries = std::move(ignored_entries);
+}
+
 void PlaybackStateMachine::Load(SourceFactory resolve_source) {
   assert(sequence_.CalledOnValidSequence());
   if (shut_down_) {
@@ -1149,6 +1157,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   config.playback_rate = playback_rate_;
   config.minimum_audible_rate = config_.minimum_audible_rate;
   config.maximum_audible_rate = config_.maximum_audible_rate;
+  config.decoder = decoder_settings_;
   ++port_generation_;
   auto receiver =
       std::make_shared<PortReceiver>(anchor_, control_, port_generation_);
