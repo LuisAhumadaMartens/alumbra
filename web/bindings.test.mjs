@@ -394,6 +394,88 @@ test("text track handles expose typed metadata and release explicitly", () => {
   player.dispose();
 });
 
+function configureFailingTrackEnumeration(module, existingHandle, failedReleaseHandle = null) {
+  const trackStorage = new Map([
+    [1n, { kind: 0, mode: 0, label: "English", language: "en" }],
+    [2n, { kind: 0, mode: 0, label: "French", language: "fr" }],
+    [3n, { kind: 0, mode: 0, label: "Spanish", language: "es" }]
+  ]);
+  const acquiredHandles = new Map([[existingHandle, trackStorage.get(1n)]]);
+  const releasedHandles = [];
+  module._lux_player_text_track_count = (_player, output) => {
+    module.HEAPU32[output >>> 2] = 3;
+    return 0;
+  };
+  module._lux_player_text_track_at = (_player, index, output) => {
+    if (index === 2) return 1;
+    const handle = 101n + BigInt(index);
+    acquiredHandles.set(handle, [...trackStorage.values()][index]);
+    module.HEAPU64[output >>> 3] = handle;
+    return 0;
+  };
+  module._lux_text_track_release = (handle) => {
+    releasedHandles.push(handle);
+    if (handle === failedReleaseHandle) return 2;
+    return acquiredHandles.delete(handle) ? 0 : 2;
+  };
+  module._lux_text_track_get_kind = (handle, output) => {
+    const track = acquiredHandles.get(handle);
+    if (track === undefined) return 2;
+    module.HEAPU32[output >>> 2] = track.kind;
+    return 0;
+  };
+  return { trackStorage, acquiredHandles, releasedHandles };
+}
+
+test("failed text track enumeration releases handles without masking lookup errors", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const existing = player.addTextTrack(0, "English", "en");
+  const { trackStorage, acquiredHandles, releasedHandles } =
+    configureFailingTrackEnumeration(module, existing.handle);
+  const baseline = new Set(module.allocations);
+
+  assert.throws(
+    () => player.getTextTracks(),
+    (error) => !(error instanceof AggregateError) &&
+      error.status === 1 && error.message.includes("text track lookup")
+  );
+  assert.deepEqual(releasedHandles, [101n, 102n]);
+  assert.deepEqual([...acquiredHandles.keys()], [existing.handle]);
+  assert.equal(existing.kind, 0);
+  assert.deepEqual([...trackStorage.keys()], [1n, 2n, 3n]);
+  assert.deepEqual(module.allocations, baseline);
+  existing.dispose();
+  player.dispose();
+});
+
+test("failed text track enumeration aggregates release failures after attempting every release", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const existing = player.addTextTrack(0, "English", "en");
+  const { trackStorage, acquiredHandles, releasedHandles } =
+    configureFailingTrackEnumeration(module, existing.handle, 101n);
+  const baseline = new Set(module.allocations);
+
+  assert.throws(() => player.getTextTracks(), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.equal(error.errors[0].status, 1);
+    assert.match(error.errors[0].message, /text track lookup/);
+    assert.equal(error.errors[1].status, 2);
+    assert.match(error.errors[1].message, /text track release/);
+    assert.equal(error.cause, error.errors[0]);
+    return true;
+  });
+  assert.deepEqual(releasedHandles, [101n, 102n]);
+  assert.deepEqual([...acquiredHandles.keys()], [existing.handle, 101n]);
+  assert.equal(existing.kind, 0);
+  assert.deepEqual([...trackStorage.keys()], [1n, 2n, 3n]);
+  assert.deepEqual(module.allocations, baseline);
+  existing.dispose();
+  player.dispose();
+});
+
 test("JavaScript MediaError categories match the C++ category table", () => {
   const categories = new Map([
     ["network", 2], ["ads", 2], ["manifest", 4], ["demux", 3],
