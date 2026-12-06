@@ -296,6 +296,14 @@ std::optional<std::int64_t> CmcdDuration(penumbra::TimeDelta duration) {
   return millis;
 }
 
+bool SameResolvedUrl(const std::string& first_base,
+                     const std::string& second_base,
+                     const std::string& reference) {
+  const auto first = ResolveUrl(first_base, reference);
+  const auto second = ResolveUrl(second_base, reference);
+  return first.ok() && second.ok() && *first == *second;
+}
+
 absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                      StreamKind kind, const Item& item,
                      std::optional<std::int64_t> bandwidth, bool dynamic) {
@@ -665,9 +673,8 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
   }
   Stream& stream = StreamOf(kind);
   if (stream.selected && stream.selection.track->id == selection.track->id) {
-    stream.selection.base_url = std::move(selection.base_url);
     return UpdateTrack(kind, std::move(selection.track), selection.dynamic,
-                       stream.selection.base_url);
+                       std::move(selection.base_url));
   }
   if (!stream.selected) {
     stream.selected = true;
@@ -709,6 +716,13 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
       track->id != stream.selection.track->id) {
     return absl::FailedPreconditionError("the track is not selected");
   }
+  const auto& location = track->segments.Location();
+  const bool base_changed =
+      base_url.has_value() && location.has_value() &&
+      (!SameResolvedUrl(stream.selection.base_url, *base_url, location->uri) ||
+       (location->init_section.has_value() &&
+        !SameResolvedUrl(stream.selection.base_url, *base_url,
+                         location->init_section->uri)));
   stream.selection.track = std::move(track);
   stream.selection.dynamic = dynamic;
   if (base_url.has_value()) {
@@ -716,7 +730,18 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
   }
   const manifest::SegmentIndexProvider& incoming =
       stream.selection.track->segments;
-  if (incoming.is_resolved()) {
+  const bool deferred_location_changed =
+      (incoming.Location().has_value() ||
+       stream.provider.Location().has_value()) &&
+      (incoming.Location() != stream.provider.Location() || base_changed);
+  if (deferred_location_changed) {
+    CancelAll(stream);
+    stream.generation = ++generation_;
+    stream.frontier = stream.delivered_until;
+    stream.last_init_key.reset();
+    stream.combined_init.reset();
+    stream.waiting = false;
+  } else if (incoming.is_resolved()) {
     for (auto it = stream.queue.begin(); it != stream.queue.end();) {
       if (it->kind == ItemKind::kIndex) {
         CancelItem(*it);
@@ -725,9 +750,9 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
         ++it;
       }
     }
-    stream.provider = incoming;
-  } else if (!stream.provider.is_resolved() ||
-             incoming.Location() != stream.provider.Location()) {
+  }
+  if (incoming.is_resolved() || !stream.provider.is_resolved() ||
+      deferred_location_changed) {
     stream.provider = incoming;
   }
   stream.end_reported = false;

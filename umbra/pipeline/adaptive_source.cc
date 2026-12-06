@@ -59,6 +59,7 @@
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
+#include "umbra/source/url.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -266,6 +267,24 @@ bool SameSwitchingSet(const manifest::Presentation& presentation,
     }
   }
   return false;
+}
+
+std::string TrackBaseUrl(const manifest::Track& track,
+                         const std::string& manifest_url) {
+  const auto* dash =
+      std::get_if<manifest::DashTrackExtension>(&track.extension);
+  if (dash != nullptr && !dash->base_urls.empty() &&
+      !dash->base_urls.front().empty()) {
+    return dash->base_urls.front();
+  }
+  return manifest_url;
+}
+
+bool SameIndexUrl(const std::string& first_base, const std::string& second_base,
+                  const manifest::IndexLocation& location) {
+  const auto first = source::ResolveReference(first_base, location.uri);
+  const auto second = source::ResolveReference(second_base, location.uri);
+  return first.ok() && second.ok() && first->ToString() == second->ToString();
 }
 
 class FixedLoadPolicy final : public fetch::LoadPolicy {
@@ -1077,10 +1096,15 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (updated == nullptr) {
       return absl::OkStatus();
     }
+    const auto& current =
+        kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    if (!CachedIndexMatches(kind, current, *updated, update.manifest_url)) {
+      resolved_indexes_.at(static_cast<size_t>(kind)).reset();
+    }
     absl::Status status = fetcher_->UpdateTrack(
         kind, updated,
         update.presentation->type == manifest::PresentationType::kDynamic,
-        update.manifest_url);
+        TrackBaseUrl(*updated, update.manifest_url));
     if (closed_) {
       return absl::CancelledError("adaptive source closed during update");
     }
@@ -1464,8 +1488,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           audio.reset();
         }
       }
-      decode = SegmentStart(video, position, snap,
-                            SegmentStart(audio, position, snap, position));
+      decode = SegmentStart(fetch::StreamKind::kVideo, video, position, snap,
+                            SegmentStart(fetch::StreamKind::kAudio, audio,
+                                         position, snap, position));
     }
     return {.presentation_time = position, .decode_time = decode};
   }
@@ -1802,9 +1827,25 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void OnIndexResolved(
       fetch::StreamKind kind, const manifest::TrackId& track,
       const manifest::SegmentIndexProvider& provider) override {
-    static_cast<void>(kind);
-    static_cast<void>(track);
-    static_cast<void>(provider);
+    if (closed_ ||
+        config_.presentation->protocol != manifest::Protocol::kDash ||
+        !provider.is_resolved() || !provider.Location().has_value()) {
+      return;
+    }
+    const auto& selected =
+        kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    if (selected == nullptr || selected->id != track ||
+        selected->segments.Location() != provider.Location()) {
+      return;
+    }
+    const auto period = OwningPeriodId(selected);
+    if (period.has_value()) {
+      resolved_indexes_.at(static_cast<size_t>(kind)) = ResolvedIndex{
+          .period = *period,
+          .track = track,
+          .provider = provider,
+          .base_url = TrackBaseUrl(*selected, config_.manifest_url)};
+    }
   }
 
   void OnDemuxStreams(fetch::StreamKind kind,
@@ -2114,17 +2155,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const auto fetcher = fetcher_;
     const auto recovery = recovery_;
     const auto recovery_target = recovery_target_;
+    if (!CachedIndexMatches(kind, track, *track, config_.manifest_url)) {
+      resolved_indexes_.at(static_cast<size_t>(kind)).reset();
+    }
     fetch::StreamSelection selection;
     selection.track = track;
-    selection.base_url = config_.manifest_url;
+    selection.base_url = TrackBaseUrl(*track, config_.manifest_url);
     selection.dynamic =
         config_.presentation->type == manifest::PresentationType::kDynamic;
-    if (const auto* dash =
-            std::get_if<manifest::DashTrackExtension>(&track->extension);
-        dash != nullptr && !dash->base_urls.empty() &&
-        !dash->base_urls.front().empty()) {
-      selection.base_url = dash->base_urls.front();
-    }
     return recovery == nullptr
                ? fetcher->SelectTrack(kind, std::move(selection),
                                       fetch::SwitchMode::kAfterInFlight)
@@ -2234,14 +2272,37 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
-  static penumbra::MediaTime SegmentStart(
+  bool CachedIndexMatches(
+      fetch::StreamKind kind,
+      const std::shared_ptr<const manifest::Track>& period_track,
+      const manifest::Track& track, const std::string& manifest_url) const {
+    const auto& resolved = resolved_indexes_.at(static_cast<size_t>(kind));
+    return resolved.has_value() && resolved->track == track.id &&
+           resolved->period == OwningPeriodId(period_track) &&
+           resolved->provider.Location() == track.segments.Location() &&
+           track.segments.Location().has_value() &&
+           SameIndexUrl(resolved->base_url, TrackBaseUrl(track, manifest_url),
+                        *track.segments.Location());
+  }
+
+  penumbra::MediaTime SegmentStart(
+      fetch::StreamKind kind,
       const std::shared_ptr<const manifest::Track>& track,
       penumbra::MediaTime target, FastSeekSnap snap,
-      penumbra::MediaTime fallback) {
-    if (track == nullptr || track->segments.Index() == nullptr) {
+      penumbra::MediaTime fallback) const {
+    if (track == nullptr) {
       return fallback;
     }
-    const manifest::SegmentIndex& index = *track->segments.Index();
+    const manifest::SegmentIndex* index_ptr = track->segments.Index();
+    const auto& resolved = resolved_indexes_.at(static_cast<size_t>(kind));
+    if (index_ptr == nullptr && resolved.has_value() &&
+        CachedIndexMatches(kind, track, *track, config_.manifest_url)) {
+      index_ptr = resolved->provider.Index();
+    }
+    if (index_ptr == nullptr) {
+      return fallback;
+    }
+    const manifest::SegmentIndex& index = *index_ptr;
     if (index.empty()) {
       return fallback;
     }
@@ -2489,6 +2550,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
+  struct ResolvedIndex {
+    manifest::PeriodId period;
+    manifest::TrackId track;
+    manifest::SegmentIndexProvider provider;
+    std::string base_url;
+  };
+
   AdaptiveSourceConfig config_;
   std::shared_ptr<FixedLoadPolicy> fixed_policy_;
   std::shared_ptr<fetch::LoadPolicy> policy_;
@@ -2510,6 +2578,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       demux_stream_info_;
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
+  std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
+      resolved_indexes_;
   std::shared_ptr<const manifest::Track> video_track_;
   std::shared_ptr<const manifest::Track> automatic_video_track_;
   std::shared_ptr<const manifest::Track> audio_track_;
