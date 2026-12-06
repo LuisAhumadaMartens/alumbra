@@ -231,9 +231,14 @@ TEST_F(SourceRouterTest, ResolvesDashRequestsAgainstRedirectedManifestUrl) {
         "<SegmentTemplate initialization='init.mp4' media='$Number$.m4s' "
         "duration='2'/></Representation></AdaptationSet></Period></MPD>";
     transport_ = std::make_shared<source::test::FakeHttpTransport>();
-    auto provider = source::HttpByteStreamProvider::Create(
-        {.transport = transport_, .runner = runner_, .redactor = redactor_},
-        {});
+    auto provider =
+        source::HttpByteStreamProvider::Create({.transport = transport_,
+                                                .runner = runner_,
+                                                .redactor = redactor_,
+                                                .credentials = nullptr,
+                                                .observer = nullptr,
+                                                .clock = nullptr},
+                                               {});
     ASSERT_TRUE(provider.ok()) << provider.status();
     auto registry = std::make_shared<source::SchemeRegistry>();
     ASSERT_TRUE(registry->RegisterByteStream(*provider).ok());

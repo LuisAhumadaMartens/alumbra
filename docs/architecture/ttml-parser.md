@@ -6,10 +6,11 @@ tree is limited to 100,000 nodes, and it emits at most 10,000 cues. Callers
 can lower or raise those limits through `TtmlParserOptions`; `text.ttml.max_document_bytes` is the configured
 document-size setting.
 
-DTD declarations and entity declarations are rejected during XML parsing. Only XML's five predefined entities
-are decoded. External resources are never opened, and general entity expansion is unavailable. Invalid markup,
-unsupported entities, invalid timing expressions and limit violations return an `absl::Status` carrying the
-structured media-corrupt error detail.
+DTD declarations and entity declarations are rejected during XML parsing. XML's five predefined entities and
+decimal and hexadecimal numeric character references are decoded in text and attributes. Numeric references must
+name an XML 1.0 character and are encoded as UTF-8; they are not recursively expanded. External resources are
+never opened, and general entity expansion is unavailable. Invalid markup, unsupported entities, invalid timing
+expressions and limit violations return an `absl::Status` carrying the structured media-corrupt error detail.
 
 The parser resolves inherited begin times and end bounds, explicit `end` and `dur` values, clock and offset times,
 frame-rate multipliers, tick rates and `timeBase="media"`. A sample caller supplies its media-time offset through

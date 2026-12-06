@@ -226,6 +226,24 @@ TEST(HlsParserTest, MapsAppleHdrVideoRangeToH273TransferCodePoints) {
   EXPECT_EQ(hlg.color.transfer, 18);
 }
 
+TEST(HlsParserTest, RejectsDolbyVisionWithoutItsDeclaredBaseCodec) {
+  for (const std::string_view codecs :
+       {"avc1.640028", "mp4a.40.2", "dvh1.08.04", ""}) {
+    const std::string input =
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"" +
+        std::string(codecs) +
+        "\",VIDEO-RANGE=PQ,SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p\"\n"
+        "video.m3u8\n";
+    EXPECT_FALSE(ParseHlsPlaylist(input).ok()) << codecs;
+  }
+  constexpr std::string_view multiple =
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"hvc1.2.4.L153.B0\",VIDEO-RANGE=PQ,"
+      "SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p,dav1.10.04/db1p\"\n"
+      "video.m3u8\n";
+  EXPECT_FALSE(ParseHlsPlaylist(multiple).ok());
+}
+
 TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
   constexpr std::string_view input =
       "#EXTM3U\n"
@@ -642,6 +660,81 @@ TEST(HlsParserTest, ReanchorsDateRangesAndMergesUpdatesById) {
       strict_options);
   ASSERT_TRUE(strict_conflict.ok()) << strict_conflict.status();
   EXPECT_FALSE(RefreshPresentation(*base, *strict_conflict).ok());
+}
+
+TEST(HlsParserTest, MergesRepeatedDateRangeTagsWithinAPlaylist) {
+  constexpr std::string_view playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:01.250Z\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n"
+      "#EXT-X-DATERANGE:ID=ad,END-DATE=\"2024-01-01T00:00:03.250Z\","
+      "DURATION=2\n"
+      "#EXTINF:4,\nb.ts\n";
+  const auto parsed = ParseHlsPlaylist(playlist);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->date_ranges.size(), 1U);
+  EXPECT_EQ(parsed->hls->date_ranges[0].attributes.at("END-DATE"),
+            "2024-01-01T00:00:03.250Z");
+  ASSERT_EQ(parsed->ad_breaks.size(), 1U);
+  EXPECT_EQ(parsed->ad_breaks[0].start,
+            penumbra::MediaTime::FromMicroseconds(1'250'000));
+  EXPECT_EQ(parsed->ad_breaks[0].duration, penumbra::TimeDelta::FromSeconds(2));
+  HlsParserOptions strict_options;
+  strict_options.strict = true;
+  const auto strict = ParseHlsPlaylist(playlist, strict_options);
+  ASSERT_TRUE(strict.ok()) << strict.status();
+  EXPECT_EQ(strict->hls->date_ranges.size(), 1U);
+  EXPECT_EQ(strict->ad_breaks.size(), 1U);
+}
+
+TEST(HlsParserTest, RepeatedDateRangeConflictFollowsStrictMode) {
+  constexpr std::string_view playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",X-VALUE=one\n"
+      "#EXT-X-DATERANGE:ID=marker,X-VALUE=two\n"
+      "#EXTINF:4,\na.ts\n";
+  std::vector<std::string> warnings;
+  HlsParserOptions options;
+  options.warning_sink = [&warnings](std::string_view warning) {
+    warnings.emplace_back(warning);
+  };
+  const auto parsed = ParseHlsPlaylist(playlist, options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->hls->date_ranges.size(), 1U);
+  EXPECT_EQ(parsed->hls->date_ranges[0].attributes.at("X-VALUE"), "two");
+  ASSERT_EQ(warnings.size(), 1U);
+  EXPECT_NE(warnings[0].find("X-VALUE"), std::string::npos);
+  options.strict = true;
+  EXPECT_FALSE(ParseHlsPlaylist(playlist, options).ok());
+}
+
+TEST(HlsParserTest, RepeatedInterstitialRetainsItsOriginalFallbackStart) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\na.ts\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls.interstitial\"\n"
+      "#EXTINF:4,\nb.ts\n"
+      "#EXT-X-DATERANGE:ID=ad,DURATION=2\n"
+      "#EXTINF:4,\nc.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->ad_breaks.size(), 1U);
+  EXPECT_EQ(parsed->ad_breaks[0].start, penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(parsed->ad_breaks[0].duration, penumbra::TimeDelta::FromSeconds(2));
+}
+
+TEST(HlsParserTest, ConflictingDateRangeClassRemovesInterstitial) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls.interstitial\"\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"example\"\n"
+      "#EXTINF:4,\na.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->hls->date_ranges.size(), 1U);
+  EXPECT_EQ(parsed->hls->date_ranges[0].attributes.at("CLASS"), "example");
+  EXPECT_TRUE(parsed->ad_breaks.empty());
 }
 
 TEST(HlsParserTest, MapsInterstitialDatesUsingTheLatestApplicableAnchor) {
