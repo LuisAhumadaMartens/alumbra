@@ -116,7 +116,7 @@ store.Reset(Layer::kUser, kNetworkRetryMaxAttempts);
 - **Snapshots.** `TakeSnapshot()` returns an immutable copy of every effective value. A player takes one at creation
   and reads `restart` keys from it (and `next_load` keys when a source loads), so later writes do not change a running
   player.
-- **Explicit user values.** `Store::IsExplicit(key)` and `Snapshot::IsExplicit(key)` report whether the user layer
+- **Explicit user values.** `Store::IsExplicitlySet(key)` and `Snapshot::IsExplicitlySet(key)` report whether the user layer
   currently supplies the key, even when its value equals the compiled default. Locks suppress this state. Live
   `ObserveWithExplicit` subscribers are notified when explicitness changes, including a same-value set or reset, so
   a consumer can re-resolve field-by-field preferences. Ordinary observers retain effective-value-only behaviour.
@@ -132,10 +132,11 @@ auto subscription = store.Observe<ObservabilityLogLevel>(
     [](const ObservabilityLogLevel& level) { /* on `runner` */ });
 ```
 
-Only `live` keys can be observed; others return `FailedPrecondition` (read them through a snapshot). A notification is
+Only `live` keys can be observed; others return `FailedPrecondition` (read them through a snapshot). An ordinary notification is
 posted to the subscriber's `SequencedTaskRunner` whenever the **effective** value changes and never otherwise: a write
 that is shadowed by a higher layer, repeats the current value or is rejected posts nothing, and one `Reset(layer)`
-posts one notification per key that actually changed. Delivery is asynchronous (ADR-0015, and the `live` proposal in the
+posts one notification per key that actually changed. `ObserveWithExplicit` also delivers when the explicit user
+state changes, with both the effective value and explicit state captured at the change. Delivery is asynchronous (ADR-0015, and the `live` proposal in the
 [implementation contract](adr-0017-0019-implementation-contract.md#live-apply-mode-proposal-for-54-and-160)); a callback
 never runs inside the call that changed the value, and tests drive it with `TestTaskEnvironment::RunUntilIdle()`.
 Notifications are posted while the store lock is held so that a subscriber sees values in the order they took effect;
