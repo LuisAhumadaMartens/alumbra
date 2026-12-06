@@ -329,9 +329,15 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
 ParseResult ParseArguments(const std::vector<std::string>& args) {
   ParseResult result;
   bool has_source = false;
+  bool options_ended = false;
   for (std::size_t index = 0; index < args.size(); ++index) {
     const std::string& argument = args[index];
-    const OptionKind kind = Classify(argument);
+    if (!options_ended && argument == "--") {
+      options_ended = true;
+      continue;
+    }
+    const OptionKind kind =
+        options_ended ? OptionKind::kSource : Classify(argument);
     if (kind == OptionKind::kUnknown) {
       result.error = "unknown option: " + argument;
       break;
@@ -375,7 +381,8 @@ std::string HelpText() {
          "  --trace <categories>  Enable trace categories\n"
          "  --stats               Print playback statistics\n"
          "  --version             Print version\n"
-         "  --help                Print this help\n";
+         "  --help                Print this help\n"
+         "  --                    End options before the source\n";
 }
 
 std::string VersionText() { return "lux-cli 0.0.0\n"; }
