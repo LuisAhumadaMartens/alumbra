@@ -860,6 +860,38 @@ TEST(HlsParserTest, LeavesProgramDateTimeAbsentWithoutAnAnchor) {
       ProgramDateTimeAt(*parsed, penumbra::MediaTime::FromMicroseconds(0)));
 }
 
+TEST(HlsParserTest, ProgramDateTimeFollowsRoundedPresentationTimeline) {
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.000Z\n";
+  for (int i = 0; i < 3000; ++i) {
+    playlist += "#EXTINF:1.0000005,\na.ts\n";
+  }
+  playlist +=
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:1.0000005,\nb.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T01:00:00.000Z\n"
+      "#EXTINF:1.0000005,\nc.ts\n"
+      "#EXTINF:1.0000005,\nd.ts\n#EXT-X-ENDLIST\n";
+  const auto parsed = ParseHlsPlaylist(playlist);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->periods.size(), 2U);
+  const auto& second_period = *parsed->periods[1];
+  const SegmentIndex* index =
+      second_period.switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 3U);
+  const auto first = index->At(0).start;
+  const auto anchor = index->At(1).start;
+  const auto after_anchor = index->At(2).start;
+  EXPECT_EQ(ProgramDateTimeAt(*parsed, first),
+            absl::FromUnixMillis(1'704'067'200'000) +
+                absl::Microseconds(first.InMicroseconds()));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed, after_anchor),
+            absl::FromUnixMillis(1'704'070'800'000) +
+                absl::Microseconds((after_anchor - anchor).InMicroseconds()));
+}
+
 TEST(HlsParserTest, RefreshFillsMissingProgramDateTimesFromLaterAnchor) {
   const auto initial = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
