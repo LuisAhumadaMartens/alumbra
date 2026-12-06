@@ -51,7 +51,6 @@ this suite.
 | Issue | WPT case | Behaviour |
 |-------|----------|-----------|
 | [#409](https://github.com/LuisAhumadaMartens/lux/issues/409) | `load-removes-queued-error-event.html` | `load()` from a listener cannot remove events already drained for delivery. |
-| [#411](https://github.com/LuisAhumadaMartens/lux/issues/411) | `loop-from-ended.tentative.html` | `ended` stays true after `loop` is set. |
 
 ## Event traces
 

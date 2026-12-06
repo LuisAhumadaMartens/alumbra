@@ -65,6 +65,12 @@ state maps onto `networkState`, `readyState` and `paused`.
 The derivation order is: error, empty, no metadata, seeking, not yet prerolled, ended, below `HAVE_FUTURE_DATA`,
 playing, then ready or paused. `ready` applies only when the previous state was `prerolling` or `ready`.
 
+The `ended` attribute is not the same as the `ended` state. As in HTML, the attribute is true only while playback has
+ended and `loop` is off. Setting `loop` on an element that has ended makes the attribute false at once, without an
+event and without leaving the `ended` state: the position stays at the end, `paused` stays true and the next `play()`
+still seeks to the start. Clearing `loop` again while the element is still at the end makes the attribute true again.
+The state carried by an event holds the attribute as it was when the event was queued.
+
 ## Transition table
 
 Any state except `idle` can move to `idle`: `Load()` resets the element first, as the HTML load algorithm does.

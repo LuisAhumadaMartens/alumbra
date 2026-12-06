@@ -763,6 +763,29 @@ TEST_F(PlayerTest, EndedIsTrueAfterPlaybackReachesTheEnd) {
   EXPECT_TRUE(player_->paused());
 }
 
+TEST_F(PlayerTest, EndedFollowsLoopAfterPlaybackReachesTheEnd) {
+  Create();
+  SetSrc("https://example.test/a.mp4", 600);
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Grant(test::kVideoTrack);
+  Grant(test::kAudioTrack);
+  ASSERT_TRUE(player_->ended());
+  double time = 0.0;
+  Do([&] {
+    player_->set_loop(true);
+    time = player_->current_time();
+  });
+  EXPECT_FALSE(player_->ended());
+  EXPECT_TRUE(player_->paused());
+  EXPECT_EQ(time, player_->duration());
+  Do([this] { player_->set_loop(false); });
+  EXPECT_TRUE(player_->ended());
+  EXPECT_TRUE(player_->paused());
+}
+
 TEST_F(PlayerTest, ErrorCarriesCodeMessageAndDetail) {
   Create();
   SetSrc("https://example.test/a.mp4");

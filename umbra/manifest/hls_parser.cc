@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -1052,31 +1053,39 @@ class HlsParser {
     if (ad_break_start_dates_.empty() || index.empty()) {
       return;
     }
-    std::optional<Segment> anchor;
+    std::vector<std::pair<absl::Time, penumbra::MediaTime>> anchors;
     for (std::size_t position = 0; position < index.size(); ++position) {
-      Segment candidate = index.At(position);
-      if (candidate.program_date_time.has_value()) {
-        anchor = std::move(candidate);
-        break;
+      const Segment segment = index.At(position);
+      if (!segment.program_date_time) {
+        continue;
+      }
+      if (anchors.empty() ||
+          *segment.program_date_time - anchors.back().first !=
+              absl::Microseconds(
+                  (segment.start - anchors.back().second).InMicroseconds())) {
+        anchors.emplace_back(*segment.program_date_time, segment.start);
       }
     }
-    if (!anchor) {
+    if (anchors.empty()) {
       return;
     }
-    const auto anchor_program_date_time = anchor->program_date_time;
-    if (!anchor_program_date_time) {
-      return;
-    }
+    std::ranges::stable_sort(anchors, {},
+                             [](const auto& anchor) { return anchor.first; });
     for (const auto& [id, start_date] : ad_break_start_dates_) {
       const auto found = std::ranges::find_if(
           ad_breaks_, [&id](const AdBreak& value) { return value.id == id; });
       if (found == ad_breaks_.end()) {
         continue;
       }
+      const auto upper = std::ranges::upper_bound(
+          anchors, start_date, {},
+          [](const auto& anchor) { return anchor.first; });
+      const auto& anchor =
+          upper == anchors.begin() ? anchors.front() : *std::prev(upper);
       const std::int64_t offset_us =
-          absl::ToInt64Microseconds(start_date - *anchor_program_date_time);
+          absl::ToInt64Microseconds(start_date - anchor.first);
       found->start =
-          anchor->start + penumbra::TimeDelta::FromMicroseconds(offset_us);
+          anchor.second + penumbra::TimeDelta::FromMicroseconds(offset_us);
     }
   }
 
