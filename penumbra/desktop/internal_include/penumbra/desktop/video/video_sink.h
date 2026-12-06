@@ -2,6 +2,7 @@
 #define PENUMBRA_DESKTOP_VIDEO_VIDEO_SINK_H_
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -22,7 +23,9 @@ struct VideoPlaybackQuality {
 
 class DesktopVideoSink final : public VideoSink {
  public:
-  explicit DesktopVideoSink(std::shared_ptr<Presenter> presenter);
+  explicit DesktopVideoSink(std::shared_ptr<Presenter> presenter,
+                            std::function<void()> on_release = {});
+  ~DesktopVideoSink() override;
 
   absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override;
   absl::Status SetBounds(OutputBounds bounds) override;
@@ -34,6 +37,7 @@ class DesktopVideoSink final : public VideoSink {
 
  private:
   std::shared_ptr<Presenter> presenter_;
+  std::function<void()> on_release_;
   std::shared_ptr<VideoFrameSource> frames_;
   std::optional<PixelRect> bounds_;
   Rational sample_aspect_ratio_ = Rational::Of(1, 1);

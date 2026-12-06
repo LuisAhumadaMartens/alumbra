@@ -535,6 +535,13 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
 class DesktopPort final : public Port,
                           public ReferenceAudioConverterProvider,
                           public DesktopWindowControl {
+  struct WindowBinding {
+    SDL_Window* window = nullptr;
+    std::shared_ptr<void> lifetime;
+    std::function<void(GpuPresenter*)> on_presenter;
+    GpuPresenter* presenter = nullptr;
+  };
+
  public:
   static absl::StatusOr<std::unique_ptr<DesktopPort>> Create(
       DesktopPortOptions options) {
@@ -559,10 +566,20 @@ class DesktopPort final : public Port,
     control_runner_ = std::move(control);
   }
 
-  void AttachWindow(SDL_Window* window,
-                    std::function<void(GpuPresenter&)> on_presenter) override {
-    window_ = window;
-    on_presenter_ = std::move(on_presenter);
+  bool AttachWindow(SDL_Window* window, std::shared_ptr<void> lifetime,
+                    std::function<void(GpuPresenter*)> on_presenter) override {
+    if (window == nullptr || lifetime == nullptr || binding_ != nullptr) {
+      return false;
+    }
+    binding_ = std::make_shared<WindowBinding>(
+        WindowBinding{window, std::move(lifetime), std::move(on_presenter)});
+    return true;
+  }
+
+  void DetachWindow(SDL_Window* window) override {
+    if (binding_ != nullptr && binding_->window == window) {
+      binding_.reset();
+    }
   }
 
   absl::Status SetControlTaskRunner(
@@ -665,12 +682,16 @@ class DesktopPort final : public Port,
       }
       return std::unique_ptr<VideoSink>(std::make_unique<HeadlessVideoSink>());
     }
-    if (window_ == nullptr && !options_.headless) {
+    if (binding_ == nullptr) {
       return absl::FailedPreconditionError(
           "a desktop window must be attached before loading video");
     }
+    if (binding_->presenter != nullptr) {
+      return absl::FailedPreconditionError(
+          "the desktop window already has a video sink");
+    }
     const GpuPresenterOptions presenter_options{
-        .window = window_,
+        .window = binding_->window,
         .offscreen_logical_size = {.width = 640, .height = 360},
         .offscreen_pixel_density = 1.0F,
         .scaling_filter = ScalingFilter::kLinear,
@@ -681,12 +702,24 @@ class DesktopPort final : public Port,
     if (!presenter.ok()) {
       return presenter.status();
     }
-    if (on_presenter_) {
-      on_presenter_(**presenter);
+    (*presenter)->SetWindowLifetime(binding_->lifetime);
+    GpuPresenter* const presenter_ptr = presenter->get();
+    binding_->presenter = presenter_ptr;
+    if (binding_->on_presenter) {
+      binding_->on_presenter(presenter_ptr);
     }
     std::shared_ptr<Presenter> shared_presenter(std::move(*presenter));
-    return std::unique_ptr<VideoSink>(
-        std::make_unique<DesktopVideoSink>(std::move(shared_presenter)));
+    return std::unique_ptr<VideoSink>(std::make_unique<DesktopVideoSink>(
+        std::move(shared_presenter),
+        [binding = std::weak_ptr<WindowBinding>(binding_), presenter_ptr] {
+          if (auto current = binding.lock();
+              current != nullptr && current->presenter == presenter_ptr) {
+            current->presenter = nullptr;
+            if (current->on_presenter) {
+              current->on_presenter(nullptr);
+            }
+          }
+        }));
   }
 
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
@@ -934,8 +967,7 @@ class DesktopPort final : public Port,
                      .av1_operating_point = options_.av1_operating_point}) {}
 
   DesktopPortOptions options_;
-  SDL_Window* window_ = nullptr;
-  std::function<void(GpuPresenter&)> on_presenter_;
+  std::shared_ptr<WindowBinding> binding_;
   std::shared_ptr<CurlHttpTransport> transport_;
   std::shared_ptr<StderrLogSink> log_sink_;
   std::shared_ptr<FileByteStreamProvider> file_provider_;

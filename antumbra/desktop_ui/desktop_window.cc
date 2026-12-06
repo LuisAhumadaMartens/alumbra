@@ -41,6 +41,11 @@ void DispatchUi(umbra::ui::UiMachine& machine, umbra::ui::EngineEvent event) {
   static_cast<void>(machine.Dispatch(umbra::ui::Input{std::move(event)}));
 }
 
+struct WindowLifetime {
+  std::unique_ptr<penumbra::desktop::SdlVideoSession> session;
+  std::unique_ptr<penumbra::desktop::SdlWindow> window;
+};
+
 }
 
 class DesktopWindow::Impl {
@@ -49,15 +54,33 @@ class DesktopWindow::Impl {
        std::unique_ptr<penumbra::desktop::SdlVideoSession> session,
        std::unique_ptr<penumbra::desktop::SdlWindow> window)
       : player_(player),
-        session_(std::move(session)),
-        window_(std::move(window)),
+        window_(std::make_shared<WindowLifetime>(
+            WindowLifetime{std::move(session), std::move(window)})),
         machine_(umbra::base::GetDefaultTickClock(), {}) {}
 
-  void Attach(penumbra::desktop::DesktopWindowControl& control) {
-    control.AttachWindow(window_->get(), [this](auto& presenter) {
-      presenter_ = &presenter;
-      InitialiseUi();
-    });
+  ~Impl() {
+    if (control_ != nullptr) {
+      control_->DetachWindow(window_->window->get());
+    }
+    ui_.reset();
+    presenter_ = nullptr;
+  }
+
+  bool Attach(std::shared_ptr<penumbra::Port> port,
+              penumbra::desktop::DesktopWindowControl& control) {
+    if (!control.AttachWindow(window_->window->get(), window_,
+                              [this](auto* presenter) {
+                                ui_.reset();
+                                presenter_ = presenter;
+                                if (presenter_ != nullptr) {
+                                  InitialiseUi();
+                                }
+                              })) {
+      return false;
+    }
+    port_ = std::move(port);
+    control_ = &control;
+    return true;
   }
 
   bool PumpEvents() {
@@ -96,7 +119,7 @@ class DesktopWindow::Impl {
     DispatchUi(machine_, umbra::ui::LoadStarted{});
     UpdateState();
     DesktopUiOptions options;
-    options.window = window_->get();
+    options.window = window_->window->get();
     absl::StatusOr<std::unique_ptr<DesktopUi>> created =
         DesktopUi::Create(*presenter_, machine_, options);
     if (!created.ok()) {
@@ -151,6 +174,9 @@ class DesktopWindow::Impl {
   }
 
   void AddListeners() {
+    if (!subscriptions_.empty()) {
+      return;
+    }
     subscriptions_.push_back(
         player_.AddEventListener<umbra::player::CanPlayEvent>(
             [this](const auto&) {
@@ -203,8 +229,9 @@ class DesktopWindow::Impl {
   }
 
   umbra::player::Player& player_;
-  std::unique_ptr<penumbra::desktop::SdlVideoSession> session_;
-  std::unique_ptr<penumbra::desktop::SdlWindow> window_;
+  std::shared_ptr<WindowLifetime> window_;
+  std::shared_ptr<penumbra::Port> port_;
+  penumbra::desktop::DesktopWindowControl* control_ = nullptr;
   penumbra::desktop::GpuPresenter* presenter_ = nullptr;
   umbra::ui::UiMachine machine_;
   std::unique_ptr<DesktopUi> ui_;
@@ -237,10 +264,9 @@ std::unique_ptr<DesktopWindow> DesktopWindow::Create(
   auto* control = port == nullptr
                       ? nullptr
                       : penumbra::desktop::GetDesktopWindowControl(*port);
-  if (control == nullptr) {
+  if (control == nullptr || !impl->Attach(port, *control)) {
     return nullptr;
   }
-  impl->Attach(*control);
   return std::unique_ptr<DesktopWindow>(new DesktopWindow(std::move(impl)));
 }
 
