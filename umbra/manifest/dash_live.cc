@@ -434,6 +434,12 @@ absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
   }
   if (tracks.empty()) {
     available_end = penumbra::MediaTime::Zero();
+    for (const auto& period : presentation.periods) {
+      if (period != nullptr) {
+        available_end = period->start;
+        break;
+      }
+    }
     earliest = available_end;
   }
   penumbra::MediaTime start = earliest;
