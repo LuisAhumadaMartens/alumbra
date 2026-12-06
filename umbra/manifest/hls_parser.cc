@@ -31,6 +31,7 @@
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/manifest_error.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/manifest/validate.h"
@@ -1033,9 +1034,60 @@ class HlsParser {
     HlsDateRange range;
     range.id = *id;
     range.attributes = *parsed;
-    hls_.date_ranges.push_back(std::move(range));
+    const bool repeated = date_range_indexes_.contains(*id);
+    absl::Status status = StoreDateRange(range);
+    if (!status.ok()) {
+      return status;
+    }
+    return UpdateDateRangeAd(range, repeated);
+  }
+
+  absl::Status StoreDateRange(HlsDateRange& range) {
+    const auto existing = date_range_indexes_.find(range.id);
+    if (existing != date_range_indexes_.end()) {
+      const auto warning = [this](std::string_view message) {
+        LUX_LOG(kManifest, kWarning) << message;
+        if (options_.warning_sink) {
+          options_.warning_sink(message);
+        }
+      };
+      HlsDateRange& previous = hls_.date_ranges[existing->second];
+      absl::Status status =
+          MergeHlsDateRange(previous, range, options_.strict, warning);
+      if (!status.ok()) {
+        return status;
+      }
+      previous = range;
+    } else {
+      date_range_indexes_.emplace(range.id, hls_.date_ranges.size());
+      hls_.date_ranges.push_back(range);
+    }
     has_hls_metadata_ = true;
-    const auto klass = Get(*parsed, "CLASS");
+    return absl::OkStatus();
+  }
+
+  absl::Status UpdateAdStartDate(const HlsDateRange& range, bool repeated) {
+    const auto start_date = Get(range.attributes, "START-DATE");
+    if (!start_date) {
+      return absl::OkStatus();
+    }
+    absl::Time parsed_start;
+    const std::string_view format(static_cast<const char*>(absl::RFC3339_full));
+    if (!absl::ParseTime(format, *start_date, &parsed_start, nullptr)) {
+      return Failure(line_number_, "EXT-X-DATERANGE", "invalid START-DATE");
+    }
+    if (repeated) {
+      std::erase_if(ad_break_start_dates_, [&range](const auto& entry) {
+        return entry.first == range.id;
+      });
+    }
+    ad_break_start_dates_.emplace_back(range.id, parsed_start);
+    return absl::OkStatus();
+  }
+
+  absl::Status UpdateDateRangeAd(const HlsDateRange& range, bool repeated) {
+    const std::string& id = range.id;
+    const auto klass = Get(range.attributes, "CLASS");
     if (!klass) {
       if (options_.strict) {
         return Failure(line_number_, "EXT-X-DATERANGE", "missing CLASS");
@@ -1043,22 +1095,31 @@ class HlsParser {
       return absl::OkStatus();
     }
     if (!klass->starts_with("com.apple.hls.interstitial")) {
+      if (repeated) {
+        std::erase_if(ad_breaks_,
+                      [&id](const AdBreak& value) { return value.id == id; });
+        std::erase_if(ad_break_start_dates_,
+                      [&id](const auto& entry) { return entry.first == id; });
+      }
       return absl::OkStatus();
     }
     AdBreak ad;
-    ad.id = *id;
+    ad.id = id;
     ad.start = penumbra::MediaTime::FromMicroseconds(
         MicrosecondsFromSeconds(cursor_seconds_));
-    const auto duration = Get(*parsed, "DURATION");
-    const auto start_date = Get(*parsed, "START-DATE");
-    if (start_date) {
-      absl::Time parsed_start;
-      const std::string_view format(
-          static_cast<const char*>(absl::RFC3339_full));
-      if (!absl::ParseTime(format, *start_date, &parsed_start, nullptr)) {
-        return Failure(line_number_, "EXT-X-DATERANGE", "invalid START-DATE");
-      }
-      ad_break_start_dates_.emplace_back(*id, parsed_start);
+    const auto previous_ad =
+        !repeated
+            ? ad_breaks_.end()
+            : std::ranges::find_if(ad_breaks_, [&id](const AdBreak& value) {
+                return value.id == id;
+              });
+    if (previous_ad != ad_breaks_.end()) {
+      ad.start = previous_ad->start;
+    }
+    const auto duration = Get(range.attributes, "DURATION");
+    absl::Status date_status = UpdateAdStartDate(range, repeated);
+    if (!date_status.ok()) {
+      return date_status;
     }
     if (duration) {
       const auto seconds = Decimal(*duration, false);
@@ -1068,7 +1129,7 @@ class HlsParser {
       ad.duration = penumbra::TimeDelta::FromMicroseconds(
           MicrosecondsFromSeconds(*seconds));
     }
-    const auto resume_offset = Get(*parsed, "X-RESUME-OFFSET");
+    const auto resume_offset = Get(range.attributes, "X-RESUME-OFFSET");
     if (resume_offset) {
       const auto seconds = Decimal(*resume_offset, false);
       const auto microseconds =
@@ -1079,7 +1140,7 @@ class HlsParser {
       }
       ad.resume_offset = penumbra::TimeDelta::FromMicroseconds(*microseconds);
     }
-    const auto playout_limit = Get(*parsed, "X-PLAYOUT-LIMIT");
+    const auto playout_limit = Get(range.attributes, "X-PLAYOUT-LIMIT");
     if (playout_limit) {
       const auto seconds = Decimal(*playout_limit, false);
       const auto microseconds =
@@ -1090,7 +1151,11 @@ class HlsParser {
       }
       ad.playout_limit = penumbra::TimeDelta::FromMicroseconds(*microseconds);
     }
-    ad_breaks_.push_back(std::move(ad));
+    if (previous_ad == ad_breaks_.end()) {
+      ad_breaks_.push_back(std::move(ad));
+    } else {
+      *previous_ad = std::move(ad);
+    }
     return absl::OkStatus();
   }
 
@@ -1992,6 +2057,7 @@ class HlsParser {
   std::map<std::string, std::string, std::less<>> variables_;
   Presentation result_;
   HlsPresentationExtension hls_;
+  std::map<std::string, std::size_t, std::less<>> date_range_indexes_;
   LiveInfo live_;
   std::vector<PlaylistVariant> variants_;
   std::vector<PlaylistVariant> iframe_variants_;
