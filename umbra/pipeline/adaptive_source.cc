@@ -1038,6 +1038,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (seek_epoch_ != epoch) {
       return absl::AbortedError("presentation update superseded by seek");
     }
+    if (status.ok() && recovery_ != nullptr) {
+      recovery_->OnTrackUpdated(
+          kind, updated,
+          update.presentation->type == manifest::PresentationType::kDynamic);
+    }
     return status;
   }
 

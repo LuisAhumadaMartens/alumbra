@@ -176,6 +176,9 @@ class RecoveryLadder final
 
   absl::Status SelectTrack(StreamKind kind, const StreamSelection& selection,
                            SwitchMode mode);
+  void OnTrackUpdated(StreamKind kind,
+                      const std::shared_ptr<const manifest::Track>& track,
+                      bool dynamic);
   void ClearTrack(StreamKind kind);
   void OnSeek();
   bool OnPlaylistFailover(StreamKind kind);

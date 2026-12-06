@@ -88,6 +88,17 @@ TEST(CmcdTest, SerializesObjectAndFormatTokens) {
   }
 }
 
+TEST(CmcdTest, SerializesStreamTypeInBothModes) {
+  for (const auto& [type, token] : {std::pair{CmcdStreamType::kLive, "l"},
+                                    std::pair{CmcdStreamType::kVod, "v"}}) {
+    CmcdData data;
+    data.stream_type = type;
+    EXPECT_EQ(*SerializeCmcdHeaders(data),
+              (CmcdHeaders{{"CMCD-Session", std::string("st=") + token}}));
+    EXPECT_EQ(*SerializeCmcdQuery(data), std::string("CMCD=st%3D") + token);
+  }
+}
+
 TEST(CmcdTest, EscapesEveryPrintableCharacterInBothModes) {
   for (int c = 0x20; c <= 0x7e; ++c) {
     CmcdData data;
@@ -153,6 +164,9 @@ TEST(CmcdTest, RejectsInvalidEnums) {
   data.object_type.reset();
   data.streaming_format = static_cast<CmcdStreamingFormat>(-1);
   EXPECT_FALSE(SerializeCmcdQuery(data).ok());
+  data.streaming_format.reset();
+  data.stream_type = static_cast<CmcdStreamType>(-1);
+  EXPECT_FALSE(SerializeCmcdHeaders(data).ok());
 }
 
 TEST(CmcdTest, QueryInsertionAndRemovalPreserveOtherParameters) {
