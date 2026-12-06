@@ -41,11 +41,20 @@ PATTERNS = (
     re.compile(r'\b(?:moveTo|lineTo|quadTo|cubicTo|bezierCurveTo|quadraticCurveTo)\s*\(\s*' + SVG_NUMBER, re.IGNORECASE),
     *(
         re.compile(
-            r'\b(?:moveTo|lineTo)\s*\(\s*' + first + r'\s*=\s*' + SVG_NUMBER
-            + r'[fF]\s*,\s*' + second + r'\s*=\s*' + SVG_NUMBER
-            + r'[fF]\s*,?\s*\)'
+            r'\b(?:' + functions + r')\s*\(\s*'
+            + r'\s*,\s*'.join([SVG_NUMBER + r'[fF]?'] * count) + r'\s*,?\s*\)'
         )
-        for first, second in (('x', 'y'), ('y', 'x'))
+        for functions, count in (
+            ('relativeMoveTo|relativeLineTo|rMoveTo|rLineTo', 2),
+            ('quadraticTo|quadraticBezierTo|relativeQuadraticTo|relativeQuadraticBezierTo|rQuadTo', 4),
+            ('relativeCubicTo|rCubicTo', 6),
+        )
+    ),
+    re.compile(
+        r'\b(?:moveTo|lineTo|quadraticTo|quadraticBezierTo|cubicTo|relativeMoveTo|relativeLineTo|'
+        r'relativeQuadraticTo|relativeQuadraticBezierTo|relativeCubicTo)\s*\(\s*'
+        + r'(?:d?[xy][123]?\s*=\s*' + SVG_NUMBER + r'[fF]\s*,\s*)+'
+        + r'd?[xy][123]?\s*=\s*' + SVG_NUMBER + r'[fF]\s*,?\s*\)'
     ),
     re.compile(
         r'\b(?:move|addLine|addQuadCurve|addCurve)\s*\(\s*to\s*:\s*'
