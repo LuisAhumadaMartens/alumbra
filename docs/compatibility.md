@@ -37,11 +37,6 @@ Web builds need WASM SIMD. Threads are optional ([ADR-0037](adr/0037-wasm-thread
 ² Browsers expose no raw sockets; WebRTC/WHEP is evaluated in D-14.
 ³ Subject to App Store networking and licensing constraints (D-32).
 
-DASH manifest-relative `BaseURL` resolution currently applies to static presentations only.
-Dynamic MPDs and refreshes retain their existing relative URL identities, including across
-manifest redirects. Resolving live BaseURLs against changing manifest URLs and recovering
-through alternative BaseURLs remain follow-up work.
-
 ## Codecs
 
 | Codec | Desktop (FFmpeg/dav1d) | Web (MSE/WebCodecs) | Android (MediaCodec) | Apple (VideoToolbox/AudioToolbox) |

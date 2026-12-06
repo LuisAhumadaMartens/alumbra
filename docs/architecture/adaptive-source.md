@@ -19,8 +19,9 @@ buffer forward goal and audio/video byte limits; an embedder may supply a
 When a DASH manifest declares no base URL, relative segment references use the
 manifest URL, including when recovery is enabled. Static DASH manifests resolve
 relative base URLs against the manifest URL before constructing segment indexes.
-Live refresh identity and alternative-base recovery for these resolved URLs
-remain follow-up work.
+Dynamic manifests retain their existing relative URL identities across refreshes
+and redirects. Resolving their base URLs and alternative-base recovery remain
+follow-up work.
 Static presentations report their declared duration. Dynamic presentations
 report an infinite duration.
 
