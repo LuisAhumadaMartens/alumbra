@@ -124,6 +124,9 @@ struct ElementaryStreamScript {
   std::vector<StreamInfo> streams;
   std::vector<EncodedSample> samples;
   std::optional<absl::Status> failure;
+  bool samples_before_streams = false;
+  bool error_before_streams = false;
+  bool duplicate_error = false;
 };
 
 class FakeElementaryStreamProvider final : public ElementaryStreamProvider {
