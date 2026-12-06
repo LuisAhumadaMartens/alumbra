@@ -42,6 +42,7 @@ struct RedundantSource {
   std::string pathway_id;
   std::shared_ptr<const manifest::Track> track;
   std::string base_url;
+  bool cloned = false;
 };
 
 class RedundancyProvider {

@@ -110,6 +110,8 @@ live DASH refreshes carry `st=l`. A presentation update from dynamic to static
 changes the value on subsequent segment requests. DASH video and audio requests
 identify their object type; HLS video requests omit it because the selected
 variant can be multiplexed.
+Refreshing an HLS presentation while a steering clone is active can revert
+the fetcher to primary URLs; clone indexes are not refreshed yet.
 Initialisation requests use the initialisation object type. Key and index
 requests do not carry CMCD. Existing URL query arguments and fragments are
 preserved.

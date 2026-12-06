@@ -201,11 +201,12 @@ void RecoveryLadder::OnTrackUpdated(
   const auto previous = state.sources[state.current].track;
   state.dynamic = dynamic;
   state.requested.dynamic = dynamic;
-  if (state.requested.track == previous) {
+  if (!state.sources[state.current].cloned &&
+      state.requested.track == previous) {
     state.requested.track = track;
   }
   for (RedundantSource& source : state.sources) {
-    if (source.track == previous) {
+    if (!source.cloned && source.track == previous) {
       source.track = track;
     }
   }
