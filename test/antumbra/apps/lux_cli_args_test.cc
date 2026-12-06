@@ -49,15 +49,13 @@ TEST(ArgumentsTest, ParsesDecimalStartTimesIndependentlyOfLocale) {
   if (!locale) {
     GTEST_SKIP() << "German UTF-8 locale is unavailable";
   }
-  const locale_t previous = uselocale(locale.get());
+  const auto previous = uselocale(locale.get());
   ASSERT_NE(previous, nullptr);
-  char* end = nullptr;
-  static_cast<void>(std::strtod("1.25", &end));
+  const double native_decimal = std::strtod("1,25", nullptr);
   const ParseResult result = ParseArguments({"--start", "1.25e1", "movie.mkv"});
   const ParseResult comma = ParseArguments({"--start", "1,25", "movie.mkv"});
   EXPECT_NE(uselocale(previous), nullptr);
-  ASSERT_NE(end, nullptr);
-  EXPECT_EQ(*end, '.');
+  EXPECT_DOUBLE_EQ(native_decimal, 1.25);
   EXPECT_TRUE(result.error.empty());
   ASSERT_TRUE(result.options.start_seconds.has_value());
   EXPECT_DOUBLE_EQ(*result.options.start_seconds, 12.5);
