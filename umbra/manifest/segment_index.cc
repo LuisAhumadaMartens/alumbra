@@ -12,6 +12,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/time/time.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/rational.h"
 #include "umbra/manifest/ids.h"
@@ -73,6 +74,20 @@ bool SameIdentity(const Segment& a, const Segment& b) {
 
 std::size_t PositionOf(const SegmentIndex& index, std::int64_t sequence) {
   return static_cast<std::size_t>(sequence - index.FirstSequenceNumber());
+}
+
+void ExtendProgramDateTime(Segment& segment,
+                           const std::vector<Segment>& preceding) {
+  if (segment.program_date_time || preceding.empty()) {
+    return;
+  }
+  const Segment& prior = preceding.back();
+  if (prior.program_date_time &&
+      prior.discontinuity_sequence == segment.discontinuity_sequence) {
+    segment.program_date_time =
+        *prior.program_date_time +
+        absl::Microseconds((segment.start - prior.start).InMicroseconds());
+  }
 }
 
 template <typename T>
@@ -539,17 +554,19 @@ absl::StatusOr<std::shared_ptr<const SegmentIndex>> MergeSegmentIndexes(
   for (std::size_t i = 0; i < next->size(); ++i) {
     const std::int64_t sequence =
         next->FirstSequenceNumber() + static_cast<std::int64_t>(i);
+    Segment segment;
     if (sequence <= overlap_last) {
-      Segment segment =
+      segment =
           from_previous.Apply(previous->At(PositionOf(*previous, sequence)));
       segment.gap = next->At(i).gap;
       if (!segment.program_date_time) {
         segment.program_date_time = next->At(i).program_date_time;
       }
-      merged.segments.push_back(std::move(segment));
     } else {
-      merged.segments.push_back(from_next.Apply(next->At(i)));
+      segment = from_next.Apply(next->At(i));
+      ExtendProgramDateTime(segment, merged.segments);
     }
+    merged.segments.push_back(std::move(segment));
   }
   absl::StatusOr<std::shared_ptr<const ExplicitSegmentIndex>> created =
       ExplicitSegmentIndex::Create(std::move(merged));
