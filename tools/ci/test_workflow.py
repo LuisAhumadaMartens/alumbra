@@ -59,7 +59,7 @@ class WorkflowTest(unittest.TestCase):
         jobs = self.workflow["jobs"]
         gate = jobs["ci-ok"]
         self.assertEqual(gate["if"], "always()")
-        self.assertEqual(set(gate["needs"]), set(jobs) - {"ci-ok"})
+        self.assertEqual(set(gate["needs"]), set(jobs) - {"ci-ok", "deploy"})
         step = gate["steps"][-1]
         self.assertEqual(step["env"], {"CI_NEEDS": "${{ toJSON(needs) }}"})
         self.assertEqual(step["run"], "python3 tools/ci/require_ci_jobs.py")
@@ -193,6 +193,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("unittest discover -s tools/av_sync", commands)
         self.assertIn("--duration 3", commands)
         self.assertIn("tools/av_sync/verify_clip.py", commands)
+        self.assertIn(
+            '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
+            commands)
         self.assertIn("av_sync", jobs["ci-ok"]["needs"])
 
     def test_av_sync_full_matrix_is_schedule_and_dispatch_only(self):
@@ -206,6 +209,9 @@ class WorkflowTest(unittest.TestCase):
              for runner in ("ubuntu-26.04", "macos-26")
              for container in ("mp4", "ts", "webm")])
         commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn(
+            '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
+            commands)
         for fps in ("23.976", "25", "29.97", "50", "59.94"):
             self.assertIn(fps, commands)
         for sample_rate in ("44100", "48000"):
@@ -421,7 +427,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(windows["needs"], "changes")
         self.assertEqual(windows["runs-on"], "windows-2025-vs2026")
         self.assertEqual(windows["defaults"]["run"]["shell"], "bash")
-        self.assertEqual(windows["env"]["TRIPLET"], "x64-windows")
+        self.assertEqual(windows["env"]["TRIPLET"], "x64-windows-clang")
         llvm_major = (pathlib.Path(__file__).resolve().parent
                       / "llvm-major").read_text().strip()
         self.assertRegex(windows["env"]["LLVM_VERSION"],
@@ -460,7 +466,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(base["condition"]["rhs"], "Windows")
         self.assertEqual(base["cacheVariables"]["LUX_PORT"], "none")
         self.assertEqual(base["cacheVariables"]["VCPKG_TARGET_TRIPLET"],
-                         "x64-windows")
+                         "x64-windows-clang")
         self.assertNotIn("CMAKE_CXX_COMPILER", base["cacheVariables"])
         for name, build_type in (("windows-debug", "Debug"),
                                  ("windows-release", "Release")):
@@ -519,10 +525,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(jobs["site"]["uses"], "./.github/workflows/pages.yml")
         self.assertEqual(jobs["site"]["with"]["include-cpp-reference"],
                          "${{ " + jobs["cpp-reference"]["if"] + " }}")
-        self.assertEqual(jobs["site"]["permissions"], {
-            "contents": "read", "pages": "write", "id-token": "write"})
+        self.assertEqual(jobs["site"]["permissions"], {"contents": "read"})
         for name, job in jobs.items():
-            if name != "site":
+            if name != "deploy":
                 self.assertNotIn("pages", job.get("permissions", {}))
                 self.assertNotIn("id-token", job.get("permissions", {}))
 
@@ -539,34 +544,58 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("xargs -0 vale", commands)
 
 
+class AppleWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _, cls.workflow = load("apple.yml")
+
+    def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
+        paths = self.workflow["on"]["pull_request"]["paths"]
+        for path in ("CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
+                     "umbra/player/include/umbra/player/player.h",
+                     "umbra/player/include/umbra/player/events.h"):
+            self.assertIn(path, paths)
+
+    def test_main_pushes_can_save_cache_without_pull_request_writes(self):
+        self.assertEqual(self.workflow["on"]["push"]["branches"], ["main"])
+        self.assertEqual(self.workflow["on"]["push"]["paths"],
+                         self.workflow["on"]["pull_request"]["paths"])
+        steps = self.workflow["jobs"]["apple-xcframework"]["steps"]
+        save = next(step for step in steps
+                    if step.get("uses", "").startswith("actions/cache/save@"))
+        self.assertEqual(
+            save["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main' "
+            "&& steps.cache.outputs.cache-hit != 'true'")
+
+
 class PagesWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.text, cls.workflow = load("pages.yml")
 
-    def test_runs_only_when_called_scheduled_or_dispatched(self):
+    def test_runs_only_when_called_or_scheduled(self):
         self.assertCountEqual(self.workflow["on"],
-                              ["workflow_call", "workflow_dispatch", "schedule"])
+                              ["workflow_call", "schedule"])
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
 
     def test_only_the_deploy_job_can_write_pages(self):
         jobs = self.workflow["jobs"]
-        for name, job in jobs.items():
-            if name == "deploy":
-                self.assertEqual(job["permissions"],
-                                 {"pages": "write", "id-token": "write"})
-            else:
-                self.assertNotIn("permissions", job)
-        deploy = jobs["deploy"]
-        self.assertEqual(deploy["needs"], "site")
-        self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
-        self.assertIn("github.event_name == 'push'", deploy["if"])
-        self.assertNotIn("pull_request", deploy["if"])
-        self.assertEqual(deploy["environment"]["name"], "github-pages")
-        self.assertEqual(deploy["concurrency"],
-                         {"group": "pages", "cancel-in-progress": "false"})
-        self.assertTrue(deploy["steps"][0]["uses"].startswith(
-            "actions/deploy-pages@"))
+        for job in jobs.values():
+            self.assertNotIn("permissions", job)
+        for workflow in ("ci.yml", "pages-deploy.yml"):
+            deploy = load(workflow)[1]["jobs"]["deploy"]
+            self.assertEqual(deploy["permissions"],
+                             {"pages": "write", "id-token": "write"})
+            self.assertEqual(deploy["needs"], "site")
+            self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
+            self.assertEqual(deploy["environment"]["name"], "github-pages")
+            self.assertEqual(deploy["concurrency"],
+                             {"group": "pages", "cancel-in-progress": "false"})
+            self.assertEqual(len(deploy["steps"]), 1)
+            self.assertTrue(deploy["steps"][0]["uses"].startswith(
+                "actions/deploy-pages@"))
+        self.assertEqual(set(load("pages-deploy.yml")[1]["on"]), {"workflow_dispatch"})
 
     def test_site_build_fails_on_warnings_and_broken_internal_links(self):
         steps = self.workflow["jobs"]["site"]["steps"]
@@ -609,8 +638,10 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertEqual(job["needs"], "site")
         self.assertEqual(
             job["if"],
-            "github.event_name == 'schedule' || inputs.external-links")
-        self.assertNotIn("external-links", self.workflow["on"]["workflow_call"]["inputs"])
+            "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
+            "(github.event_name == 'schedule' || inputs.external-links)")
+        self.assertEqual(self.workflow["on"]["workflow_call"]["inputs"]
+                         ["external-links"]["default"], "false")
         run = job["steps"][-1]["run"]
         self.assertNotIn("--offline", run)
         self.assertIn("--exclude", run)
