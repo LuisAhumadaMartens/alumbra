@@ -20,8 +20,10 @@ class CaptureIntegrationTest(unittest.TestCase):
     def invoke(self, rate=None, analyser_result=0, phases=None):
         commands = []
 
-        def run(command):
+        def run(command, cwd=integration.ROOT):
             commands.append(command)
+            if len(commands) == 2:
+                self.assertEqual(cwd, pathlib.Path(command[-2]).parent)
             if len(commands) == 3 and rate is not None and analyser_result == 0:
                 report = pathlib.Path(command[command.index("--json") + 1])
                 report.write_text(json.dumps({
