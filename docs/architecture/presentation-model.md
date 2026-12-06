@@ -143,8 +143,9 @@ HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including 
 Renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
 characteristics share a switching set across groups. Audio tracks on each variant remain constrained by its
 `AUDIO` group. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
-adds new attributes to the prior record; conflicting values fail when strict HLS parsing is enabled and otherwise
-use the update value while reporting a manifest warning through the refresh warning sink. An interstitial
+adds new attributes to the prior record; repeated tags in one playlist are merged by the same rule. Conflicting
+values fail when strict HLS parsing is enabled and otherwise use the update value while reporting a warning through
+the parser or refresh warning sink. An interstitial
 `START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
 anchor if the date is earlier. Later anchors can change the mapping. Segments before the first programme-date-time
 tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;
