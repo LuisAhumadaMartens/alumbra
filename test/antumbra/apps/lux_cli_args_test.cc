@@ -2,7 +2,7 @@
 #include <_locale_posix2008.h>
 #include <_types/_locale_t.h>
 #else
-#include <clocale>
+#include <locale.h>
 #endif
 
 #include <cstdint>
