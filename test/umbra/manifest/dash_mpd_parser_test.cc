@@ -484,6 +484,60 @@ TEST(DashMpdParserTest, ResolvesAbsoluteRelativeAndHierarchicalBaseUrls) {
   EXPECT_EQ(index->At(0).uri, "https://cdn.example/root/renditions/high/1.m4s");
 }
 
+TEST(DashMpdParserTest, DecodesXmlEntitiesInTemplateUrls) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT1S'>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'><SegmentTemplate "
+      "media='seg-$Number$.m4s?x=1&amp;y=&lt;&gt;&quot;&apos;&amp;amp;' "
+      "initialization='init.mp4?x=1&amp;y=2' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri, "seg-1.m4s?x=1&y=<>\"'&amp;");
+  ASSERT_EQ(index->InitSections().size(), 1U);
+  EXPECT_EQ(index->InitSections()[0].uri, "init.mp4?x=1&y=2");
+}
+
+TEST(DashMpdParserTest, DecodesXmlEntitiesInBaseUrlText) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT1S'>"
+      "<BaseURL>https://cdn.example/video.mp4?x=1&amp;<!--c-->"
+      "y=&lt;&gt;&quot;&apos;&amp;amp;</BaseURL>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'><SegmentBase indexRange='0-1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& provider =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments;
+  ASSERT_TRUE(provider.Location().has_value());
+  EXPECT_EQ(provider.Location()->uri,
+            "https://cdn.example/video.mp4?x=1&y=<>\"'&amp;");
+}
+
+TEST(DashMpdParserTest, RejectsInvalidXmlEntitiesInTextAndAttributes) {
+  for (const std::string_view entity :
+       {"&unknown;", "&amp", "&", "&&amp;", "&#0;", "&#xD800;"}) {
+    for (const bool attribute : {false, true}) {
+      const std::string xml =
+          "<MPD type='static' mediaPresentationDuration='PT1S' " +
+          std::string(attribute ? "value='" + std::string(entity) + "'" : "") +
+          ">" +
+          (attribute ? "" : "<BaseURL>" + std::string(entity) + "</BaseURL>") +
+          "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+          "<Representation id='r' bandwidth='100'><SegmentBase/>"
+          "</Representation></AdaptationSet></Period></MPD>";
+      const auto parsed = ParseDashMpd(xml);
+      EXPECT_EQ(parsed.status().code(), absl::StatusCode::kInvalidArgument)
+          << entity << " attribute=" << attribute;
+    }
+  }
+}
+
 TEST(DashMpdParserTest, InheritsAndOverridesTemplateAttributesAtEveryLevel) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT6S'>"
