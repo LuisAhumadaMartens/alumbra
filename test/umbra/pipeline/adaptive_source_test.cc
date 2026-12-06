@@ -1742,6 +1742,80 @@ TEST(AdaptiveSourceTest, DashSeekSelectsPeriodTracksAndPreservesAudioRole) {
   source->Close();
 }
 
+TEST(AdaptiveSourceTest, DashSeekAudioFallbackPrefersMatchingSetIdentity) {
+  struct Case {
+    manifest::Role first_role;
+    const char* second_id;
+    const char* second_language;
+    const char* expected;
+  };
+  const std::vector<Case> cases = {
+      {manifest::Role::kMain, "preferred", "ES", "audio-second"},
+      {manifest::Role::kAlternate, "preferred", "es", "audio-first"},
+      {manifest::Role::kMain, "preferred", "en", "audio-first"},
+      {manifest::Role::kMain, "different", "es", "audio-first"},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.expected);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    manifest::Presentation presentation = *config.presentation;
+    presentation.duration = penumbra::TimeDelta::FromSeconds(8);
+    auto make_set = [](const char* id, const char* language,
+                       manifest::Role role, const char* track_id, int start) {
+      manifest::SwitchingSet set;
+      set.id = manifest::SwitchingSetId(id);
+      set.type = penumbra::StreamType::kAudio;
+      set.language = language;
+      set.roles = {role};
+      set.tracks.push_back(
+          MakeTrackAt(track_id, penumbra::StreamType::kAudio, start,
+                      std::string("https://cdn.example/") + track_id + ".m4s"));
+      return manifest::Freeze(std::move(set));
+    };
+    manifest::Period first;
+    first.id = manifest::PeriodId("first");
+    first.start = penumbra::MediaTime::Zero();
+    first.duration = penumbra::TimeDelta::FromSeconds(4);
+    first.switching_sets.push_back(make_set(
+        "preferred", "es", manifest::Role::kAlternate, "audio-origin", 0));
+    manifest::Period second;
+    second.id = manifest::PeriodId("second");
+    second.start = penumbra::MediaTime::FromSeconds(4);
+    second.duration = penumbra::TimeDelta::FromSeconds(4);
+    second.switching_sets.push_back(
+        make_set("other", "es", test.first_role, "audio-first", 4));
+    second.switching_sets.push_back(
+        make_set(test.second_id, test.second_language, manifest::Role::kMain,
+                 "audio-second", 4));
+    presentation.periods = {manifest::Freeze(std::move(first)),
+                            manifest::Freeze(std::move(second))};
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+    config.initial_audio_track = manifest::TrackId("audio-origin");
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    penumbra::test::HttpScript script;
+    script.request_start = absl::Seconds(10);
+    script.response_start = absl::Seconds(11);
+    script.completion = absl::Seconds(12);
+    ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    const auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    const auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&source, sink] { source->Open(sink); });
+    environment.RunUntilIdle();
+    ASSERT_EQ(source->SelectedAudioTrackId(), "audio-origin");
+    runner->PostTask(
+        [&source] { source->Seek(1, penumbra::MediaTime::FromSeconds(4)); });
+    environment.RunUntilIdle();
+    EXPECT_EQ(source->SelectedAudioTrackId(), test.expected);
+    source->Close();
+  }
+}
+
 TEST(AdaptiveSourceTest, DashSeekRefreshesSameIdTrackFromTargetPeriod) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
