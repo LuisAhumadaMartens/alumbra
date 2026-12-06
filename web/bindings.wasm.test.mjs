@@ -7,6 +7,18 @@ const { default: createModule } = await import(pathToFileURL(process.argv[2]));
 const module = await createModule();
 const baseline = LuxPlayer.instances.size;
 
+{
+  const first = LuxPlayer.create(module);
+  const second = LuxPlayer.create(module);
+  assert.equal(first.getSetting("network.cmcd.enabled"), "false");
+  assert.equal(first.getSetting("network.cmcd.mode"), "query");
+  first.setSetting("network.cmcd.mode", "header");
+  assert.equal(first.getSetting("network.cmcd.mode"), "header");
+  assert.equal(second.getSetting("network.cmcd.mode"), "query");
+  first.dispose();
+  second.dispose();
+}
+
 const initialMemory = module.HEAPU8.buffer.byteLength;
 const allocation = module._malloc(initialMemory);
 assert.notEqual(allocation, 0);

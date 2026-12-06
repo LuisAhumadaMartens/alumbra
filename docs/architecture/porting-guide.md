@@ -150,6 +150,7 @@ future conformance dashboard (#268):
 `result` is `passed`, `failed` or `skipped`. `interface_version` is `penumbra::kApiVersion` at build time. The
 `penumbra_conformance_report` CTest runs the fake port and validates this shape, and
 `penumbra_desktop_conformance_report` does the same for the desktop port.
+An empty or unwritable report path makes the test process fail instead of silently omitting the report.
 
 ## Proving the kit detects broken ports
 
@@ -186,5 +187,6 @@ Each of these is tracked on #71:
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
-  is verified with the stepped fake transport. The loopback fixture does not hold a real request in flight, so those
-  barriers are not independently exercised on desktop.
+  is verified with the stepped fake transport. A desktop-specific loopback test holds a callback in flight and
+  checks that `Stop` cannot succeed until it finishes. It does not independently prove that later callbacks
+  cannot begin, or exercise cancellation or pause on desktop.

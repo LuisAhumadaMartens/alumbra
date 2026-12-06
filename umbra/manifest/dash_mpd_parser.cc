@@ -93,14 +93,16 @@ class XmlReader {
   }
 
  private:
-  absl::Status SkipComments() {
+  absl::Status SkipComments(bool skip_space = true) {
     while (input_.substr(position_, 4) == "<!--") {
       const std::size_t end = input_.find("-->", position_ + 4);
       if (end == std::string_view::npos) {
         return InvalidManifest("unterminated XML comment");
       }
       position_ = end + 3;
-      SkipSpace();
+      if (skip_space) {
+        SkipSpace();
+      }
     }
     return absl::OkStatus();
   }
@@ -242,15 +244,21 @@ class XmlReader {
         return complete.status();
       }
       if (*complete) {
+        const std::size_t first = node.text.find_first_not_of(" \n\r\t");
+        if (first == std::string::npos) {
+          node.text.clear();
+        } else {
+          const std::size_t last = node.text.find_last_not_of(" \n\r\t");
+          node.text = node.text.substr(first, last - first + 1);
+        }
         return absl::OkStatus();
       }
     }
   }
 
   absl::StatusOr<bool> ReadContentItem(Node& node, std::size_t depth) {
-    SkipSpace();
     if (input_.substr(position_, 4) == "<!--") {
-      absl::Status status = SkipComments();
+      absl::Status status = SkipComments(false);
       if (!status.ok()) {
         return status;
       }
@@ -292,15 +300,7 @@ class XmlReader {
     if (end == std::string_view::npos) {
       return InvalidManifest("unterminated XML text");
     }
-    const std::string_view content = input_.substr(position_, end - position_);
-    const std::size_t first = content.find_first_not_of(" \n\r\t");
-    if (first != std::string_view::npos) {
-      const std::size_t last = content.find_last_not_of(" \n\r\t");
-      if (!node.text.empty()) {
-        node.text.push_back(' ');
-      }
-      node.text.append(content.substr(first, last - first + 1));
-    }
+    node.text.append(input_.substr(position_, end - position_));
     position_ = end;
     return false;
   }
@@ -926,9 +926,21 @@ absl::Status ReadMp4ProtectionScheme(const std::string* value,
     return absl::OkStatus();
   }
   const std::string normalized = absl::AsciiStrToLower(*value);
-  if (normalized == "cbcs") {
+  const std::size_t colon = normalized.find(':');
+  const std::string_view scheme = std::string_view(normalized).substr(0, colon);
+  if (colon != std::string::npos) {
+    const std::string_view version =
+        std::string_view(normalized).substr(colon + 1);
+    if (version.empty() || version.size() > 8 ||
+        !std::ranges::all_of(version, [](char c) {
+          return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        })) {
+      return InvalidManifest("unsupported DASH encryption scheme");
+    }
+  }
+  if (scheme == "cbcs") {
     info.scheme = penumbra::EncryptionScheme::kCbcs;
-  } else if (normalized == "cenc") {
+  } else if (scheme == "cenc") {
     info.scheme = penumbra::EncryptionScheme::kCenc;
   } else {
     return InvalidManifest("unsupported DASH encryption scheme");
@@ -1233,7 +1245,7 @@ absl::StatusOr<std::int64_t> NegativeRepeatCount(
     const auto period_ticks =
         time_base.has_value()
             ? penumbra::Rescale(micros, penumbra::kMicrosecondTimeBase,
-                                *time_base, penumbra::Rounding::kDown)
+                                *time_base, penumbra::Rounding::kUp)
             : std::nullopt;
     std::int64_t end_ticks = 0;
     if (period_ticks.has_value() &&
@@ -1382,18 +1394,26 @@ absl::Status BoundDynamicTemplateRuns(
       !run_duration.has_value() || !run_duration->is_finite()) {
     return absl::OkStatus();
   }
-  std::int64_t scaled = 0;
-  if (__builtin_mul_overflow(run_duration->InMicroseconds(), timescale,
-                             &scaled)) {
+  const auto time_base = penumbra::Rational::Create(1, timescale);
+  const auto ticks =
+      time_base.has_value()
+          ? penumbra::Rescale(run_duration->InMicroseconds(),
+                              penumbra::kMicrosecondTimeBase, *time_base,
+                              penumbra::Rounding::kDown)
+          : std::nullopt;
+  if (!ticks.has_value()) {
     return InvalidManifest("dynamic SegmentTemplate horizon overflows");
   }
-  std::int64_t horizon = scaled / 1'000'000;
+  std::int64_t horizon = *ticks;
   if (__builtin_add_overflow(horizon, presentation_time_offset, &horizon)) {
     return InvalidManifest("dynamic SegmentTemplate horizon overflows");
   }
   std::vector<TimelineRun> bounded;
   bounded.reserve(parameters.runs.size());
   for (TimelineRun run : parameters.runs) {
+    if (run.start_ticks < 0) {
+      return InvalidManifest("negative SegmentTimeline start");
+    }
     if (run.start_ticks >= horizon) {
       continue;
     }
@@ -1486,16 +1506,21 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       !status.ok()) {
     return status;
   }
+  const std::string* mpd_type = Attribute(mpd, "type");
+  const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
+  const penumbra::TimeDelta timeline_duration =
+      is_dynamic && !model_period.duration.is_finite()
+          ? run_duration.value_or(model_period.duration)
+          : model_period.duration;
   if (absl::Status status =
           ReadTemplateRuns(*segment_template, timescale, offset,
-                           model_period.duration, run_duration, parameters);
+                           timeline_duration, run_duration, parameters);
       !status.ok()) {
     return status;
   }
-  const std::string* mpd_type = Attribute(mpd, "type");
-  if (absl::Status status = BoundDynamicTemplateRuns(
-          mpd_type != nullptr && *mpd_type == "dynamic", availability_offset,
-          timescale, offset, run_duration, parameters);
+  if (absl::Status status =
+          BoundDynamicTemplateRuns(is_dynamic, availability_offset, timescale,
+                                   offset, run_duration, parameters);
       !status.ok()) {
     return status;
   }
@@ -1570,11 +1595,16 @@ absl::Status ReadTemplateRuns(
     std::int64_t count = 1;
     if (period_duration.has_value() && period_duration->is_finite()) {
       const std::int64_t micros = period_duration->InMicroseconds();
-      if (micros > std::numeric_limits<std::int64_t>::max() / timescale) {
+      const auto time_base = penumbra::Rational::Create(1, timescale);
+      const auto ticks =
+          time_base.has_value()
+              ? penumbra::Rescale(micros, penumbra::kMicrosecondTimeBase,
+                                  *time_base, penumbra::Rounding::kUp)
+              : std::nullopt;
+      if (!ticks.has_value()) {
         return InvalidManifest("SegmentTemplate duration range overflows");
       }
-      const std::int64_t ticks = micros * timescale / 1'000'000;
-      count = (ticks / *duration) + (ticks % *duration == 0 ? 0 : 1);
+      count = (*ticks / *duration) + (*ticks % *duration == 0 ? 0 : 1);
     }
     if (count < 1 || count > kMaxSegmentsPerIndex) {
       return InvalidManifest("SegmentTemplate exceeds segment limit");
@@ -1590,7 +1620,8 @@ std::optional<ByteRange> ParseByteRange(std::string_view text);
 
 absl::StatusOr<SegmentIndexProvider> ParseSegmentBase(
     const Node& mpd, const Node& period, const Node& adaptation,
-    const Node& representation, std::string_view base_url) {
+    const Node& representation, std::string_view base_url,
+    penumbra::MediaTime period_start) {
   const auto segment_base = InheritedSegmentElement(
       {&mpd, &period, &adaptation, &representation}, "SegmentBase");
   if (!segment_base.has_value()) {
@@ -1599,10 +1630,30 @@ absl::StatusOr<SegmentIndexProvider> ParseSegmentBase(
                       .uri = std::string(base_url),
                       .byte_range = std::nullopt,
                       .init_section = std::nullopt,
-                      .index_range_exact = false});
+                      .index_range_exact = false,
+                      .period_start = period_start,
+                      .presentation_time_offset = 0,
+                      .timescale = 1});
   }
   IndexLocation location;
   location.uri = std::string(base_url);
+  location.period_start = period_start;
+  if (const std::string* value = Attribute(*segment_base, "timescale")) {
+    const auto parsed = ParseSigned(*value);
+    if (!parsed.has_value() || *parsed <= 0 ||
+        std::cmp_greater(*parsed, std::numeric_limits<std::uint32_t>::max())) {
+      return InvalidManifest("invalid SegmentBase timescale");
+    }
+    location.timescale = static_cast<std::uint32_t>(*parsed);
+  }
+  if (const std::string* value =
+          Attribute(*segment_base, "presentationTimeOffset")) {
+    const auto parsed = ParseSigned(*value);
+    if (!parsed.has_value() || *parsed < 0) {
+      return InvalidManifest("invalid SegmentBase presentationTimeOffset");
+    }
+    location.presentation_time_offset = static_cast<std::uint64_t>(*parsed);
+  }
   if (const Node* initialization = Child(*segment_base, "Initialization")) {
     const std::string* source = Attribute(*initialization, "sourceURL");
     const std::string* range = Attribute(*initialization, "range");
@@ -2013,7 +2064,7 @@ absl::StatusOr<SegmentIndexProvider> ParseRepresentationIndex(
                             representation_node, bases, period, mapping);
   }
   return ParseSegmentBase(mpd_node, period_node, adaptation_node,
-                          representation_node, bases.front());
+                          representation_node, bases.front(), period.start);
 }
 
 absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(

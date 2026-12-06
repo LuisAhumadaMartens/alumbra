@@ -2,15 +2,21 @@ add_executable(lux_cli_args_test
   lux_cli_args_test.cc
   "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/args.cc")
 target_include_directories(lux_cli_args_test PRIVATE
-  "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/include")
-target_compile_definitions(lux_cli_args_test PRIVATE
-  LUX_CLI_SETTINGS_INDEX="${PROJECT_SOURCE_DIR}/docs/reference/settings/index.json")
+  "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/include"
+  "${PROJECT_BINARY_DIR}/antumbra/apps/lux-cli")
 target_link_libraries(lux_cli_args_test PRIVATE
-  absl::strings
   GTest::gtest_main)
 lux_target_options(lux_cli_args_test)
 gtest_discover_tests(lux_cli_args_test
   TEST_PREFIX "lux_cli_args_test.")
+
+add_test(NAME lux_cli_settings_metadata
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_settings_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/docs/reference/settings/index.json")
+set_tests_properties(lux_cli_settings_metadata PROPERTIES
+  LABELS "cli_integration")
 
 foreach(_case IN ITEMS mp4 ts webm mkv)
   if(_case STREQUAL "mp4")

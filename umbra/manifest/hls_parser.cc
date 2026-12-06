@@ -761,6 +761,9 @@ class HlsParser {
     key.key_format = Get(attributes, "KEYFORMAT").value_or("identity");
     key.key_format_versions =
         Get(attributes, "KEYFORMATVERSIONS").value_or("1");
+    if (key.key_format_versions.empty()) {
+      return Failure(line_number_, tag, "empty KEYFORMATVERSIONS");
+    }
     key.key_system = KeySystemForKeyFormat(key.key_format);
     if (key.key_system == KeySystem::kUnknown) {
       constexpr std::string_view warning =
@@ -1407,6 +1410,21 @@ class HlsParser {
   absl::Status BuildMedia() {
     if (pending_duration_) {
       return Failure(line_number_, "EXTINF", "segment URI missing");
+    }
+    const auto first_anchor =
+        std::ranges::find_if(segments_, [](const Segment& segment) {
+          return segment.program_date_time.has_value();
+        });
+    if (first_anchor != segments_.end()) {
+      const auto anchor_time = first_anchor->program_date_time;
+      if (anchor_time.has_value()) {
+        for (auto it = segments_.begin(); it != first_anchor; ++it) {
+          it->program_date_time =
+              *anchor_time -
+              absl::Microseconds(
+                  (first_anchor->start - it->start).InMicroseconds());
+        }
+      }
     }
     hls_.trailing_parts = std::move(pending_parts_);
     ExplicitSegmentIndexParameters parameters;
