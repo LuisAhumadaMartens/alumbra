@@ -401,6 +401,23 @@ export class LuxPlayer extends EventTarget {
         tracks.push(new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3]));
       }
       return tracks;
+    } catch (error) {
+      const cleanupErrors = [];
+      for (const track of tracks) {
+        try {
+          track.dispose();
+        } catch (cleanupError) {
+          cleanupErrors.push(cleanupError);
+        }
+      }
+      if (cleanupErrors.length > 0) {
+        throw new AggregateError(
+          [error, ...cleanupErrors],
+          "Text track enumeration and cleanup failed",
+          { cause: error }
+        );
+      }
+      throw error;
     } finally {
       this.module._free(countPointer);
       this.module._free(trackPointer);
