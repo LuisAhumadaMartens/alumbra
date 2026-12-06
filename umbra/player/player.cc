@@ -504,6 +504,10 @@ class Player::Impl {
   void Load() {
     Log(TraceCategory::kPlayer, LogLevel::kInfo, "load requested");
     Trace(TraceCategory::kPlayer, "player.load");
+    const auto settings = settings_.impl_->Store().TakeSnapshot();
+    machine_.SetDecoderBlocklistOverrides(
+        settings.Get(settings::kDecodeBlocklistExtraDecoders),
+        settings.Get(settings::kDecodeBlocklistIgnoredEntries));
     if (!src_set_) {
       machine_.Load(nullptr);
       return;
