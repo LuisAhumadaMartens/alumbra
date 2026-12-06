@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -30,6 +31,26 @@ int64_t SaturatingDifference(int64_t a, int64_t b) {
     return std::numeric_limits<int64_t>::min();
   }
   return a - b;
+}
+
+int64_t SaturatingSum(int64_t a, int64_t b) {
+  if (b > 0 && a > std::numeric_limits<int64_t>::max() - b) {
+    return std::numeric_limits<int64_t>::max();
+  }
+  if (b < 0 && a < std::numeric_limits<int64_t>::min() - b) {
+    return std::numeric_limits<int64_t>::min();
+  }
+  return a + b;
+}
+
+int64_t ApplyCompensationChange(int64_t position, int64_t from, int64_t to) {
+  if ((position < 0 && from > 0) || (position > 0 && from < 0)) {
+    return Clamp(SaturatingDifference(position + from, to));
+  }
+  if ((position < 0 && to < 0) || (position > 0 && to > 0)) {
+    return Clamp(SaturatingSum(position - to, from));
+  }
+  return Clamp(SaturatingDifference(SaturatingSum(position, from), to));
 }
 
 uint64_t Elapsed(int64_t now, int64_t then) {
@@ -96,18 +117,24 @@ MediaClock::MediaClock() = default;
 
 int64_t MediaClock::CompensationAt(const State& state, int64_t monotonic_us) {
   if (state.slew_duration_us <= 0) {
-    return state.latency_us + state.offset_us;
+    return SaturatingSum(state.latency_us, state.offset_us);
   }
   const uint64_t elapsed = Elapsed(monotonic_us, state.slew_start_us);
   if (std::cmp_greater_equal(elapsed, state.slew_duration_us)) {
     return state.slew_to_us;
   }
-  const double progress = static_cast<double>(elapsed) /
-                          static_cast<double>(state.slew_duration_us);
-  return state.slew_from_us +
-         static_cast<int64_t>(
-             static_cast<double>(state.slew_to_us - state.slew_from_us) *
-             progress);
+  constexpr uint64_t kSignBit = uint64_t{1} << 63;
+  const uint64_t from = std::bit_cast<uint64_t>(state.slew_from_us) ^ kSignBit;
+  const uint64_t to = std::bit_cast<uint64_t>(state.slew_to_us) ^ kSignBit;
+  const uint64_t distance = from < to ? to - from : from - to;
+  const long double scaled = static_cast<long double>(distance) *
+                             static_cast<long double>(elapsed) /
+                             static_cast<long double>(state.slew_duration_us);
+  const uint64_t step = scaled >= 0x1p64L
+                            ? distance
+                            : std::min(distance, static_cast<uint64_t>(scaled));
+  const uint64_t result = from < to ? from + step : from - step;
+  return std::bit_cast<int64_t>(result ^ kSignBit);
 }
 
 MediaClock::State MediaClock::ReadState() const {
@@ -268,9 +295,10 @@ void MediaClock::UpdateAudio(const AudioClockUpdate& update,
       Elapsed(update.observed_at_us, state.slew_start_us) < duration;
   const int64_t compensation = (slewing || stale_slew_update)
                                    ? CompensationAt(state, monotonic_us)
-                                   : latency + offset;
+                                   : SaturatingSum(latency, offset);
   const int64_t raw =
-      Advance(Clamp(update.media_time.InMicroseconds() - compensation),
+      Advance(Clamp(SaturatingDifference(update.media_time.InMicroseconds(),
+                                         compensation)),
               sample_age, state.playback_rate * state.resample_ratio);
   const int64_t current = Now(monotonic_us).InMicroseconds();
   const uint64_t elapsed = Elapsed(monotonic_us, state.anchor_monotonic_us);
@@ -327,7 +355,7 @@ void MediaClock::SlewAudioLatency(TimeDelta latency, TimeDelta audio_offset,
   if (state.audio_active && !state.paused &&
       monotonic_us >= state.audio_observed_us) {
     const int64_t audible =
-        Advance(state.audio_media_us - compensation,
+        Advance(Clamp(SaturatingDifference(state.audio_media_us, compensation)),
                 Elapsed(monotonic_us, state.audio_observed_us),
                 state.playback_rate * state.resample_ratio);
     if (SaturatingDifference(now_us, audible) > kResyncThresholdUs) {
@@ -337,7 +365,8 @@ void MediaClock::SlewAudioLatency(TimeDelta latency, TimeDelta audio_offset,
   state.slew_start_us = monotonic_us;
   state.slew_duration_us = duration.InMicroseconds();
   state.slew_from_us = compensation;
-  state.slew_to_us = latency.InMicroseconds() + audio_offset.InMicroseconds();
+  state.slew_to_us =
+      SaturatingSum(latency.InMicroseconds(), audio_offset.InMicroseconds());
   state.latency_us = latency.InMicroseconds();
   state.offset_us = audio_offset.InMicroseconds();
   state.anchor_monotonic_us = monotonic_us;
@@ -353,9 +382,9 @@ MediaTime MediaClock::Now(int64_t monotonic_us) const {
                              state.playback_rate * state.resample_ratio);
   if (state.audio_active && !state.paused && state.playback_rate > 0.0 &&
       state.slew_duration_us > 0) {
-    clock_us =
-        Clamp(clock_us + CompensationAt(state, state.anchor_monotonic_us) -
-              CompensationAt(state, monotonic_us));
+    clock_us = ApplyCompensationChange(
+        clock_us, CompensationAt(state, state.anchor_monotonic_us),
+        CompensationAt(state, monotonic_us));
   }
   int64_t result = clock_us;
   if (state.audio_active && !state.paused &&
@@ -365,7 +394,7 @@ MediaTime MediaClock::Now(int64_t monotonic_us) const {
              monotonic_us >= state.audio_observed_us) {
     const int64_t compensation = CompensationAt(state, monotonic_us);
     const int64_t audible =
-        Advance(state.audio_media_us - compensation,
+        Advance(Clamp(SaturatingDifference(state.audio_media_us, compensation)),
                 Elapsed(monotonic_us, state.audio_observed_us),
                 state.playback_rate * state.resample_ratio);
     if (state.holding_for_audio) {
