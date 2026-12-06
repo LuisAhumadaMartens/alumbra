@@ -129,7 +129,8 @@ the DASH `$Number$`. Sequence numbers are contiguous within an index.
 
 `SegmentIndex` is immutable and has two implementations. Both return segments by value. Its `KeyReference` table
 retains HLS `METHOD`, the resolved key URI, IV, `KEYFORMAT`, and `KEYFORMATVERSIONS`. The key format is also mapped to
-identity, Widevine, FairPlay, PlayReady, or unknown. `SAMPLE-AES` and `SAMPLE-AES-CTR` remain distinct methods;
+identity, Widevine, FairPlay, PlayReady, or unknown. An absent `KEYFORMATVERSIONS` defaults to `1`, while an
+explicitly empty value is rejected. `SAMPLE-AES` and `SAMPLE-AES-CTR` remain distinct methods;
 container-specific scheme selection is left to the demuxing/protection layer. An unrecognised key format is retained
 as unknown and reported through the manifest warning log and any configured HLS parser warning sink rather than
 making the playlist invalid. Segment metadata currently has one `key_index`, so simultaneous `EXT-X-KEY` tags with
