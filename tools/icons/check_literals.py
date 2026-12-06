@@ -32,6 +32,12 @@ PATTERNS = (
         r'(?:\bCGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER
         + r'\s*,\s*y\s*:\s*' + SVG_NUMBER + r'\s*\)'
     ),
+    re.compile(
+        r'\b(?:addArc|addRelativeArc)\s*\(\s*center\s*:\s*'
+        r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER
+        + r'\s*,\s*y\s*:\s*' + SVG_NUMBER + r'\s*\)\s*,\s*radius\s*:\s*' + SVG_NUMBER
+        + r'(?=\s*[,)])'
+    ),
     re.compile(r'\bPolygon\s*\(\s*\{\s*\{\s*-?\d'),
 )
 
