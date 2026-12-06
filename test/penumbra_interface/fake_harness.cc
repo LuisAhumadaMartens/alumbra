@@ -20,6 +20,7 @@
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/port_harness.h"
@@ -41,6 +42,24 @@ class FakeHarness final : public PortHarness {
         elementary_ignore_pause_(faults.elementary_ignore_pause) {}
 
   Port& UnderTest() override { return port_; }
+
+  absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
+      override {
+    auto config = conformance::VideoStream();
+    auto& video = std::get<VideoInfo>(config.info.format);
+    video.coded_width = video.display_width = 2;
+    video.coded_height = video.display_height = 2;
+    return conformance::DecoderVideoFixture{
+        .config = std::move(config),
+        .samples = {conformance::MakeSample(conformance::kVideoTrack, 0),
+                    conformance::MakeSample(conformance::kVideoTrack, 1)},
+        .presentation_times = {MediaTime::Zero(),
+                               MediaTime::FromMicroseconds(33333)},
+        .width = 2,
+        .height = 2,
+        .frame_digests = {},
+        .digest_frame = {}};
+  }
 
   absl::Status RequestData(Player& player, uint32_t track_id,
                            size_t max_samples) override {
@@ -195,6 +214,7 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
                        Capability::kErrorInjection, Capability::kClockAdvance,
                        Capability::kFragmentInput, Capability::kPunchOutOutput,
                        Capability::kTextureOutput, Capability::kComponents,
+                       Capability::kDecoderVideoFixture,
                        Capability::kVsyncDrive, Capability::kAudioRenderDrive,
                        Capability::kHttpFixture, Capability::kTransportStep,
                        Capability::kByteStreamFixture,
