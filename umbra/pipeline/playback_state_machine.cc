@@ -544,6 +544,34 @@ void PlaybackStateMachine::Load(std::unique_ptr<SampleSource> source) {
   recreate_attempts_ = 0;
   if (source != nullptr) {
     SelectResource(std::move(source));
+  } else {
+    SetNoSourceForCurrentTask();
+  }
+}
+
+void PlaybackStateMachine::SetNoSourceForCurrentTask() {
+  if (network_ != NetworkState::kEmpty || source_ != nullptr ||
+      error_.has_value()) {
+    return;
+  }
+  network_ = NetworkState::kNoSource;
+  UpdateState();
+  const uint64_t generation = ++no_source_generation_;
+  const absl::Status status = control_->PostTask(
+      [anchor = anchor_, generation] {
+        PlaybackStateMachine* machine = anchor->machine;
+        if (machine == nullptr ||
+            machine->no_source_generation_ != generation ||
+            machine->network_ != NetworkState::kNoSource ||
+            machine->source_ != nullptr || machine->error_.has_value()) {
+          return;
+        }
+        machine->network_ = NetworkState::kEmpty;
+        machine->UpdateState();
+      },
+      absl::ZeroDuration());
+  if (!status.ok()) {
+    FailFatal(DetailForStatus(status, base::ErrorCode::kPlayerInternal));
   }
 }
 
@@ -643,6 +671,7 @@ void PlaybackStateMachine::Play(PlayCallback done) {
   if (shut_down_) {
     return;
   }
+  SetNoSourceForCurrentTask();
   if (!PlaybackAllowed()) {
     PushCompletion(std::move(done), PlayResultCode::kNotAllowed);
     return;
@@ -683,6 +712,7 @@ void PlaybackStateMachine::Pause() {
   if (shut_down_) {
     return;
   }
+  SetNoSourceForCurrentTask();
   InternalPause();
 }
 

@@ -176,6 +176,7 @@ class PlaybackStateMachine {
 
   void AbortAndReset();
   void SelectResource(std::unique_ptr<SampleSource> source);
+  void SetNoSourceForCurrentTask();
   void InternalPlay();
   void InternalPause();
   absl::Status SeekInternal(penumbra::MediaTime position,
@@ -235,6 +236,7 @@ class PlaybackStateMachine {
 
   std::unique_ptr<SampleSource> source_;
   uint64_t source_generation_ = 0;
+  uint64_t no_source_generation_ = 0;
   std::unique_ptr<penumbra::Player> player_;
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher_;
   uint64_t port_generation_ = 0;
