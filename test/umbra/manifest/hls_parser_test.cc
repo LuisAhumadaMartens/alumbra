@@ -591,6 +591,43 @@ TEST(HlsParserTest, ReanchorsDateRangesAndMergesUpdatesById) {
   EXPECT_FALSE(RefreshPresentation(*base, *strict_conflict).ok());
 }
 
+TEST(HlsParserTest, MapsInterstitialDatesUsingTheLatestApplicableAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=first,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:01.250Z\"\n"
+      "#EXT-X-DATERANGE:ID=second,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:05.375Z\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.000Z\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:05.250Z\n"
+      "#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->ad_breaks.size(), 2U);
+  EXPECT_EQ(parsed->ad_breaks[0].start,
+            penumbra::MediaTime::FromMicroseconds(1'250'000));
+  EXPECT_EQ(parsed->ad_breaks[1].start,
+            penumbra::MediaTime::FromMicroseconds(4'125'000));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed, parsed->ad_breaks[1].start),
+            absl::FromUnixMillis(1'704'067'205'375));
+}
+
+TEST(HlsParserTest, MapsInterstitialDateBeforeTheFirstAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:01.250Z\"\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.000Z\n"
+      "#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->ad_breaks.size(), 1U);
+  EXPECT_EQ(parsed->ad_breaks[0].start,
+            penumbra::MediaTime::FromMicroseconds(1'250'000));
+}
+
 TEST(HlsParserTest, CarriesActiveKeyIntoInitialisationSection) {
   HlsParserOptions options;
   options.base_uri = "https://example.test/media/list.m3u8";
