@@ -1,5 +1,6 @@
 add_executable(umbra_abr_unittests
   bandwidth_estimator_test.cc
+  path_validation_test.cc
   simulation_test.cc
   simulator.cc
   policy_test.cc
@@ -20,3 +21,5 @@ lux_target_options(abr_simulator)
 add_test(NAME abr_simulator_synthetic_suite
   COMMAND abr_simulator --suite "${CMAKE_CURRENT_SOURCE_DIR}/traces"
     --baseline "${CMAKE_CURRENT_SOURCE_DIR}/baseline.csv")
+set_tests_properties(abr_simulator_synthetic_suite PROPERTIES
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
