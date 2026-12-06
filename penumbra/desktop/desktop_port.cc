@@ -10,10 +10,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -23,6 +26,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "penumbra/desktop/audio/audio_sink.h"
 #include "penumbra/desktop/audio_converter.h"
@@ -34,6 +38,7 @@
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/ffmpeg_fallback_demuxer.h"
 #include "penumbra/desktop/file_byte_stream_provider.h"
+#include "penumbra/desktop/http_content_range.h"
 #include "penumbra/desktop/software_decoder_probe.h"
 #include "penumbra/desktop/stderr_log_sink.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
@@ -383,51 +388,205 @@ class CapturingAudioSink final : public AudioSink {
 class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
  public:
   explicit HttpByteStreamCallbacks(
-      std::shared_ptr<ByteStreamCallbacks> callbacks)
-      : callbacks_(std::move(callbacks)) {}
+      std::shared_ptr<ByteStreamCallbacks> callbacks, uint64_t offset,
+      std::optional<uint64_t> output_length,
+      std::optional<uint64_t> response_length, bool range_sent)
+      : callbacks_(std::move(callbacks)),
+        requested_offset_(offset),
+        output_length_(output_length),
+        response_length_(response_length),
+        range_sent_(range_sent) {}
 
   absl::Status OnResponse(HttpResponseHead head) override {
     const CallbackScope scope;
-    if (head.status < 200 || head.status >= 300) {
-      return absl::UnavailableError("HTTP byte stream request failed");
+    if (head.status == 416) {
+      return OnUnsatisfiedResponse(std::move(head));
     }
-    ByteStreamInfo info;
-    info.seekable = head.status == 206;
-    info.final_url = std::move(head.final_url);
+    if (head.status < 200 || head.status >= 300) {
+      terminal_ = true;
+      if (head.status == 404 || head.status == 410) {
+        return callbacks_->OnError(absl::NotFoundError(
+            absl::StrCat("HTTP byte stream returned ", head.status)));
+      }
+      return callbacks_->OnError(absl::UnavailableError(
+          absl::StrCat("HTTP byte stream returned ", head.status)));
+    }
     for (const HttpHeader& header : head.headers) {
-      if (EqualAsciiInsensitive(header.name, "content-type")) {
-        info.content_type = header.value;
-      } else if (EqualAsciiInsensitive(header.name, "content-length")) {
-        uint64_t size = 0;
-        if (absl::SimpleAtoi(header.value, &size)) {
-          info.size = size;
-        }
-      } else if (EqualAsciiInsensitive(header.name, "accept-ranges") &&
-                 header.value == "bytes") {
-        info.seekable = true;
+      if (EqualAsciiInsensitive(header.name, "content-encoding") &&
+          !EqualAsciiInsensitive(header.value, "identity")) {
+        return ReportInvalidResponse(
+            "HTTP byte stream response has a content encoding");
       }
     }
-    return callbacks_->OnOpen(std::move(info));
+    return OnSuccessResponse(std::move(head));
   }
 
   absl::Status OnChunk(HttpChunk chunk) override {
     const CallbackScope scope;
-    return callbacks_->OnData(
-        {.data = std::move(chunk.data), .arrival_time = chunk.arrival_time});
+    if (terminal_) {
+      return absl::AbortedError("HTTP byte stream is already terminal");
+    }
+    const std::span<const uint8_t> bytes = chunk.data.span();
+    if (expected_body_bytes_.has_value()) {
+      if (response_body_bytes_ > *expected_body_bytes_ ||
+          bytes.size() > *expected_body_bytes_ - response_body_bytes_) {
+        return ReportInvalidResponse("HTTP 206 body exceeds its Content-Range");
+      }
+      response_body_bytes_ += bytes.size();
+    }
+    if (bytes_to_skip_ >= bytes.size()) {
+      bytes_to_skip_ -= bytes.size();
+      return absl::OkStatus();
+    }
+    const auto start = static_cast<size_t>(bytes_to_skip_);
+    bytes_to_skip_ = 0;
+    size_t count = bytes.size() - start;
+    if (output_length_.has_value()) {
+      count = static_cast<size_t>(std::min<uint64_t>(*output_length_, count));
+    }
+    if (count == 0) {
+      return absl::OkStatus();
+    }
+    output_length_ = output_length_.has_value()
+                         ? std::optional<uint64_t>(*output_length_ - count)
+                         : std::nullopt;
+    auto data = chunk.data.Slice(start, count);
+    if (!data.has_value()) {
+      return absl::InternalError("could not slice HTTP byte stream data");
+    }
+    absl::Status status = callbacks_->OnData(
+        {.data = std::move(*data), .arrival_time = chunk.arrival_time});
+    if (status.ok() && output_length_ == 0) {
+      return FinishEarly();
+    }
+    return status;
   }
 
   absl::Status OnComplete(HttpMetrics metrics) override {
     const CallbackScope scope;
     static_cast<void>(metrics);
+    if (terminal_) {
+      return absl::OkStatus();
+    }
+    if (expected_body_bytes_.has_value() &&
+        response_body_bytes_ != *expected_body_bytes_) {
+      return ReportInvalidResponse(
+          "HTTP 206 body is shorter than its Content-Range");
+    }
+    terminal_ = true;
     return callbacks_->OnEnd();
   }
 
   absl::Status OnError(absl::Status error) override {
     const CallbackScope scope;
+    if (terminal_) {
+      return absl::OkStatus();
+    }
+    terminal_ = true;
     return callbacks_->OnError(std::move(error));
   }
 
  private:
+  absl::Status OnUnsatisfiedResponse(HttpResponseHead head) {
+    std::optional<ParsedContentRange> content_range;
+    std::string content_type;
+    for (const HttpHeader& header : head.headers) {
+      if (EqualAsciiInsensitive(header.name, "content-range")) {
+        content_range = ParseContentRange(header.value);
+      } else if (EqualAsciiInsensitive(header.name, "content-type")) {
+        content_type = header.value;
+      }
+    }
+    if (content_range.has_value() && content_range->unsatisfied &&
+        content_range->total.has_value() &&
+        requested_offset_ >= *content_range->total) {
+      terminal_ = true;
+      ByteStreamInfo info{.seekable = true,
+                          .size = content_range->total,
+                          .content_type = std::move(content_type),
+                          .final_url = std::move(head.final_url)};
+      const absl::Status status = callbacks_->OnOpen(std::move(info));
+      return status.ok() ? FinishEarly() : status;
+    }
+    return ReportInvalidResponse(
+        "HTTP 416 response has an invalid Content-Range");
+  }
+
+  absl::Status OnSuccessResponse(HttpResponseHead head) {
+    ByteStreamInfo info;
+    info.seekable = head.status == 206;
+    info.final_url = std::move(head.final_url);
+    std::optional<ParsedContentRange> content_range;
+    for (const HttpHeader& header : head.headers) {
+      if (EqualAsciiInsensitive(header.name, "content-type")) {
+        info.content_type = header.value;
+      } else if (EqualAsciiInsensitive(header.name, "content-length")) {
+        uint64_t size = 0;
+        if (head.status != 206 && absl::SimpleAtoi(header.value, &size)) {
+          info.size = size;
+        }
+      } else if (EqualAsciiInsensitive(header.name, "content-range")) {
+        content_range = ParseContentRange(header.value);
+      } else if (EqualAsciiInsensitive(header.name, "accept-ranges") &&
+                 header.value == "bytes") {
+        info.seekable = true;
+      }
+    }
+    if (head.status == 206) {
+      if (!range_sent_ || !content_range.has_value() ||
+          content_range->unsatisfied ||
+          content_range->first != requested_offset_ ||
+          (response_length_.has_value() &&
+           content_range->last - content_range->first + 1 >
+               *response_length_) ||
+          (content_range->total.has_value() &&
+           content_range->last != ExpectedLastByte(requested_offset_,
+                                                   response_length_,
+                                                   *content_range->total))) {
+        return ReportInvalidResponse(
+            "HTTP 206 response has an invalid Content-Range");
+      }
+      info.seekable = true;
+      info.size = content_range->total;
+      expected_body_bytes_ = content_range->last - content_range->first + 1;
+      if (!output_length_.has_value() ||
+          *output_length_ > *expected_body_bytes_) {
+        output_length_ = expected_body_bytes_;
+      }
+      bytes_to_skip_ = 0;
+    } else {
+      bytes_to_skip_ = requested_offset_;
+    }
+    absl::Status status = callbacks_->OnOpen(std::move(info));
+    if (status.ok() && output_length_ == 0) {
+      return FinishEarly();
+    }
+    return status;
+  }
+
+  static uint64_t ExpectedLastByte(uint64_t offset,
+                                   std::optional<uint64_t> length,
+                                   uint64_t total) {
+    if (!length.has_value() || *length >= total - offset) {
+      return total - 1;
+    }
+    return offset + *length - 1;
+  }
+
+  absl::Status FinishEarly() {
+    terminal_ = true;
+    const absl::Status status = callbacks_->OnEnd();
+    return status.ok() ? absl::CancelledError("byte stream range is complete")
+                       : status;
+  }
+
+  absl::Status ReportInvalidResponse(std::string_view message) {
+    terminal_ = true;
+    const absl::Status error = absl::DataLossError(message);
+    const absl::Status status = callbacks_->OnError(error);
+    return status.ok() ? error : status;
+  }
+
   static bool EqualAsciiInsensitive(std::string_view left,
                                     std::string_view right) {
     if (left.size() != right.size()) {
@@ -448,6 +607,14 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
   }
 
   std::shared_ptr<ByteStreamCallbacks> callbacks_;
+  uint64_t requested_offset_;
+  std::optional<uint64_t> output_length_;
+  std::optional<uint64_t> response_length_;
+  bool range_sent_;
+  std::optional<uint64_t> expected_body_bytes_;
+  uint64_t response_body_bytes_ = 0;
+  uint64_t bytes_to_skip_ = 0;
+  bool terminal_ = false;
 };
 
 class HttpByteStream final : public ByteStream {
@@ -509,12 +676,24 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
                               .allow_https_downgrade = allow_https_downgrade_};
     http_request.headers.push_back(
         {.name = "User-Agent", .value = user_agent_});
+    http_request.headers.push_back(
+        {.name = "Accept-Encoding", .value = "identity"});
+    const bool zero_length = request.length == 0;
+    std::optional<uint64_t> response_length =
+        zero_length ? std::optional<uint64_t>(1) : request.length;
+    if (response_length.has_value() && *response_length != 0 &&
+        request.offset >
+            std::numeric_limits<uint64_t>::max() - (*response_length - 1)) {
+      response_length = std::nullopt;
+    }
     if (request.offset != 0 || request.length.has_value()) {
       http_request.range =
-          ByteRange{.offset = request.offset, .length = request.length};
+          ByteRange{.offset = request.offset, .length = response_length};
     }
-    auto http_callbacks =
-        std::make_shared<HttpByteStreamCallbacks>(std::move(callbacks));
+    const bool range_sent = http_request.range.has_value();
+    auto http_callbacks = std::make_shared<HttpByteStreamCallbacks>(
+        std::move(callbacks), request.offset, request.length, response_length,
+        range_sent);
     auto handle =
         transport_->Start(std::move(http_request), std::move(http_callbacks));
     if (!handle.ok()) {
@@ -543,6 +722,7 @@ class DesktopPort final : public Port,
           observer(&observer_in) {}
 
     void VideoSinkReleased() noexcept override {
+      sink = nullptr;
       presenter = nullptr;
       observer->PresenterReleased();
     }
@@ -551,6 +731,7 @@ class DesktopPort final : public Port,
     std::shared_ptr<void> lifetime;
     DesktopWindowObserver* observer;
     GpuPresenter* presenter = nullptr;
+    DesktopVideoSink* sink = nullptr;
   };
 
  public:
@@ -591,6 +772,14 @@ class DesktopPort final : public Port,
     if (binding_ != nullptr && binding_->window == window) {
       binding_.reset();
     }
+  }
+
+  absl::Status PresentWindowFrame(SDL_Window* window, MediaTime media_time) {
+    if (binding_ == nullptr || binding_->window != window ||
+        binding_->sink == nullptr) {
+      return absl::FailedPreconditionError("desktop video sink is unavailable");
+    }
+    return binding_->sink->RunFrame(media_time);
   }
 
   absl::Status SetControlTaskRunner(
@@ -718,8 +907,10 @@ class DesktopPort final : public Port,
     binding_->presenter = presenter_ptr;
     binding_->observer->PresenterAttached(*presenter_ptr);
     std::shared_ptr<Presenter> shared_presenter(std::move(*presenter));
-    return std::unique_ptr<VideoSink>(std::make_unique<DesktopVideoSink>(
-        std::move(shared_presenter), binding_));
+    auto sink = std::make_unique<DesktopVideoSink>(std::move(shared_presenter),
+                                                   binding_);
+    binding_->sink = sink.get();
+    return std::unique_ptr<VideoSink>(std::move(sink));
   }
 
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
@@ -1003,13 +1194,24 @@ DesktopWindowControl* GetDesktopWindowControl(Port& port) {
   return dynamic_cast<DesktopWindowControl*>(&port);
 }
 
+absl::Status PresentDesktopWindowFrame(Port& port, SDL_Window* window,
+                                       MediaTime media_time) {
+  auto* desktop = dynamic_cast<DesktopPort*>(&port);
+  if (desktop == nullptr) {
+    return absl::FailedPreconditionError("not a desktop port");
+  }
+  return desktop->PresentWindowFrame(window, media_time);
+}
+
 }
 
 namespace penumbra {
 
-absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(bool headless) {
+absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
+    bool headless, std::optional<std::string> ca_bundle_path) {
   desktop::DesktopPortOptions options;
   options.headless = headless;
+  options.ca_bundle_path = std::move(ca_bundle_path);
   {
     auto& factories = desktop::DefaultSinkFactoriesState();
     const std::scoped_lock lock(factories.mutex);

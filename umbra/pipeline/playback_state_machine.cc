@@ -150,6 +150,21 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
   SourceReceiver(std::shared_ptr<Anchor> machine, uint64_t generation)
       : machine_(std::move(machine)), generation_(generation) {}
 
+  [[nodiscard]] std::optional<penumbra::MediaTime> PlaybackPosition(
+      penumbra::SeekTicket ticket) const override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ || machine->seeking_ ||
+        machine->playback_ended_ || machine->error_.has_value() ||
+        machine->player_ == nullptr || machine->ticket_ != ticket) {
+      return std::nullopt;
+    }
+    const auto snapshot = machine->player_->GetSnapshot();
+    if (!snapshot.ok() || !snapshot->media_time.is_finite()) {
+      return std::nullopt;
+    }
+    return std::max(snapshot->media_time, penumbra::MediaTime::Zero());
+  }
+
   void OnOpened(SourceDescription description) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceOpened(std::move(description));
@@ -366,6 +381,7 @@ void PlaybackStateMachine::SetPreload(player::Preload preload) {
   preload_ = preload;
   if (preload != player::Preload::kNone) {
     ResumeDeferredOpen();
+    UpdateState();
   }
 }
 
@@ -449,7 +465,7 @@ void PlaybackStateMachine::UpdateTimers() {
   }
   const bool loading = network_ == NetworkState::kLoading && !fetch_complete_ &&
                        !deferred_open_ && !error_.has_value();
-  if (!progress_armed_ && loading) {
+  if (!progress_armed_ && loading && data_since_progress_) {
     progress_armed_ = true;
     ArmTimer(TimerKind::kProgress, absl::Milliseconds(kProgressIntervalMs));
   }
@@ -1540,6 +1556,7 @@ void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
   }
   track->grant = request.max_samples;
   track->source_grant = request.max_samples;
+  UpdateTimers();
   source_->RequestSamples(ticket_, request.track_id, request.max_samples);
 }
 

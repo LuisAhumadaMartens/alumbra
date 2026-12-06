@@ -204,6 +204,24 @@ function createModule() {
       this.writeString(value.language, output, sizePointer);
       return 0;
     },
+    _lux_text_track_active_cue_count(track, output) {
+      const value = this.tracks.get(track);
+      if (value === undefined) return 2;
+      this.HEAPU32[output >>> 2] = value.mode === 0 ? 0 : (value.cues ?? []).length;
+      return 0;
+    },
+    _lux_text_track_active_cue_at(track, index, output, text, sizePointer) {
+      const value = this.tracks.get(track);
+      if (value === undefined) return 2;
+      const cue = value.mode === 0 ? undefined : value.cues?.[index];
+      if (cue === undefined) return 3;
+      assert.equal(this.HEAPU32[output >>> 2], 32);
+      this.HEAPU32[(output + 4) >>> 2] = 0;
+      this.HEAPU64[(output + 8) >>> 3] = cue.id;
+      this.HEAPF64[(output + 16) >>> 3] = cue.startTime;
+      this.HEAPF64[(output + 24) >>> 3] = cue.endTime;
+      return this.writeString(cue.text, text, sizePointer);
+    },
     _lux_settings_get() { return 1; },
     _lux_settings_set() { return 0; },
     UTF8ToString(pointer, size) {
@@ -227,6 +245,126 @@ function createModule() {
   };
   return module;
 }
+
+function createCueTrack(module, player) {
+  const track = player.addTextTrack(0, "English", "en");
+  module.tracks.get(track.handle).cues = [
+    { id: 9007199254740993n, startTime: 0.5, endTime: 2, text: "\uFEFFHé\0\nworld 🎬" },
+    { id: 18446744073709551615n, startTime: 1.25, endTime: 3.5, text: "" },
+  ];
+  track.mode = 1;
+  return track;
+}
+
+test("active cues preserve metadata and UTF-8 text in independent snapshots", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const track = createCueTrack(module, player);
+  const baseline = new Set(module.allocations);
+  const cues = track.activeCues;
+  assert.deepEqual(cues, module.tracks.get(track.handle).cues);
+  const next = track.getActiveCues();
+  assert.notEqual(next, cues);
+  assert.notEqual(next[0], cues[0]);
+  track.mode = 0;
+  assert.deepEqual(track.activeCues, []);
+  track.mode = 2;
+  assert.deepEqual(track.activeCues, cues);
+  assert.deepEqual(module.allocations, baseline);
+  track.dispose();
+  assert.throws(() => track.activeCues, (error) => error.status === 2);
+  player.dispose();
+  module.HEAPU8.fill(0);
+  assert.equal(cues[0].text, "\uFEFFHé\0\nworld 🎬");
+  assert.equal(cues[1].id, 18446744073709551615n);
+});
+
+test("active cue scratch memory is released at every allocation failure", () => {
+  for (let failAt = 1; failAt <= 5; failAt += 1) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const track = createCueTrack(module, player);
+    const baseline = new Set(module.allocations);
+    const malloc = module._malloc.bind(module);
+    let calls = 0;
+    module._malloc = (size) => ++calls === failAt ? 0 : malloc(size);
+    assert.throws(() => track.getActiveCues(), RangeError);
+    assert.deepEqual(module.allocations, baseline);
+    track.dispose();
+    player.dispose();
+  }
+});
+
+test("active cue lookup errors release scratch memory without releasing the track", () => {
+  for (const failAt of [0, 1, 2, 3, 4]) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const track = createCueTrack(module, player);
+    const baseline = new Set(module.allocations);
+    if (failAt === 0) {
+      module._lux_text_track_active_cue_count = () => 2;
+    } else {
+      const lookup = module._lux_text_track_active_cue_at.bind(module);
+      let calls = 0;
+      module._lux_text_track_active_cue_at = (...args) => ++calls === failAt ? 3 : lookup(...args);
+    }
+    assert.throws(() => track.activeCues, (error) => error.status === (failAt === 0 ? 2 : 3));
+    assert.deepEqual(module.allocations, baseline);
+    assert.equal(track.label, "English");
+    track.dispose();
+    player.dispose();
+  }
+});
+
+test("active cue reads use refreshed heap views after memory growth", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const track = createCueTrack(module, player);
+  const expected = structuredClone(module.tracks.get(track.handle).cues);
+  const malloc = module._malloc.bind(module);
+  module._malloc = (size) => {
+    const pointer = malloc(size);
+    const memory = new ArrayBuffer(module.HEAPU8.length + 65536);
+    new Uint8Array(memory).set(module.HEAPU8);
+    module.HEAPU8 = new Uint8Array(memory);
+    module.HEAPU32 = new Uint32Array(memory);
+    module.HEAPU64 = new BigUint64Array(memory);
+    module.HEAPF64 = new Float64Array(memory);
+    return pointer;
+  };
+  assert.deepEqual(track.activeCues, expected);
+  assert.equal(module.allocations.size, 0);
+  track.dispose();
+  player.dispose();
+});
+
+test("active cue decoding errors release scratch memory", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const track = createCueTrack(module, player);
+  const baseline = new Set(module.allocations);
+  const subarray = module.HEAPU8.subarray;
+  module.HEAPU8.subarray = () => { throw new Error("decode failed"); };
+  assert.throws(() => track.activeCues, /decode failed/);
+  assert.deepEqual(module.allocations, baseline);
+  module.HEAPU8.subarray = subarray;
+  assert.equal(track.label, "English");
+  track.dispose();
+  player.dispose();
+});
+
+test("player creation supplies the legacy wasm config size", () => {
+  const module = createModule();
+  module.HEAPU8.fill(0xff);
+  const create = module._lux_player_create;
+  module._lux_player_create = function(config, output) {
+    assert.equal(this.HEAPU32[config >>> 2], 12);
+    assert.equal(this.HEAPU32[(config >>> 2) + 3], 0xffffffff);
+    return create.call(this, config, output);
+  };
+  const player = LuxPlayer.create(module);
+  player.dispose();
+});
 
 test("player bindings expose state and dispose every handle", () => {
   const module = createModule();
@@ -266,6 +404,65 @@ test("player bindings expose state and dispose every handle", () => {
   assert.equal(module.handles.size, 0);
   assert.equal(module.allocations.size, baseline);
   assert.equal(module.callbacks.size, 0);
+});
+
+test("binding calls release scratch allocations after allocation failures", () => {
+  const cases = [
+    ["canPlayType", (player) => player.canPlayType("video/mp4"), 2],
+    ["setSetting", (player) => player.setSetting("key", "value"), 2],
+    ["getSetting", (player) => player.getSetting("key"), 2],
+    ["getSource", (player) => player.getSource(), 2],
+    ["getError", (player) => player.getError(), 2],
+    ["getTextTracks", (player) => player.getTextTracks(), 2],
+    ["addTextTrack", (player) => player.addTextTrack(0, "label", "en"), 3],
+    ["readTimeRanges", (player) => player.readTimeRanges(0), 3],
+    ["drainEvents", (player) => player.drainEvents(), 2]
+  ];
+  for (const [name, invoke, count] of cases) {
+    for (let failAt = 1; failAt <= count; failAt += 1) {
+      const module = createModule();
+      const player = LuxPlayer.create(module);
+      const baseline = new Set(module.allocations);
+      const malloc = module._malloc.bind(module);
+      let calls = 0;
+      module._malloc = (size) => ++calls === failAt ? 0 : malloc(size);
+      assert.throws(() => invoke(player), RangeError, `${name}, allocation ${failAt}`);
+      assert.deepEqual(module.allocations, baseline, `${name}, allocation ${failAt}`);
+      player.dispose();
+    }
+  }
+});
+
+test("player creation releases scratch allocations after allocation failures", () => {
+  for (let failAt = 1; failAt <= 3; failAt += 1) {
+    const module = createModule();
+    const malloc = module._malloc.bind(module);
+    let calls = 0;
+    module._malloc = (size) => ++calls === failAt ? 0 : malloc(size);
+    assert.throws(() => LuxPlayer.create(module), RangeError);
+    assert.equal(module.allocations.size, 0);
+    assert.equal(module.handles.size, 0);
+    assert.equal(module.callbacks.size, 0);
+  }
+});
+
+test("string encoding failure releases all scratch allocations", () => {
+  for (const failAt of [1, 2]) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const baseline = new Set(module.allocations);
+    const encode = module.stringToUTF8.bind(module);
+    let calls = 0;
+    module.stringToUTF8 = (...args) => {
+      if (++calls === failAt) {
+        throw new Error("encoding failed");
+      }
+      return encode(...args);
+    };
+    assert.throws(() => player.setSetting("key", "value"), /encoding failed/);
+    assert.deepEqual(module.allocations, baseline);
+    player.dispose();
+  }
 });
 
 test("notify hook pulls events and dispatches them on the JS event loop", async () => {
@@ -319,6 +516,88 @@ test("text track handles expose typed metadata and release explicitly", () => {
   assert.equal(track.mode, 2);
   track.dispose();
   assert.equal(module.tracks.size, 0);
+  player.dispose();
+});
+
+function configureFailingTrackEnumeration(module, existingHandle, failedReleaseHandle = null) {
+  const trackStorage = new Map([
+    [1n, { kind: 0, mode: 0, label: "English", language: "en" }],
+    [2n, { kind: 0, mode: 0, label: "French", language: "fr" }],
+    [3n, { kind: 0, mode: 0, label: "Spanish", language: "es" }]
+  ]);
+  const acquiredHandles = new Map([[existingHandle, trackStorage.get(1n)]]);
+  const releasedHandles = [];
+  module._lux_player_text_track_count = (_player, output) => {
+    module.HEAPU32[output >>> 2] = 3;
+    return 0;
+  };
+  module._lux_player_text_track_at = (_player, index, output) => {
+    if (index === 2) return 1;
+    const handle = 101n + BigInt(index);
+    acquiredHandles.set(handle, [...trackStorage.values()][index]);
+    module.HEAPU64[output >>> 3] = handle;
+    return 0;
+  };
+  module._lux_text_track_release = (handle) => {
+    releasedHandles.push(handle);
+    if (handle === failedReleaseHandle) return 2;
+    return acquiredHandles.delete(handle) ? 0 : 2;
+  };
+  module._lux_text_track_get_kind = (handle, output) => {
+    const track = acquiredHandles.get(handle);
+    if (track === undefined) return 2;
+    module.HEAPU32[output >>> 2] = track.kind;
+    return 0;
+  };
+  return { trackStorage, acquiredHandles, releasedHandles };
+}
+
+test("failed text track enumeration releases handles without masking lookup errors", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const existing = player.addTextTrack(0, "English", "en");
+  const { trackStorage, acquiredHandles, releasedHandles } =
+    configureFailingTrackEnumeration(module, existing.handle);
+  const baseline = new Set(module.allocations);
+
+  assert.throws(
+    () => player.getTextTracks(),
+    (error) => !(error instanceof AggregateError) &&
+      error.status === 1 && error.message.includes("text track lookup")
+  );
+  assert.deepEqual(releasedHandles, [101n, 102n]);
+  assert.deepEqual([...acquiredHandles.keys()], [existing.handle]);
+  assert.equal(existing.kind, 0);
+  assert.deepEqual([...trackStorage.keys()], [1n, 2n, 3n]);
+  assert.deepEqual(module.allocations, baseline);
+  existing.dispose();
+  player.dispose();
+});
+
+test("failed text track enumeration aggregates release failures after attempting every release", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const existing = player.addTextTrack(0, "English", "en");
+  const { trackStorage, acquiredHandles, releasedHandles } =
+    configureFailingTrackEnumeration(module, existing.handle, 101n);
+  const baseline = new Set(module.allocations);
+
+  assert.throws(() => player.getTextTracks(), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.equal(error.errors[0].status, 1);
+    assert.match(error.errors[0].message, /text track lookup/);
+    assert.equal(error.errors[1].status, 2);
+    assert.match(error.errors[1].message, /text track release/);
+    assert.equal(error.cause, error.errors[0]);
+    return true;
+  });
+  assert.deepEqual(releasedHandles, [101n, 102n]);
+  assert.deepEqual([...acquiredHandles.keys()], [existing.handle, 101n]);
+  assert.equal(existing.kind, 0);
+  assert.deepEqual([...trackStorage.keys()], [1n, 2n, 3n]);
+  assert.deepEqual(module.allocations, baseline);
+  existing.dispose();
   player.dispose();
 });
 

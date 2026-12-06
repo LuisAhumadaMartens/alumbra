@@ -5,18 +5,20 @@ lux_target_options(penumbra_desktop_video_test)
 gtest_discover_tests(penumbra_desktop_video_test
   TEST_PREFIX "penumbra_desktop_video_test.")
 
+find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_port_test
   caption_preferences_test.cc
-  desktop_port_test.cc)
+  desktop_port_test.cc
+  http_test_server.cc)
 target_include_directories(penumbra_desktop_port_test PRIVATE
   "${PROJECT_SOURCE_DIR}")
 target_link_libraries(penumbra_desktop_port_test PRIVATE
-  penumbra::desktop_port GTest::gtest_main)
+  penumbra::desktop_port OpenSSL::SSL OpenSSL::Crypto Threads::Threads
+  GTest::gtest_main)
 lux_target_options(penumbra_desktop_port_test)
 gtest_discover_tests(penumbra_desktop_port_test
   TEST_PREFIX "penumbra_desktop_port_test.")
 
-find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_conformance_test
   desktop_conformance_test.cc
   http_test_server.cc)

@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -281,10 +283,52 @@ void Deliver(const pipeline::MediaEvent& event, const Registry& registry,
 class Settings::Impl {
  public:
   explicit Impl(settings::Platform platform)
-      : store_(settings::GetRegistry(), platform) {}
+      : store_(settings::GetRegistry(), platform) {
+    if (platform == settings::Platform::kWeb) {
+      const absl::Status status =
+          store_.Set(settings::Layer::kPortDefault, settings::kNetworkCmcdMode,
+                     settings::NetworkCmcdMode::kQuery);
+      if (!status.ok()) {
+        const std::string message = absl::StrCat(
+            "Cannot configure web CMCD default: ", status.ToString(), "\n");
+        static_cast<void>(std::fputs(message.c_str(), stderr));
+        std::abort();
+      }
+    }
+  }
 
   settings::Store& Store() { return store_; }
   const settings::Store& Store() const { return store_; }
+
+  std::optional<base::ErrorDetail> SetTyped(settings::Layer layer,
+                                            std::string_view key,
+                                            const SettingValue& value) {
+    return FinishChange(key, store_.SetTyped(layer, key, value));
+  }
+
+  std::optional<base::ErrorDetail> ResetUser(std::string_view key) {
+    return FinishChange(key, store_.Reset(settings::Layer::kUser, key));
+  }
+
+  std::optional<base::ErrorDetail> FinishChange(std::string_view key,
+                                                const absl::Status& status) {
+    if (!status.ok()) {
+      return base::ErrorDetail(base::ErrorCode::kSettingsInvalid,
+                               base::ErrorCategory::kPlayer,
+                               base::ErrorSeverity::kFatal, false,
+                               {{"key", std::string(key)},
+                                {"reason", std::string(status.message())}},
+                               nullptr);
+    }
+    if (change_handler_) {
+      const auto found = settings::FindSetting(store_.Schema(), key);
+      if (found.has_value()) {
+        change_handler_(store_.Schema().settings[found->index].name,
+                        store_.TakeSnapshot().GetValue(found->index));
+      }
+    }
+    return std::nullopt;
+  }
 
   std::function<void(std::string_view, const SettingValue&)> change_handler_;
 
@@ -371,24 +415,16 @@ Settings::~Settings() = default;
 
 std::optional<base::ErrorDetail> Settings::Set(std::string_view key,
                                                const SettingValue& value) {
-  const absl::Status status =
-      impl_->Store().SetTyped(settings::Layer::kIntegrator, key, value);
-  if (!status.ok()) {
-    return base::ErrorDetail(
-        base::ErrorCode::kSettingsInvalid, base::ErrorCategory::kPlayer,
-        base::ErrorSeverity::kFatal, false,
-        {{"key", std::string(key)}, {"reason", std::string(status.message())}},
-        nullptr);
-  }
-  if (impl_->change_handler_) {
-    const auto found = settings::FindSetting(impl_->Store().Schema(), key);
-    if (found.has_value()) {
-      impl_->change_handler_(
-          impl_->Store().Schema().settings[found->index].name,
-          impl_->Store().TakeSnapshot().GetValue(found->index));
-    }
-  }
-  return std::nullopt;
+  return impl_->SetTyped(settings::Layer::kIntegrator, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::SetUser(std::string_view key,
+                                                   const SettingValue& value) {
+  return impl_->SetTyped(settings::Layer::kUser, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::ResetUser(std::string_view key) {
+  return impl_->ResetUser(key);
 }
 
 std::optional<SettingValue> Settings::Get(std::string_view key) const {
@@ -419,6 +455,11 @@ absl::Status internal::SettingsAccess::SetUserFromString(
         store.TakeSnapshot().GetValue(found->index));
   }
   return absl::OkStatus();
+}
+
+settings::Snapshot internal::SettingsAccess::Snapshot(
+    const Settings& settings) {
+  return settings.impl_->Store().TakeSnapshot();
 }
 
 class Player::Impl {
@@ -513,10 +554,14 @@ class Player::Impl {
       machine_.Load(nullptr);
       return;
     }
-    machine_.Load([this] { return ResolveSource(); });
+    const auto max_mpd_bytes =
+        static_cast<std::size_t>(settings.Get(settings::kDashMpdMaxBytes));
+    machine_.Load(
+        [this, max_mpd_bytes] { return ResolveSource(max_mpd_bytes); });
   }
 
-  std::unique_ptr<pipeline::SampleSource> ResolveSource() {
+  std::unique_ptr<pipeline::SampleSource> ResolveSource(
+      std::size_t max_mpd_bytes) {
     if (src_.empty() || !resolve_source_) {
       return nullptr;
     }
@@ -537,7 +582,8 @@ class Player::Impl {
         .query = snapshot.Get(settings::kNetworkCmcdMode) ==
                  settings::NetworkCmcdMode::kQuery};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
-                           preferred_languages, prefer_descriptions, cmcd);
+                           preferred_languages, prefer_descriptions, cmcd,
+                           max_mpd_bytes);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {
@@ -810,6 +856,9 @@ class Player::Impl {
   Settings& settings() { return settings_; }
   const Settings& settings() const { return settings_; }
   std::shared_ptr<penumbra::Port> GetPort() const { return port_; }
+  bool RunsOnControlSequence() const {
+    return control_ != nullptr && control_->RunsTasksInCurrentSequence();
+  }
 
   void Log(TraceCategory category, LogLevel level, std::string message) const {
     if (!log_sink_ ||
@@ -1102,8 +1151,16 @@ std::shared_ptr<penumbra::Port> PlayerAccess::GetPort(Player& player) {
   return player.impl_->GetPort();
 }
 
+bool PlayerAccess::RunsOnControlSequence(Player& player) {
+  return player.impl_->RunsOnControlSequence();
+}
+
 std::shared_ptr<penumbra::Port> GetPort(Player& player) {
   return PlayerAccess::GetPort(player);
+}
+
+bool RunsOnControlSequence(Player& player) {
+  return PlayerAccess::RunsOnControlSequence(player);
 }
 
 }

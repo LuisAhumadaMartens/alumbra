@@ -4,6 +4,22 @@
 
 **Stability: experimental.** The C ABI may change in any release before 1.0.
 
+The Linux and macOS debug tests compare the built C ABI archive and the public
+header against `tools/ci/c_abi_baseline.json`. Before 1.0, changes to the
+baseline are reported without failing the stability check. From 1.0, removing
+an entry point or changing its declared signature fails the check; additions
+are reported. The release version comes from the CMake project version. The
+release pipeline in #273 must retain a reviewed baseline when moving to 1.0.
+The check does not prove binary compatibility: it does not inspect structure
+layout, constant values, calling conventions, external typedefs or compiled
+function types. It compares declaration tokens and typedef chains, so
+equivalent type spellings and typedef refactors can also be reported as changes.
+
+After reviewing an intentional ABI change, build the debug archive and run
+`python3 tools/ci/check_c_abi.py --library build/debug/umbra/c_api/libumbra_c_api.a --version 0.0.0 --update`.
+Use the CMake project version in place of `0.0.0` if it has changed. Commit the
+regenerated baseline with the change.
+
 The installed `umbra/c_api/c_api.h` header is valid C11 and C++. Exported names
 begin with `lux_`. Call `lux_negotiate_version` before any other entry
 point.
@@ -12,6 +28,11 @@ Every extensible structure starts with `struct_size`. Set it to the size of the
 structure supplied by the caller. A callee checks the fields it uses and does
 not read beyond the supplied size. New fields are appended. Initialise
 structures to zero before setting fields.
+
+Set `lux_player_config::headless` to 1 to request the existing desktop headless
+port, or 0 for normal port selection. Only 0 and 1 are valid. Configurations
+that omit the entire field, including older binaries, retain the previous
+non-headless behaviour. A partially supplied field is ignored.
 
 Player handles are unsigned identifiers, not addresses. Their low 32 bits
 identify a registry slot and their high 32 bits hold its generation. Destroying
@@ -43,8 +64,60 @@ handle becomes invalid when its player is destroyed. Media sample bytes remain
 owned by the WASM output pipeline; the JavaScript transfer helper passes a view
 to browser APIs without making an intermediate copy.
 
+Active-cue reads copy metadata and plain UTF-8 text into caller-owned storage.
+They allocate no memory and do not acquire cue handles. Text concatenates styled
+runs in order without adding separators or markup; styling and bitmap cues are
+not exposed by this slice. Disabled tracks return zero active cues; hidden and
+showing tracks use the C++ track's current active set. Calls do not advance the
+playhead or dispatch tasks, so count and indexed reads remain consistent until
+the owner thread changes the track or pumps player work. Copies remain valid
+after track release or player destruction.
+
+\struct lux_text_cue
+Caller-owned metadata for one active text cue.
+
+\typedef lux_text_cue
+The active text cue metadata structure.
+
+\var lux_text_cue::struct_size
+The caller-supplied structure size in bytes, at least `sizeof(lux_text_cue)`.
+
+\var lux_text_cue::reserved
+Reserved for future use and written as zero.
+
+\var lux_text_cue::id
+The C++ cue's unsigned 64-bit identifier, exposed as a bigint in JavaScript.
+
+\var lux_text_cue::start_time
+The cue's inclusive start time in media seconds.
+
+\var lux_text_cue::end_time
+The cue's exclusive end time in media seconds.
+
 \def LUX_C_API_VERSION
 The current C ABI revision.
+
+\fn lux_status lux_text_track_active_cue_count(lux_track_handle track, size_t* count)
+Returns the active text cue count through a non-null output pointer.
+
+\fn lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index, lux_text_cue* cue, char* text, size_t* text_size)
+Copies an indexed active cue's metadata and plain text in start-time order.
+
+Supply a non-null metadata structure with its size set, and a non-null text size
+pointer containing the buffer capacity. A null text buffer requires zero
+capacity. A size query or insufficient capacity reports the required byte count
+and metadata, returning `LUX_STATUS_BUFFER_TOO_SMALL` for non-empty text without
+writing any text. Empty text succeeds with a null buffer and zero capacity.
+Successful copies do not append a terminator, and preserve embedded zero bytes.
+An invalid index or output argument returns `LUX_STATUS_INVALID_ARGUMENT`
+without modifying outputs. Invalid or released handles and wrong-thread calls
+use the usual handle status codes. Larger structures keep their supplied size
+and any trailing storage unchanged.
+
+JavaScript exposes `LuxTextTrack.activeCues` and `getActiveCues()` as independent
+arrays of `LuxTextCue` records with `id`, `startTime`, `endTime`, and `text`.
+Disabled tracks return an empty array, not null. This is a plain-text snapshot,
+not a live browser `TextTrackCueList`.
 
 \typedef lux_handle
 An opaque, generation-checked player identifier.
@@ -84,6 +157,9 @@ The payload-free event availability hook.
 
 \var lux_player_config::user_data
 The embedder context passed to the notification hook.
+
+\var lux_player_config::headless
+Set to 1 to request the desktop headless port, or 0 for normal port selection.
 
 \struct lux_event
 One event pulled from a player queue.

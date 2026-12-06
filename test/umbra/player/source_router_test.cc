@@ -20,6 +20,7 @@
 #include "fake_stream_provider.h"
 #include "gtest/gtest.h"
 #include "mkv_builder.h"
+#include "mp4_builder.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
@@ -38,6 +39,7 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
+#include "umbra/source/http_byte_stream_provider.h"
 #include "umbra/source/scheme_registry.h"
 #include "umbra/source/source_resolver.h"
 
@@ -105,7 +107,8 @@ class SourceRouterTest : public ::testing::Test {
         std::static_pointer_cast<penumbra::HttpTransport>(transport_),
         redactor_);
     const std::unique_ptr<pipeline::SampleSource> routed =
-        create(url, nullptr, DefaultTextOptions(), {}, false, {});
+        create(url, nullptr, DefaultTextOptions(), {}, false, {},
+               manifest::kDefaultDashMpdMaxBytes);
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -117,6 +120,49 @@ class SourceRouterTest : public ::testing::Test {
     }
     EXPECT_FALSE(sink->error.has_value());
     EXPECT_FALSE(transport_->Requests().empty());
+  }
+
+  void VerifyHlsAudioSelection(const std::string& playlist,
+                               const std::vector<std::string>& languages,
+                               bool descriptions,
+                               const std::string& expected_id,
+                               bool invalid_group) {
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(playlist.begin(), playlist.end()), true, true,
+        4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed =
+        create("fake://example.test/master.m3u8", nullptr, DefaultTextOptions(),
+               languages, descriptions, {}, manifest::kDefaultDashMpdMaxBytes);
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
+    std::string selected_id;
+    for (size_t attempt = 0;
+         attempt < 20 && selected_id.empty() && !sink->error.has_value();
+         ++attempt) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+      ASSERT_TRUE(runner_->PostTask(
+          [&] { selected_id = routed->SelectedAudioTrackId(); }));
+      environment_.RunUntilIdle();
+    }
+    if (invalid_group) {
+      ASSERT_TRUE(sink->error.has_value());
+      EXPECT_EQ(sink->error->context["status"], "INVALID_ARGUMENT");
+      EXPECT_TRUE(transport_->Requests().empty());
+    } else if (sink->error.has_value()) {
+      EXPECT_NE(sink->error->context["status"], "INVALID_ARGUMENT");
+    }
+    EXPECT_EQ(selected_id, expected_id);
+    ASSERT_TRUE(runner_->PostTask([&] { routed->Close(); }));
+    environment_.RunUntilIdle();
   }
 
   base::TestTaskEnvironment environment_;
@@ -133,6 +179,376 @@ TEST_F(SourceRouterTest, RoutesHlsManifestToAdaptiveFetching) {
 
 TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("list-and-sidx.mpd", "fake://example.test/manifest.mpd");
+}
+
+TEST_F(SourceRouterTest, DashManifestRespectsConfiguredSizeLimit) {
+  struct Case {
+    std::size_t limit;
+    std::size_t size;
+    bool known_size;
+    bool accepted;
+  };
+  for (const Case test_case : {
+           Case{.limit = 65536,
+                .size = 65536,
+                .known_size = true,
+                .accepted = true},
+           Case{.limit = 65536,
+                .size = 65537,
+                .known_size = true,
+                .accepted = false},
+           Case{.limit = 65536,
+                .size = 65536,
+                .known_size = false,
+                .accepted = true},
+           Case{.limit = 65536,
+                .size = 65537,
+                .known_size = false,
+                .accepted = false},
+           Case{.limit = std::size_t{17} * 1024 * 1024,
+                .size = (std::size_t{16} * 1024 * 1024) + 1,
+                .known_size = true,
+                .accepted = true},
+       }) {
+    std::string mpd =
+        "<MPD type=\"static\" mediaPresentationDuration=\"PT6S\">"
+        "<Period id=\"p\" duration=\"PT6S\">"
+        "<AdaptationSet id=\"v\" mimeType=\"video/mp4\">"
+        "<Representation id=\"v\" bandwidth=\"1000000\">"
+        "<SegmentTemplate duration=\"2\" media=\"$Number$.m4s\"/>"
+        "</Representation></AdaptationSet></Period></MPD>";
+    mpd.insert(mpd.find("</MPD>"), test_case.size - mpd.size(), ' ');
+    if (test_case.accepted) {
+      const auto parsed = manifest::ParseDashMpd(mpd, test_case.limit);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+    }
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(mpd.begin(), mpd.end()), true,
+        test_case.known_size, 1024 * 1024);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create("fake://example.test/manifest.mpd", nullptr,
+                         DefaultTextOptions(), {}, false, {}, test_case.limit);
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
+    for (std::size_t i = 0;
+         i < 100 && !sink->error.has_value() && transport_->Requests().empty();
+         ++i) {
+      environment_.RunUntilIdle();
+      provider_->StepAll();
+    }
+    environment_.RunUntilIdle();
+    EXPECT_EQ(sink->error.has_value(), !test_case.accepted);
+    EXPECT_EQ(!transport_->Requests().empty(), test_case.accepted);
+    ASSERT_TRUE(runner_->PostTask([&] { routed->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
+TEST_F(SourceRouterTest, HlsInitialAudioRespectsVideoGroupAndPreferences) {
+  struct Case {
+    bool constrained;
+    std::vector<std::string> languages;
+    bool descriptions;
+    std::string group;
+    std::string name;
+    std::string language;
+    std::string characteristics;
+    bool single_group;
+  };
+  const std::vector<Case> cases = {
+      {true, {}, false, "aud", "Default", "en", "", false},
+      {true, {"de"}, false, "aud", "Default", "en", "", false},
+      {true, {"es", "fr"}, false, "aud", "French", "fr", "", false},
+      {true, {"en"}, false, "aud", "English", "en", "", false},
+      {true,
+       {"es", "en"},
+       true,
+       "aud",
+       "Description",
+       "en",
+       "public.accessibility.describes-video",
+       false},
+      {true,
+       {},
+       true,
+       "aud",
+       "Description",
+       "en",
+       "public.accessibility.describes-video",
+       false},
+      {false, {}, false, "other", "English", "en", "", false},
+      {false, {"es"}, false, "other", "Spanish", "es", "", false},
+      {true, {}, false, "aud", "Default", "en", "", true},
+      {false, {}, false, "aud", "Default", "en", "", true},
+  };
+  for (const auto& test_case : cases) {
+    SCOPED_TRACE(test_case.name +
+                 (test_case.constrained ? " constrained" : " unconstrained"));
+    const std::string other_renditions =
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"English\","
+        "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,"
+        "URI=\"https://media.test/other-en.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Spanish\","
+        "LANGUAGE=\"es\",AUTOSELECT=YES,"
+        "URI=\"https://media.test/other-es.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Default\","
+        "LANGUAGE=\"en\",AUTOSELECT=YES,"
+        "URI=\"https://media.test/other-default.m3u8\"\n";
+    const std::string playlist =
+        std::string("#EXTM3U\n#EXT-X-VERSION:7\n") +
+        (test_case.single_group ? "" : other_renditions) +
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"French\","
+        "LANGUAGE=\"fr\",AUTOSELECT=YES,"
+        "URI=\"https://media.test/aud-fr.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\","
+        "LANGUAGE=\"en\",AUTOSELECT=YES,"
+        "URI=\"https://media.test/aud-en.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Default\","
+        "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,"
+        "URI=\"https://media.test/aud-default.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Description\","
+        "LANGUAGE=\"en\",AUTOSELECT=YES,"
+        "CHARACTERISTICS=\"public.accessibility.describes-video\","
+        "URI=\"https://media.test/aud-desc.m3u8\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+        "CODECS=\"avc1.64001f,mp4a.40.2\"" +
+        std::string(test_case.constrained ? ",AUDIO=\"aud\"" : "") +
+        "\nhttps://media.test/video/720p.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=3000000,"
+        "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"other\"\n"
+        "https://media.test/video/other.m3u8\n";
+    const auto expected = manifest::HlsRenditionTrackId(
+        {.type = manifest::RenditionType::kAudio,
+         .group_id = test_case.group,
+         .name = test_case.name,
+         .language = test_case.language,
+         .characteristics = test_case.characteristics});
+    VerifyHlsAudioSelection(playlist, test_case.languages,
+                            test_case.descriptions, expected.Value(), false);
+  }
+}
+
+TEST_F(SourceRouterTest, HlsNamedAudioGroupWithoutUsableRenditionsFails) {
+  for (const std::string& rendition : {
+           std::string(),
+           std::string("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"missing\","
+                       "NAME=\"Invalid\",CHANNELS=\"0\","
+                       "URI=\"https://media.test/invalid.m3u8\"\n"),
+           std::string("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"missing\","
+                       "NAME=\"Unresolved\","
+                       "URI=\"https://media.test/{$missing}.m3u8\"\n"),
+           std::string("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"missing\","
+                       "NAME=\"Unresolved\","
+                       "URI=\"https://media.test/{$missing}.m3u8\"\n"
+                       "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"missing\","
+                       "NAME=\"Unresolved\","
+                       "URI=\"https://media.test/duplicate.m3u8\"\n"),
+       }) {
+    for (const bool unrelated_audio : {false, true}) {
+      SCOPED_TRACE(rendition);
+      SCOPED_TRACE(unrelated_audio);
+      const std::string playlist =
+          std::string("#EXTM3U\n#EXT-X-VERSION:7\n") + rendition +
+          (unrelated_audio
+               ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Other\","
+                 "DEFAULT=YES,URI=\"https://media.test/other.m3u8\"\n"
+               : "") +
+          "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+          "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"missing\"\n"
+          "https://media.test/video.m3u8\n";
+      VerifyHlsAudioSelection(playlist, {}, false, "", true);
+    }
+  }
+}
+
+TEST_F(SourceRouterTest, HlsMuxedAudioGroupDoesNotSelectUnrelatedAudio) {
+  for (const bool unrelated_audio : {false, true}) {
+    SCOPED_TRACE(unrelated_audio);
+    const std::string playlist =
+        std::string("#EXTM3U\n#EXT-X-VERSION:7\n") +
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"English\","
+        "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n" +
+        (unrelated_audio
+             ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Spanish\","
+               "LANGUAGE=\"es\",DEFAULT=YES,"
+               "URI=\"https://media.test/other.m3u8\"\n"
+             : "") +
+        "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+        "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"muxed\"\n"
+        "https://media.test/video.m3u8\n";
+    VerifyHlsAudioSelection(playlist, {"es"}, false, "", false);
+  }
+}
+
+TEST_F(SourceRouterTest, HlsUnconstrainedSharedSetKeepsFirstTrackMetadata) {
+  const std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Same\","
+      "LANGUAGE=\"en\",DEFAULT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Same\","
+      "LANGUAGE=\"en\",URI=\"https://media.test/a-same.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Auto\","
+      "LANGUAGE=\"fr\",AUTOSELECT=YES,URI=\"https://media.test/a-auto.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"b\",NAME=\"Same\","
+      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,"
+      "URI=\"https://media.test/b-same.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"avc1.64001f,mp4a.40.2\"\n"
+      "https://media.test/video.m3u8\n";
+  const auto auto_id =
+      manifest::HlsRenditionTrackId({.type = manifest::RenditionType::kAudio,
+                                     .group_id = "a",
+                                     .name = "Auto",
+                                     .language = "fr",
+                                     .characteristics = ""});
+  const auto shared_id =
+      manifest::HlsRenditionTrackId({.type = manifest::RenditionType::kAudio,
+                                     .group_id = "a",
+                                     .name = "Same",
+                                     .language = "en",
+                                     .characteristics = ""});
+  VerifyHlsAudioSelection(playlist, {}, false, auto_id.Value(), false);
+  VerifyHlsAudioSelection(playlist, {"en"}, false, shared_id.Value(), false);
+}
+
+TEST_F(SourceRouterTest, HlsAudioGroupTrackIdsSeparateNamesAndCharacteristics) {
+  const std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud%2Fx\",NAME=\"Main\","
+      "LANGUAGE=\"en\",DEFAULT=YES,URI=\"https://media.test/other.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud/x\",NAME=\"Main/extra\","
+      "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"https://media.test/extra.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud/x\",NAME=\"Main\","
+      "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"https://media.test/main.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud/x\",NAME=\"Main\","
+      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,"
+      "CHARACTERISTICS=\"public.accessibility.describes-video\","
+      "URI=\"https://media.test/description.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud/x\"\n"
+      "https://media.test/video.m3u8\n";
+  const auto expected = manifest::HlsRenditionTrackId(
+      {.type = manifest::RenditionType::kAudio,
+       .group_id = "aud/x",
+       .name = "Main",
+       .language = "en",
+       .characteristics = "public.accessibility.describes-video"});
+  VerifyHlsAudioSelection(playlist, {}, false, expected.Value(), false);
+}
+
+TEST_F(SourceRouterTest, HlsAudioMetadataIgnoresUnmaterializedRenditions) {
+  const std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\","
+      "LANGUAGE=\"en\",AUTOSELECT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"French\","
+      "LANGUAGE=\"fr\",AUTOSELECT=YES,URI=\"https://media.test/fr.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\","
+      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,"
+      "URI=\"https://media.test/en.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n"
+      "https://media.test/video.m3u8\n";
+  const auto expected =
+      manifest::HlsRenditionTrackId({.type = manifest::RenditionType::kAudio,
+                                     .group_id = "aud",
+                                     .name = "English",
+                                     .language = "en",
+                                     .characteristics = ""});
+  VerifyHlsAudioSelection(playlist, {}, false, expected.Value(), false);
+}
+
+TEST_F(SourceRouterTest, HlsAmbiguousRenditionMetadataDoesNotGuess) {
+  for (const bool other_candidate : {false, true}) {
+    SCOPED_TRACE(other_candidate);
+    const std::string playlist =
+        std::string("#EXTM3U\n#EXT-X-VERSION:7\n") +
+        (other_candidate
+             ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"French\","
+               "LANGUAGE=\"fr\",AUTOSELECT=YES,"
+               "URI=\"https://media.test/french.m3u8\"\n"
+             : "") +
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\","
+        "LANGUAGE=\"en\",AUTOSELECT=YES,CHARACTERISTICS=\"public.example\","
+        "URI=\"https://media.test/first.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\","
+        "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,"
+        "CHARACTERISTICS=\"public.example,\","
+        "URI=\"https://media.test/second.m3u8\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+        "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n"
+        "https://media.test/video.m3u8\n";
+    VerifyHlsAudioSelection(playlist, {}, false, "", true);
+  }
+}
+
+TEST_F(SourceRouterTest, ResolvesDashRequestsAgainstRedirectedManifestUrl) {
+  constexpr std::string_view origin_url =
+      "https://origin.test/old/manifest.mpd";
+  constexpr std::string_view final_url = "https://edge.test/new/manifest.mpd";
+  for (const bool with_base_url : {false, true}) {
+    SCOPED_TRACE(with_base_url);
+    const std::string manifest =
+        std::string("<MPD type='static' mediaPresentationDuration='PT2S'>") +
+        (with_base_url ? "<BaseURL>assets/</BaseURL>" : "") +
+        "<Period id='p'><AdaptationSet id='v' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='1000'>"
+        "<SegmentTemplate initialization='init.mp4' media='$Number$.m4s' "
+        "duration='2'/></Representation></AdaptationSet></Period></MPD>";
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto provider =
+        source::HttpByteStreamProvider::Create({.transport = transport_,
+                                                .runner = runner_,
+                                                .redactor = redactor_,
+                                                .credentials = nullptr,
+                                                .observer = nullptr,
+                                                .clock = nullptr},
+                                               {});
+    ASSERT_TRUE(provider.ok()) << provider.status();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(*provider).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create(std::string(origin_url), nullptr, DefaultTextOptions(),
+                         {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    environment_.RunUntilIdle();
+    ASSERT_EQ(transport_->Requests().size(), 1U);
+    EXPECT_EQ(transport_->Requests()[0]->request.url, origin_url);
+    penumbra::HttpResponseHead head;
+    head.status = 200;
+    head.final_url = std::string(final_url);
+    head.headers = {
+        {.name = "Content-Type", .value = "application/dash+xml"},
+        {.name = "Content-Length", .value = std::to_string(manifest.size())}};
+    ASSERT_TRUE(
+        transport_->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+    transport_->Chunk(0,
+                      std::vector<uint8_t>(manifest.begin(), manifest.end()));
+    transport_->Complete(0, 200, manifest.size());
+    environment_.RunUntilIdle();
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_EQ(transport_->Requests().size(), 3U);
+    const std::string base_url = with_base_url ? "https://edge.test/new/assets/"
+                                               : "https://edge.test/new/";
+    EXPECT_EQ(transport_->Requests()[1]->request.url, base_url + "init.mp4");
+    EXPECT_EQ(transport_->Requests()[2]->request.url, base_url + "1.m4s");
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
 }
 
 TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
@@ -177,7 +593,8 @@ TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
     auto routed = create("fake://example.test/manifest.mpd", nullptr,
                          DefaultTextOptions(), test_case.preferences,
-                         test_case.prefer_descriptions, {});
+                         test_case.prefer_descriptions, {},
+                         manifest::kDefaultDashMpdMaxBytes);
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -199,10 +616,13 @@ TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
 }
 
 TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
-  const std::string manifest =
-      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
-      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
-  for (int mode = 0; mode != 3; ++mode) {
+  for (int scenario = 0; scenario != 6; ++scenario) {
+    const int mode = scenario % 3;
+    const bool live = scenario >= 3;
+    const std::string manifest = std::string(
+                                     "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+                                     "#EXTINF:4,\nsegment.ts\n") +
+                                 (live ? "" : "#EXT-X-ENDLIST\n");
     pipeline::CmcdOptions options{.enabled = mode != 0, .query = mode == 2};
     provider_ = std::make_shared<source::test::FakeStreamProvider>(
         std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
@@ -215,7 +635,8 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
     auto create =
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
     auto routed = create("fake://example.test/playlist.m3u8", nullptr,
-                         DefaultTextOptions(), {}, false, options);
+                         DefaultTextOptions(), {}, false, options,
+                         manifest::kDefaultDashMpdMaxBytes);
     ASSERT_NE(routed, nullptr);
     options.enabled = mode == 0;
     auto sink = std::make_shared<RecordingSink>();
@@ -234,6 +655,17 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
         });
     EXPECT_EQ(has_header, mode == 1);
     EXPECT_EQ(request.url.find("CMCD=") != std::string::npos, mode == 2);
+    if (mode == 1) {
+      EXPECT_TRUE(std::ranges::any_of(
+          request.headers, [live](const penumbra::HttpHeader& header) {
+            return header.name == "CMCD-Session" &&
+                   header.value.find(live ? ",st=l" : ",st=v") !=
+                       std::string::npos;
+          }));
+    } else if (mode == 2) {
+      EXPECT_NE(request.url.find(live ? "%2Cst%3Dl" : "%2Cst%3Dv"),
+                std::string::npos);
+    }
     ASSERT_TRUE(
         runner_->PostTask([source = routed.get()] { source->Close(); }));
     environment_.RunUntilIdle();
@@ -334,8 +766,9 @@ TEST_F(SourceRouterTest, AddsHlsTextRenditionsToPlayerTrackList) {
       resolver, runner_,
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
-  auto routed = create("fake://example.test/master.m3u8", &tracks,
-                       DefaultTextOptions(), {}, false, {});
+  auto routed =
+      create("fake://example.test/master.m3u8", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -374,8 +807,8 @@ TEST_F(SourceRouterTest, DiscoversSiblingSubtitleFilesWhenEnabled) {
   options.cue_memory_budget_bytes = size_t{1024} * 1024;
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = true;
-  auto routed =
-      create("file:///media/movie.mkv", &tracks, options, {}, false, {});
+  auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false,
+                       {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -415,8 +848,8 @@ TEST_F(SourceRouterTest, DoesNotDiscoverSiblingFilesWhenDisabled) {
   options.cue_memory_budget_bytes = size_t{1024} * 1024;
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = false;
-  auto routed =
-      create("file:///media/movie.mkv", &tracks, options, {}, false, {});
+  auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false,
+                       {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -471,7 +904,7 @@ TEST_F(SourceRouterTest, RoutesMatroskaSubtitleSamplesIntoTextCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("file:///media/movie.mkv", &tracks, DefaultTextOptions(),
-                       {}, false, {});
+                       {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -520,8 +953,9 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
       resolver, runner_,
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
-  auto routed = create("fake://example.test/captions.ts", &tracks,
-                       DefaultTextOptions(), {}, false, {});
+  auto routed =
+      create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -584,8 +1018,9 @@ TEST_F(SourceRouterTest, LoadsHlsTextRenditionCues) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
       loader);
   TextTrackList tracks;
-  auto routed = create("fake://example.test/master.m3u8", &tracks,
-                       DefaultTextOptions(), {}, false, {});
+  auto routed =
+      create("fake://example.test/master.m3u8", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -629,8 +1064,9 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
       loader);
   TextTrackList tracks;
-  auto routed = create("fake://example.test/manifest.mpd", &tracks,
-                       DefaultTextOptions(), {}, false, {});
+  auto routed =
+      create("fake://example.test/manifest.mpd", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -643,6 +1079,95 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
   EXPECT_EQ(tracks.item(0)->language(), "en");
   ASSERT_EQ(tracks.item(0)->cues().size(), 1U);
   EXPECT_EQ(tracks.item(0)->cues().front().runs.front().text, "DASH cue");
+  ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
+  environment_.RunUntilIdle();
+}
+
+TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
+  const std::string mpd =
+      "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" "
+      "mediaPresentationDuration=\"PT9S\"><Period start=\"PT5S\" "
+      "duration=\"PT4S\"><AdaptationSet id=\"text\" contentType=\"text\" "
+      "mimeType=\"application/mp4\" codecs=\"stpp\" lang=\"en\">"
+      "<Representation id=\"sub\"><SegmentTemplate timescale=\"1000\" "
+      "presentationTimeOffset=\"10000\" initialization=\"init.mp4\" "
+      "media=\"sub-$Number$.m4s\"><SegmentTimeline>"
+      "<S t=\"10000\" d=\"2000\" r=\"1\"/>"
+      "</SegmentTimeline></SegmentTemplate></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = manifest::ParseDashMpd(mpd);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const std::string document =
+      "<tt><body><div><p begin=\"0.25s\" end=\"0.75s\">caption</p>"
+      "</div></body></tt>";
+  const demux::test::Bytes payload(document.begin(), document.end());
+  demux::test::TrackSpec text;
+  text.codec = demux::test::TestCodec::kUnknown;
+  text.samples = {demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
+                                          1000, 250, true),
+                  demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
+                                          1000, 0, true),
+                  demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
+                                          1000, 0, true)};
+  text.data_override = {{0, payload}, {1, payload}, {2, payload}};
+  demux::test::FragmentedSpec spec;
+  spec.tracks = {text};
+  spec.fragments = 2;
+  spec.samples_per_fragment = 2;
+  spec.tfdt_override = {{0, 10200}, {1, 12200}};
+  auto file = demux::test::BuildFragmented(spec);
+  constexpr std::string_view marker = "xxxx";
+  std::string bytes(file.bytes.begin(), file.bytes.end());
+  const auto entry = bytes.find(marker);
+  ASSERT_NE(entry, std::string::npos);
+  ASSERT_LT(entry, file.init_size);
+  bytes.replace(entry, marker.size(), "stpp");
+  const std::string init = bytes.substr(0, file.init_size);
+  const std::string first =
+      bytes.substr(file.fragment_offsets[0],
+                   file.fragment_offsets[1] - file.fragment_offsets[0]);
+  const std::string second = bytes.substr(file.fragment_offsets[1]);
+
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  const TextTrackUrlLoader loader = [init, first, second](
+                                        const std::string& url, size_t,
+                                        const TextPayloadCallback& callback) {
+    if (url.ends_with("init.mp4")) {
+      callback(init);
+    } else if (url.ends_with("sub-1.m4s")) {
+      callback(first);
+    } else if (url.ends_with("sub-2.m4s")) {
+      callback(second);
+    }
+  };
+  auto create = CreateSourceResolver(
+      resolver, runner_,
+      std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
+      loader);
+  TextTrackList tracks;
+  auto routed =
+      create("fake://example.test/manifest.mpd", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+  ASSERT_NE(routed, nullptr);
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  environment_.RunUntilIdle();
+  provider_->StepAll();
+  environment_.RunUntilIdle();
+  ASSERT_EQ(tracks.length(), 1U);
+  ASSERT_EQ(tracks.item(0)->cues().size(), 3U);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[0].start_time, 5.7);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[0].end_time, 6.2);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[1].start_time, 6.45);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[1].end_time, 6.95);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[2].start_time, 7.45);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[2].end_time, 7.95);
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
 }

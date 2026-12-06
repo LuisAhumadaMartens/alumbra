@@ -16,6 +16,14 @@ extern "C" {
 typedef uint64_t lux_handle;
 typedef uint64_t lux_track_handle;
 
+typedef struct lux_text_cue {
+  uint32_t struct_size;
+  uint32_t reserved;
+  uint64_t id;
+  double start_time;
+  double end_time;
+} lux_text_cue;
+
 typedef struct lux_version_info {
   uint32_t struct_size;
   uint32_t requested_version;
@@ -26,6 +34,7 @@ typedef struct lux_player_config {
   uint32_t struct_size;
   void (*notify)(void* user_data);
   void* user_data;
+  uint32_t headless;
 } lux_player_config;
 
 typedef struct lux_error_info {
@@ -123,6 +132,11 @@ lux_status lux_text_track_get_label(lux_track_handle track, char* label,
                                     size_t* label_size);
 lux_status lux_text_track_get_language(lux_track_handle track, char* language,
                                        size_t* language_size);
+lux_status lux_text_track_active_cue_count(lux_track_handle track,
+                                           size_t* count);
+lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index,
+                                        lux_text_cue* cue, char* text,
+                                        size_t* text_size);
 
 #ifdef __cplusplus
 }

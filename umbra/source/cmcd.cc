@@ -1,6 +1,9 @@
 #include "umbra/source/cmcd.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -8,11 +11,10 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "umbra/source/credentials.h"
 
 namespace umbra::source {
 namespace {
-
-constexpr std::int64_t kMaxInteger = 999999999999999;
 
 struct Entry {
   std::string_view header;
@@ -76,22 +78,47 @@ absl::StatusOr<std::string_view> FormatToken(CmcdStreamingFormat format) {
   return absl::InvalidArgumentError("Invalid CMCD streaming format");
 }
 
+absl::StatusOr<std::string_view> StreamTypeToken(CmcdStreamType type) {
+  switch (type) {
+    case CmcdStreamType::kLive:
+      return "l";
+    case CmcdStreamType::kVod:
+      return "v";
+  }
+  return absl::InvalidArgumentError("Invalid CMCD stream type");
+}
+
+absl::Status AppendInteger(std::vector<Entry>& entries, std::string_view header,
+                           std::string key,
+                           const std::optional<std::int64_t>& value,
+                           std::string_view error) {
+  if (value) {
+    if (*value < 0 || *value > kCmcdMaxInteger) {
+      return absl::InvalidArgumentError(error);
+    }
+    entries.push_back({header, std::move(key), std::to_string(*value)});
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
   std::vector<Entry> entries;
   if (data.buffer_length_ms) {
     const std::int64_t value = *data.buffer_length_ms;
-    if (value < 0 || value > kMaxInteger - 50) {
+    if (value < 0 || value > kCmcdMaxInteger - 50) {
       return absl::InvalidArgumentError("Invalid CMCD buffer length");
     }
-    entries.push_back(
-        {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
-  }
-  if (data.bitrate_kbps) {
-    if (*data.bitrate_kbps < 0 || *data.bitrate_kbps > kMaxInteger) {
-      return absl::InvalidArgumentError("Invalid CMCD bitrate");
+    if (data.object_type == CmcdObjectType::kAudio ||
+        data.object_type == CmcdObjectType::kVideo ||
+        data.object_type == CmcdObjectType::kMuxedAudioVideo) {
+      entries.push_back(
+          {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
     }
-    entries.push_back(
-        {"CMCD-Object", "br", std::to_string(*data.bitrate_kbps)});
+  }
+  if (auto status = AppendInteger(entries, "CMCD-Object", "br",
+                                  data.bitrate_kbps, "Invalid CMCD bitrate");
+      !status.ok()) {
+    return status;
   }
   if (data.content_id) {
     auto id = QuotedId(*data.content_id);
@@ -99,6 +126,11 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
       return id.status();
     }
     entries.push_back({"CMCD-Session", "cid", std::move(*id)});
+  }
+  if (auto status = AppendInteger(entries, "CMCD-Object", "d", data.duration_ms,
+                                  "Invalid CMCD object duration");
+      !status.ok()) {
+    return status;
   }
   if (data.object_type) {
     auto token = ObjectToken(*data.object_type);
@@ -120,6 +152,13 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
       return id.status();
     }
     entries.push_back({"CMCD-Session", "sid", std::move(*id)});
+  }
+  if (data.stream_type) {
+    auto token = StreamTypeToken(*data.stream_type);
+    if (!token.ok()) {
+      return token.status();
+    }
+    entries.push_back({"CMCD-Session", "st", std::string(*token)});
   }
   if (data.startup) {
     entries.push_back({"CMCD-Request", "su", {}});
@@ -191,6 +230,93 @@ absl::StatusOr<std::string> SerializeCmcdQuery(const CmcdData& data) {
     return std::string();
   }
   return "CMCD=" + EncodeQuery(value);
+}
+
+absl::Status AddCmcdQuery(std::string& url, const std::string& cmcd) {
+  const size_t fragment = url.find('#');
+  const size_t end = fragment == std::string::npos ? url.size() : fragment;
+  const size_t query = url.find('?');
+  const bool has_query = query != std::string::npos && query < end;
+  if (has_query) {
+    size_t start = query + 1;
+    while (start < end) {
+      const size_t separator = url.find('&', start);
+      const size_t param_end =
+          separator == std::string::npos ? end : std::min(separator, end);
+      const auto parameter =
+          std::string_view(url).substr(start, param_end - start);
+      const auto name = PercentDecode(parameter.substr(0, parameter.find('=')));
+      if (name.has_value() && *name == "CMCD") {
+        return absl::InvalidArgumentError("URL already contains CMCD");
+      }
+      start = param_end + 1;
+    }
+  }
+  std::string prefix;
+  if (!has_query) {
+    prefix = "?";
+  } else if (end > query + 1 && url[end - 1] != '&') {
+    prefix = "&";
+  }
+  url.insert(end, prefix + cmcd);
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::string> RemoveInjectedCmcdQuery(std::string url,
+                                                    const std::string& cmcd) {
+  if (!cmcd.starts_with("CMCD=")) {
+    return absl::InvalidArgumentError("invalid injected CMCD query");
+  }
+  const auto expected = PercentDecode(std::string_view(cmcd).substr(5));
+  if (!expected.has_value()) {
+    return absl::InvalidArgumentError("invalid injected CMCD query");
+  }
+  const size_t fragment = url.find('#');
+  const size_t end = fragment == std::string::npos ? url.size() : fragment;
+  const size_t query = url.find('?');
+  if (query == std::string::npos || query >= end) {
+    return url;
+  }
+  size_t match_start = std::string::npos;
+  size_t match_end = 0;
+  bool other_cmcd = false;
+  for (size_t start = query + 1; start < end;) {
+    const size_t separator = url.find('&', start);
+    const size_t param_end =
+        separator == std::string::npos ? end : std::min(separator, end);
+    const auto parameter =
+        std::string_view(url).substr(start, param_end - start);
+    const size_t equals = parameter.find('=');
+    const auto name = PercentDecode(parameter.substr(0, equals));
+    const auto value = equals == std::string_view::npos
+                           ? std::nullopt
+                           : PercentDecode(parameter.substr(equals + 1));
+    if (name.has_value() && *name == "CMCD" && value == expected) {
+      if (match_start != std::string::npos) {
+        return absl::InvalidArgumentError(
+            "ambiguous injected CMCD in final URL");
+      }
+      match_start = start;
+      match_end = param_end;
+    } else if (name.has_value() && *name == "CMCD") {
+      other_cmcd = true;
+    }
+    start = param_end + 1;
+  }
+  if (match_start == std::string::npos && other_cmcd) {
+    return absl::InvalidArgumentError(
+        "cannot identify injected CMCD in final URL");
+  }
+  if (match_start != std::string::npos) {
+    if (match_start > query + 1) {
+      url.erase(match_start - 1, match_end - match_start + 1);
+    } else if (match_end < end) {
+      url.erase(match_start, match_end - match_start + 1);
+    } else {
+      url.erase(query, match_end - query);
+    }
+  }
+  return url;
 }
 
 }

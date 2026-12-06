@@ -7,9 +7,12 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
 namespace umbra::source {
+
+inline constexpr std::int64_t kCmcdMaxInteger = 999999999999999;
 
 enum class CmcdObjectType {
   kManifest,
@@ -25,14 +28,18 @@ enum class CmcdObjectType {
 
 enum class CmcdStreamingFormat { kDash, kHls, kSmooth, kOther };
 
+enum class CmcdStreamType { kLive, kVod };
+
 struct CmcdData {
   std::optional<CmcdObjectType> object_type;
   std::optional<std::int64_t> bitrate_kbps;
+  std::optional<std::int64_t> duration_ms;
   std::optional<std::int64_t> buffer_length_ms;
   bool startup = false;
   std::optional<std::string> session_id;
   std::optional<std::string> content_id;
   std::optional<CmcdStreamingFormat> streaming_format;
+  std::optional<CmcdStreamType> stream_type;
 };
 
 using CmcdHeaders = std::vector<std::pair<std::string, std::string>>;
@@ -41,6 +48,10 @@ using CmcdHeaders = std::vector<std::pair<std::string, std::string>>;
     const CmcdData& data);
 [[nodiscard]] absl::StatusOr<std::string> SerializeCmcdQuery(
     const CmcdData& data);
+[[nodiscard]] absl::Status AddCmcdQuery(std::string& url,
+                                        const std::string& cmcd);
+[[nodiscard]] absl::StatusOr<std::string> RemoveInjectedCmcdQuery(
+    std::string url, const std::string& cmcd);
 
 }
 
