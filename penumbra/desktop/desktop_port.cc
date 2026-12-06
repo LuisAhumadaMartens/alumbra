@@ -1007,9 +1007,11 @@ DesktopWindowControl* GetDesktopWindowControl(Port& port) {
 
 namespace penumbra {
 
-absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(bool headless) {
+absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
+    bool headless, std::optional<std::string> ca_bundle_path) {
   desktop::DesktopPortOptions options;
   options.headless = headless;
+  options.ca_bundle_path = std::move(ca_bundle_path);
   {
     auto& factories = desktop::DefaultSinkFactoriesState();
     const std::scoped_lock lock(factories.mutex);
