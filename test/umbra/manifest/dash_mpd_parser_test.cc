@@ -520,6 +520,63 @@ TEST(DashMpdParserTest, LimitsTemplateSegmentsByEndNumber) {
   EXPECT_EQ(index->At(2).sequence_number, 7);
 }
 
+TEST(DashMpdParserTest, EndNumberBoundsLongTemplatesBeforeSegmentLimit) {
+  for (const std::string_view addressing :
+       {"duration='2'/>",
+        "><SegmentTimeline><S t='0' d='2'/><S d='2' r='-1'/>"
+        "</SegmentTimeline></SegmentTemplate>"}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT20000002S'>"
+        "<Period><AdaptationSet id='a' "
+        "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+        "<SegmentTemplate media='$Number$-$Time$.m4s' startNumber='5' "
+        "endNumber='7' " +
+        std::string(addressing) +
+        "</Representation></AdaptationSet></Period></MPD>";
+    const auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << parsed.status() << addressing;
+    const SegmentIndex* index =
+        parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+    ASSERT_NE(index, nullptr);
+    ASSERT_EQ(index->size(), 3U);
+    EXPECT_EQ(index->At(2).uri, "7-4.m4s");
+  }
+}
+
+TEST(DashMpdParserTest, EndNumberCapsTimelineBeforeLaterRuns) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT20S'>"
+      "<Period><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' startNumber='5' endNumber='6'>"
+      "<SegmentTimeline><S d='2' r='9'/><S d='2' r='-1'/>"
+      "</SegmentTimeline></SegmentTemplate></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 2U);
+  EXPECT_EQ(index->At(1).sequence_number, 6);
+}
+
+TEST(DashMpdParserTest, RejectsInvalidTemplateEndNumber) {
+  for (const std::string_view end :
+       {"-1", "4", "10000005", "9223372036854775807", "9223372036854775808",
+        "invalid"}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT20S'>"
+        "<Period><AdaptationSet id='a' "
+        "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+        "<SegmentTemplate media='$Number$.m4s' duration='1' startNumber='5' "
+        "endNumber='" +
+        std::string(end) +
+        "'/></Representation></AdaptationSet></Period></MPD>";
+    EXPECT_FALSE(ParseDashMpd(xml).ok()) << end;
+  }
+}
+
 TEST(DashMpdParserTest, ExpandsNegativeTimelineRepeatToPeriodEnd) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT5S'><Period id='p' "

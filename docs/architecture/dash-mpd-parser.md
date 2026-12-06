@@ -20,6 +20,9 @@ An open negative repeat uses that horizon when the final period has no known
 duration. Duration-based templates retain a final segment that starts before a
 fractional period end. Tick conversions avoid intermediate multiplication
 overflow while rejecting results outside the representable range.
+`endNumber` limits timeline and duration-based templates before the segment
+limit is checked. Earlier timeline runs consume their share of the numbered
+range; a final open repeat still needs a finite period or publish horizon.
 
 SegmentList tick advancement and presentation-time offset subtraction are
 checked for signed overflow, as are EventStream offsets and Period ends.
