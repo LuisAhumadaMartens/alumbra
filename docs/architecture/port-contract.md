@@ -357,7 +357,7 @@ requiring Penumbra to depend on Umbra. Instance exhaustion uses the creation fai
 
 **API reference:** every call's semantics are documented here, without source comments. The installed value
 types (`port_types.h`, `interface.h` and the media types) are in the
-[C++ API reference](https://luisahumadamartens.github.io/alumbra/api/cpp/), whose build fails on an undocumented
+[C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/), whose build fails on an undocumented
 or stale symbol. The abstract interfaces in `internal_include/` are not installed, so this page remains their
 reference.
 
