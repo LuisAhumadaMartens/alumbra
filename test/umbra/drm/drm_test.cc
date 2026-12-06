@@ -470,10 +470,9 @@ TEST(DrmSessionTest, ReplacedHandlerCaptureCanReenterSession) {
     ASSERT_TRUE(created.Succeeded());
     MediaKeySession session = *created.session;
     bool destroyed = false;
-    auto resource = std::shared_ptr<int>(new int(0), [&](int* value) {
+    auto resource = std::shared_ptr<void>(nullptr, [&](void*) {
       EXPECT_EQ(session.GetState(), SessionState::kCreated);
       destroyed = true;
-      delete value;
     });
     if (statuses) {
       session.SetKeyStatusesHandler([resource](const auto&) {});
