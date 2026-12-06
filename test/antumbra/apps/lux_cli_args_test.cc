@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <locale>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,37 @@ TEST(ArgumentsTest, RejectsInvalidStartTime) {
   EXPECT_EQ(result.error, "--start requires a non-negative time in seconds");
 }
 
+TEST(ArgumentsTest, ParsesDecimalStartTimesIndependentlyOfLocale) {
+  class CommaDecimal final : public std::numpunct<char> {
+   protected:
+    [[nodiscard]] char do_decimal_point() const override { return ','; }
+  };
+  const std::locale previous = std::locale::global(
+      std::locale(std::locale::classic(), new CommaDecimal));
+  const ParseResult result = ParseArguments({"--start", "1.25e1", "movie.mkv"});
+  const ParseResult comma = ParseArguments({"--start", "1,25", "movie.mkv"});
+  std::locale::global(previous);
+  EXPECT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.start_seconds.has_value());
+  EXPECT_DOUBLE_EQ(*result.options.start_seconds, 12.5);
+  EXPECT_FALSE(comma.error.empty());
+}
+
+TEST(ArgumentsTest, RejectsInvalidFloatingPointStartTimes) {
+  for (const std::string value :
+       {"", "+1", " 1", "1 ", "1x", "nan", "inf", "1e9999", "1e-9999"}) {
+    EXPECT_FALSE(ParseArguments({"--start", value, "movie.mkv"}).error.empty())
+        << value;
+  }
+}
+
+TEST(ArgumentsTest, AcceptsRepresentableSubnormalStartTime) {
+  const auto result = ParseArguments({"--start", "5e-324", "movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.start_seconds.has_value());
+  EXPECT_GT(*result.options.start_seconds, 0.0);
+}
+
 TEST(SettingsTest, ListsGeneratedSettingsAndDefaults) {
   const std::string settings = ListSettings();
   EXPECT_NE(settings.find("network.http.read_timeout_ms=20000"),
@@ -65,6 +97,20 @@ TEST(SettingsTest, ParsesAssignmentsIntoTypedValues) {
   EXPECT_EQ(std::get<std::int64_t>(result.assignments[1].value), 250);
   EXPECT_EQ(std::get<std::vector<std::string>>(result.assignments[2].value),
             (std::vector<std::string>{"player", "buffer"}));
+}
+
+TEST(SettingsTest, ParsesFiniteFloatingPointAssignments) {
+  Options options;
+  options.assignments = {"playback.rate.min=.5", "playback.rate.max=2e0"};
+  const AssignmentParseResult result = ParseAssignments(options);
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_EQ(result.assignments.size(), 2U);
+  EXPECT_DOUBLE_EQ(std::get<double>(result.assignments[0].value), 0.5);
+  EXPECT_DOUBLE_EQ(std::get<double>(result.assignments[1].value), 2.0);
+  for (const std::string value : {"+1", "1 ", "nan", "1e9999", "1e-9999"}) {
+    options.assignments = {"playback.rate.min=" + value};
+    EXPECT_FALSE(ParseAssignments(options).error.empty()) << value;
+  }
 }
 
 }
