@@ -270,7 +270,7 @@ TEST(AdProviderEventTest, CallbackCanClearItselfDuringDelivery) {
   BuiltInAdProvider provider(
       [](const AdRequest&, std::vector<AdBreak>&) { return ProviderResult{}; });
   auto token = std::make_shared<int>(42);
-  std::weak_ptr<int> weak = token;
+  const std::weak_ptr<int> weak = token;
   bool alive = false;
   provider.SetEventCallback([&provider, &alive, token](const AdProviderEvent&) {
     provider.SetEventCallback({});
