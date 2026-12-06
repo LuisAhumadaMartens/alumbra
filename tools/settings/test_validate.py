@@ -169,6 +169,10 @@ class ValidatorTest(unittest.TestCase):
                      {"value": 0, "policy": "unknown"}, {"value": 0}):
             with self.subTest(auto=auto), self.assertRaises(validate.ValidationError):
                 self.validate_records([dict(record, auto=auto)])
+        for policy in ([], {}, 1):
+            with self.subTest(policy=policy), self.assertRaisesRegex(
+                    validate.ValidationError, "auto policy does not match"):
+                self.validate_records([dict(record, auto={"value": 0, "policy": policy})])
         with self.assertRaises(validate.ValidationError):
             self.validate_records([dict(record, default=1)])
         with self.assertRaises(validate.ValidationError):

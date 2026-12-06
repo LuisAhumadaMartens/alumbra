@@ -39,6 +39,7 @@
 #include "umbra/player/observability.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/tracks.h"
@@ -81,6 +82,44 @@ TEST_F(PlayerTest, InitialStateMatchesTheHtmlDefaults) {
   double time = -1.0;
   Do([&] { time = player_->current_time(); });
   EXPECT_EQ(time, 0.0);
+}
+
+TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
+  Create();
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.a:h264"})
+                     .has_value());
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.ignored_entries",
+                          std::vector<std::string>{"old-driver"})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.b"})
+                     .has_value());
+    ASSERT_FALSE(
+        player_->settings()
+            .Set("decode.blocklist.ignored_entries", std::vector<std::string>{})
+            .has_value());
+  });
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.a:h264"}));
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_ignored_entries,
+            (std::vector<std::string>{"old-driver"}));
+
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.b"}));
+  EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
 }
 
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
@@ -730,6 +769,23 @@ TEST_F(PlayerTest, IntegratorSettingChangesBufferingBehaviour) {
   Do([this] {
     EXPECT_FALSE(player_->settings()
                      .Set("buffer.start_threshold_ms", std::int64_t{10000})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
+TEST_F(PlayerTest, UserSettingControlsBufferingOverLaterIntegratorSetting) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_TRUE(internal::SettingsAccess::SetUserFromString(
+                    player_->settings(), "buffer.start_threshold_ms", "10000")
+                    .ok());
+    ASSERT_FALSE(player_->settings()
+                     .Set("buffer.start_threshold_ms", std::int64_t{0})
                      .has_value());
   });
   SetSrc("https://example.test/a.mp4");

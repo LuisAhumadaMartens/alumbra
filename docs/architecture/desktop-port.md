@@ -30,6 +30,10 @@ and redirect policy. Decoder fallback policy takes effect in the reference
 player. Display rate matching remains an integration point until the player
 receives presenter timing.
 
+For decoder blocklist exclusions and ignored entries, the port combines its
+options with the per-load player settings. Other decoder options come from the
+port options.
+
 The reference-player target remains an in-tree, uninstalled implementation
 library. Its internal Penumbra dependencies include Abseil and non-installed
 contract headers, so it does not meet the installed C++20 header boundary.
