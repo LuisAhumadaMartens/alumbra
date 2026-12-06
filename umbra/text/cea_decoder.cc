@@ -59,19 +59,27 @@ uint32_t Map608(uint8_t value) {
 }
 
 uint32_t MapSpecial608(uint8_t value) {
-  const std::vector<uint32_t> special = {
-      0x00E1, 0x00E9, 0x00ED, 0x00F3, 0x00FA, 0x00E7, 0x00F7, 0x00D1,
-      0x00F1, 0x2588, 0x00AE, 0x00B0, 0x00BD, 0x00BF, 0x2122, 0x00A2};
+  constexpr std::array<uint32_t, 16> special = {
+      0x00AE, 0x00B0, 0x00BD, 0x00BF, 0x2122, 0x00A2, 0x00A3, 0x266A,
+      0x00E0, 0x00A0, 0x00E8, 0x00E2, 0x00EA, 0x00EE, 0x00F4, 0x00FB};
   return value >= 0x30 && value <= 0x3F ? special[value - 0x30] : 0;
 }
 
-uint32_t MapExtended608(uint8_t value) {
-  const std::vector<uint32_t> extended = {
+uint32_t MapExtended608(uint8_t first, uint8_t value) {
+  constexpr std::array<uint32_t, 32> extended = {
       0x00C1, 0x00C9, 0x00D3, 0x00DA, 0x00DC, 0x00FC, 0x2018, 0x00A1,
       0x002A, 0x2019, 0x2014, 0x00A9, 0x2120, 0x2022, 0x201C, 0x201D,
       0x00C0, 0x00C2, 0x00C7, 0x00C8, 0x00CA, 0x00CB, 0x00EB, 0x00CE,
       0x00CF, 0x00EF, 0x00D4, 0x00D9, 0x00F9, 0x00DB, 0x00AB, 0x00BB};
-  return value >= 0x20 && value <= 0x3F ? extended[value - 0x20] : 0;
+  constexpr std::array<uint32_t, 32> extended2 = {
+      0x00C3, 0x00E3, 0x00CD, 0x00CC, 0x00EC, 0x00D2, 0x00F2, 0x00D5,
+      0x00F5, 0x007B, 0x007D, 0x005C, 0x005E, 0x005F, 0x007C, 0x007E,
+      0x00C4, 0x00E4, 0x00D6, 0x00F6, 0x00DF, 0x00A5, 0x00A4, 0x00A6,
+      0x00C5, 0x00E5, 0x00D8, 0x00F8, 0x250C, 0x2510, 0x2514, 0x2518};
+  if (value < 0x20 || value > 0x3F) {
+    return 0;
+  }
+  return first == 0x13 ? extended2[value - 0x20] : extended[value - 0x20];
 }
 
 std::string Utf8(uint32_t value) {
@@ -115,11 +123,14 @@ struct Channel {
   uint8_t row = 14;
   uint8_t column = 0;
   uint8_t roll_rows = 2;
-  uint8_t last_a = 0;
-  uint8_t last_b = 0;
-  bool last_control = false;
   bool roll_up = false;
   bool paint_on = false;
+};
+
+struct Last608Control {
+  uint8_t first = 0;
+  uint8_t second = 0;
+  bool pending = false;
 };
 
 struct Window {
@@ -145,6 +156,7 @@ class CeaDecoder::Impl {
       Clear(channel.non_displayed);
     }
     selected_channels_ = {0, 2};
+    last_controls_ = {};
     windows_.assign(kWindows, Window{});
     packet_.clear();
     packet_size_ = 0;
@@ -280,14 +292,6 @@ class CeaDecoder::Impl {
   void Process608Control(size_t index, Channel& channel, uint8_t first,
                          uint8_t second, double time,
                          std::vector<CaptionSnapshot>& output) {
-    const bool repeated = channel.last_control && channel.last_a == first &&
-                          channel.last_b == second;
-    channel.last_control = true;
-    channel.last_a = first;
-    channel.last_b = second;
-    if (repeated) {
-      return;
-    }
     const bool misc_control =
         first >= 0x10 && first <= 0x17 &&
         ((second & 0x40) != 0 ||
@@ -324,6 +328,8 @@ class CeaDecoder::Impl {
                  std::vector<CaptionSnapshot>& output) {
     size_t index = selected_channels_.at(field);
     const bool control = first >= 0x10 && first <= 0x1F;
+    const uint8_t original_first = first;
+    Last608Control& last = last_controls_.at(field);
     if (control) {
       index = static_cast<size_t>(field) * 2;
       if (first >= 0x18) {
@@ -331,36 +337,44 @@ class CeaDecoder::Impl {
         first -= 8;
       }
       if (!IsValid608ControlPair(first, second)) {
+        last.pending = false;
         return;
       }
       selected_channels_.at(field) = index;
+      const bool repeated =
+          last.pending && last.first == original_first && last.second == second;
+      last = {original_first, second, !repeated};
+      if (repeated) {
+        return;
+      }
+    } else {
+      last.pending = false;
     }
     Channel& channel = channels_[index];
     if (first == 0x11 && second >= 0x30 && second <= 0x3F) {
       Add608Character(channel, MapSpecial608(second));
-      channel.last_control = false;
       if (channel.paint_on || channel.roll_up) {
         Emit608(index, time, output);
       }
       return;
     }
     if ((first == 0x12 || first == 0x13) && second >= 0x20 && second <= 0x3F) {
-      Decode608Extended(index, channel, second, time, output);
+      Decode608Extended(index, channel, first, second, time, output);
       return;
     }
     if (control) {
       Process608Control(index, channel, first, second, time, output);
       return;
     }
-    channel.last_control = false;
     Decode608Character(channel, first, second);
     if (channel.paint_on || channel.roll_up) {
       Emit608(index, time, output);
     }
   }
 
-  void Decode608Extended(size_t index, Channel& channel, uint8_t second,
-                         double time, std::vector<CaptionSnapshot>& output) {
+  void Decode608Extended(size_t index, Channel& channel, uint8_t first,
+                         uint8_t second, double time,
+                         std::vector<CaptionSnapshot>& output) {
     if (second < 0x20 || second > 0x3F) {
       return;
     }
@@ -368,12 +382,11 @@ class CeaDecoder::Impl {
                          ? channel.displayed
                          : channel.non_displayed;
     if (channel.column > 0) {
-      screen[channel.row][channel.column - 1] = MapExtended608(second);
+      screen[channel.row][channel.column - 1] = MapExtended608(first, second);
     }
     if (channel.paint_on || channel.roll_up) {
       Emit608(index, time, output);
     }
-    channel.last_control = false;
   }
 
   void Decode708(uint8_t type, uint8_t first, uint8_t second, double time,
@@ -622,6 +635,7 @@ class CeaDecoder::Impl {
 
   std::vector<Channel> channels_;
   std::array<size_t, 2> selected_channels_ = {0, 2};
+  std::array<Last608Control, 2> last_controls_ = {};
   std::vector<Window> windows_;
   std::vector<uint8_t> packet_;
   size_t packet_size_ = 0;

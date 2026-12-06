@@ -177,6 +177,120 @@ TEST(CeaDecoderTest, Decodes608WesternEuropeanCharacter) {
   EXPECT_EQ(output[0].text, "AÁ");
 }
 
+TEST(CeaDecoderTest, Decodes608SpecialCharacterSet) {
+  constexpr std::array<const char*, 16> kExpected = {
+      "®", "°",        "½", "¿", "™", "¢", "£", "♪",
+      "à", "\xC2\xA0", "è", "â", "ê", "î", "ô", "û"};
+  for (size_t i = 0; i < kExpected.size(); ++i) {
+    CeaDecoder decoder;
+    const std::array<uint8_t, 6> data = {
+        0xFC, 0x11, static_cast<uint8_t>(0x30 + i), 0xFC, 0x14, 0x2F};
+    const auto output = decoder.Push(data, 1.0);
+    ASSERT_EQ(output.size(), 1U) << i;
+    EXPECT_EQ(output[0].text, kExpected[i]) << i;
+  }
+}
+
+TEST(CeaDecoderTest, DecodesBoth608ExtendedCharacterSets) {
+  constexpr std::array<std::array<const char*, 32>, 2> kExpected = {{
+      {"Á", "É", "Ó", "Ú", "Ü", "ü", "‘", "¡", "*", "’", "—",
+       "©", "℠", "•", "“", "”", "À", "Â", "Ç", "È", "Ê", "Ë",
+       "ë", "Î", "Ï", "ï", "Ô", "Ù", "ù", "Û", "«", "»"},
+      {"Ã",  "ã", "Í", "Ì", "ì", "Ò", "ò", "Õ", "õ", "{", "}",
+       "\\", "^", "_", "|", "~", "Ä", "ä", "Ö", "ö", "ß", "¥",
+       "¤",  "¦", "Å", "å", "Ø", "ø", "┌", "┐", "└", "┘"},
+  }};
+  for (size_t set = 0; set < kExpected.size(); ++set) {
+    for (size_t i = 0; i < kExpected[set].size(); ++i) {
+      CeaDecoder decoder;
+      const std::array<uint8_t, 9> data = {0xFC,
+                                           0x41,
+                                           0x00,
+                                           0xFC,
+                                           static_cast<uint8_t>(0x12 + set),
+                                           static_cast<uint8_t>(0x20 + i),
+                                           0xFC,
+                                           0x14,
+                                           0x2F};
+      const auto output = decoder.Push(data, 1.0);
+      ASSERT_EQ(output.size(), 1U) << set << " " << i;
+      EXPECT_EQ(output[0].text, kExpected[set][i]) << set << " " << i;
+    }
+  }
+}
+
+TEST(CeaDecoderTest, SuppressesRepeated608SpecialCharactersAcrossPushes) {
+  for (const uint8_t field : {0xFC, 0xFD}) {
+    for (const uint8_t channel : {0x00, 0x08}) {
+      CeaDecoder decoder;
+      const std::array<uint8_t, 6> first = {
+          field, static_cast<uint8_t>(0x14 + channel), 0x29,
+          field, static_cast<uint8_t>(0x11 + channel), 0x37};
+      const std::array<uint8_t, 3> repeat = {
+          field, static_cast<uint8_t>(0x11 + channel), 0x37};
+      const auto initial = decoder.Push(first, 1.0);
+      ASSERT_EQ(initial.size(), 1U);
+      EXPECT_EQ(initial[0].text, "♪");
+      EXPECT_EQ(initial[0].service, (field == 0xFC ? 1 : 3) + channel / 8);
+      EXPECT_TRUE(decoder.Push(repeat, 2.0).empty());
+      const auto next = decoder.Push(repeat, 3.0);
+      ASSERT_EQ(next.size(), 1U);
+      EXPECT_EQ(next[0].text, "♪♪");
+    }
+  }
+}
+
+TEST(CeaDecoderTest, SuppressesRepeated608ExtendedCharacters) {
+  for (const uint8_t prefix : {0x12, 0x13, 0x1A, 0x1B}) {
+    CeaDecoder decoder;
+    const uint8_t channel = prefix >= 0x18 ? 0x08 : 0x00;
+    const std::array<uint8_t, 12> data = {
+        0xFC,   static_cast<uint8_t>(0x14 + channel),
+        0x29,   0xFC,
+        0x41,   0x00,
+        0xFC,   prefix,
+        0x20,   0xFC,
+        prefix, 0x20};
+    const auto output = decoder.Push(data, 1.0);
+    ASSERT_EQ(output.size(), 2U);
+    EXPECT_EQ(output.back().service, channel == 0 ? 1 : 2);
+    EXPECT_EQ(output.back().text, prefix == 0x12 || prefix == 0x1A ? "Á" : "Ã");
+  }
+}
+
+TEST(CeaDecoderTest, Repeated608ControlsMustBeAdjacentInTheirField) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 27> data = {
+      0xFC, 0x14, 0x29, 0xFC, 0x1C, 0x29, 0xFC, 0x11, 0x37,
+      0xFD, 0x14, 0x29, 0xFC, 0x11, 0x37, 0xFC, 0x19, 0x37,
+      0xFC, 0x11, 0x37, 0xFC, 0x00, 0x00, 0xFC, 0x11, 0x37};
+  const auto output = decoder.Push(data, 1.0);
+  ASSERT_EQ(output.size(), 5U);
+  EXPECT_EQ(output[0].text, "♪");
+  EXPECT_EQ(output[1].service, 2);
+  EXPECT_EQ(output[1].text, "♪");
+  EXPECT_EQ(output[2].service, 1);
+  EXPECT_EQ(output[2].text, "♪♪");
+  EXPECT_EQ(output.back().text, "♪♪♪");
+}
+
+TEST(CeaDecoderTest, Invalid608PairAndResetEndRepeatSuppression) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 9> first = {0xFC, 0x14, 0x29, 0xFC, 0x11,
+                                        0x37, 0xFC, 0x16, 0x20};
+  ASSERT_EQ(decoder.Push(first, 1.0).size(), 1U);
+  const std::array<uint8_t, 3> special = {0xFC, 0x11, 0x37};
+  const auto next = decoder.Push(special, 2.0);
+  ASSERT_EQ(next.size(), 1U);
+  EXPECT_EQ(next[0].text, "♪♪");
+  decoder.Reset();
+  const std::array<uint8_t, 6> after_reset = {0xFC, 0x11, 0x37,
+                                              0xFC, 0x14, 0x2F};
+  const auto output = decoder.Push(after_reset, 3.0);
+  ASSERT_EQ(output.size(), 1U);
+  EXPECT_EQ(output[0].text, "♪");
+}
+
 TEST(CeaDecoderTest, IgnoresMalformedTripletAndResetsState) {
   CeaDecoder decoder;
   const std::array<uint8_t, 2> malformed = {0xFC, 0x14};
