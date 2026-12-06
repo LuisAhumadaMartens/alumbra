@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/fetch_types.h"
+#include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
@@ -316,6 +318,71 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   EXPECT_FALSE(sink->samples.empty());
   EXPECT_EQ(sink->samples.front().track_id, 1U);
   EXPECT_FALSE(sink->error.has_value());
+}
+
+TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+      "<Period id='p' duration='PT2S'>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='video' bandwidth='1000000'>"
+      "<SegmentBase indexRange='1213-1276' indexRangeExact='true'>"
+      "<Initialization range='0-1212'/></SegmentBase>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  auto presentation = manifest::ParseDashMpd(xml);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*presentation));
+
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_GE(fixture.size(), 1277U);
+  penumbra::test::HttpScript script;
+  script.status = 206;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  script.chunks.push_back(
+      {.data = penumbra::SharedBytes::Adopt(std::vector<uint8_t>(
+           fixture.begin() + 1213, fixture.begin() + 1277)),
+       .arrival_time = absl::Milliseconds(2)});
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  auto requests = transport->Requests();
+  ASSERT_EQ(requests.size(), 1U);
+  ASSERT_TRUE(requests[0].range.has_value());
+  EXPECT_EQ(requests[0].range->offset, 1213U);
+  EXPECT_EQ(requests[0].range->length, 64U);
+  transport->Pump();
+  environment.RunUntilIdle();
+  requests = transport->Requests();
+  const auto init = std::ranges::find_if(requests, [](const auto& request) {
+    return request.request_class == penumbra::RequestClass::kInit;
+  });
+  ASSERT_NE(init, requests.end());
+  ASSERT_TRUE(init->range.has_value());
+  EXPECT_EQ(init->range->offset, 0U);
+  EXPECT_EQ(init->range->length, 1213U);
+  const auto media = std::ranges::find_if(requests, [](const auto& request) {
+    return request.request_class == penumbra::RequestClass::kMedia;
+  });
+  ASSERT_NE(media, requests.end());
+  ASSERT_TRUE(media->range.has_value());
+  EXPECT_EQ(media->range->offset, 1341U);
+  EXPECT_EQ(media->range->length, 13217U);
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
 }
 
 TEST(AdaptiveSourceTest, AudioSelectionLeavesTheVideoRenditionSelected) {

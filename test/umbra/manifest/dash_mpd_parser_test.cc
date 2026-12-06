@@ -601,6 +601,43 @@ TEST(DashMpdParserTest, RetainsSegmentBaseRangesAndInitializationLocation) {
   EXPECT_EQ(provider.Location()->init_section->byte_range->length, 100);
 }
 
+TEST(DashMpdParserTest, RetainsInheritedSegmentBaseTimelineMapping) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT12S'>"
+      "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+      "<Period id='p' start='PT10S' duration='PT2S'>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<SegmentBase timescale='1000' presentationTimeOffset='500'/>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentBase indexRange='100-199'/></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& location =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Location();
+  ASSERT_TRUE(location.has_value());
+  EXPECT_EQ(location->period_start.InMicroseconds(), 10000000);
+  EXPECT_EQ(location->timescale, 1000);
+  EXPECT_EQ(location->presentation_time_offset, 500);
+}
+
+TEST(DashMpdParserTest, RejectsInvalidSegmentBaseTimelineMapping) {
+  for (const std::string_view attributes :
+       {"timescale='0'", "timescale='4294967296'", "timescale='invalid'",
+        "presentationTimeOffset='-1'", "presentationTimeOffset='invalid'"}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT2S'>"
+        "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+        "<Period id='p' duration='PT2S'>"
+        "<AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentBase " +
+        std::string(attributes) +
+        " indexRange='100-199'/></Representation></AdaptationSet></Period></"
+        "MPD>";
+    EXPECT_FALSE(ParseDashMpd(xml).ok()) << attributes;
+  }
+}
+
 TEST(DashMpdParserTest, MatchesTemplateTimelineExpectedModelGolden) {
   ExpectGolden("template-timeline");
 }
