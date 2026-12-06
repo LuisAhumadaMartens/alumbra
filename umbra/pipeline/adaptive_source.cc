@@ -881,8 +881,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           "presentation update changed the protocol");
     }
     if (pending_seek_.has_value() || performing_seek_depth_ != 0 ||
-        updating_presentation_ ||
-        pending_presentation_.has_value()) {
+        updating_presentation_ || pending_presentation_.has_value()) {
       return QueuePresentationUpdate(std::move(update));
     }
     updating_presentation_ = true;
