@@ -112,6 +112,7 @@ struct TextTrackFormat {
 };
 
 struct HlsTrackExtension {
+  std::optional<std::string> video_group;
   std::optional<std::string> audio_group;
   std::optional<std::string> subtitle_group;
   std::optional<std::string> closed_captions_group;
