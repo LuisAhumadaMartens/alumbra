@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -8,6 +9,9 @@ import tempfile
 
 def main():
     executable = pathlib.Path(sys.argv[1]).resolve()
+    environment = os.environ.copy()
+    if sys.platform == "win32":
+        environment["PATH"] = str(executable.parent) + os.pathsep + environment.get("PATH", "")
     with open(sys.argv[2], encoding="utf-8") as source:
         settings = json.load(source)["settings"]
     expected = []
@@ -26,6 +30,7 @@ def main():
             capture_output=True,
             text=True,
             check=True,
+            env=environment,
         )
         if result.stdout.splitlines() != expected:
             raise AssertionError("CLI defaults do not match generated metadata")
@@ -40,6 +45,7 @@ def main():
                 capture_output=True,
                 text=True,
                 check=False,
+                env=environment,
             )
             if result.returncode != 2 or message not in result.stderr:
                 raise AssertionError(
