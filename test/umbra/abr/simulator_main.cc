@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "../../../tools/path_validation.h"
 #include "simulator.h"
 
 namespace {
@@ -23,7 +24,7 @@ std::vector<simulation::Result> RunSuiteTraces(
   for (const auto& entry :
        std::filesystem::directory_iterator(trace_directory)) {
     if (entry.is_regular_file() && entry.path().extension() == ".csv") {
-      paths.push_back(entry.path());
+      paths.push_back(lux::tools::ValidatePath(entry.path()));
     }
   }
   std::ranges::sort(paths);
@@ -98,8 +99,6 @@ int RunSuite(std::span<char*> arguments) {
                  "[--regenerate-baseline]\n";
     return 2;
   }
-  const std::filesystem::path trace_directory(arguments[2]);
-  const std::filesystem::path baseline_path(arguments[4]);
   const bool regenerate = arguments.size() == 6 &&
                           std::string(arguments[5]) == "--regenerate-baseline";
   if (arguments.size() == 6 && !regenerate) {
@@ -107,6 +106,8 @@ int RunSuite(std::span<char*> arguments) {
                  "[--regenerate-baseline]\n";
     return 2;
   }
+  const auto trace_directory = lux::tools::ValidatePath(arguments[2]);
+  const auto baseline_path = lux::tools::ValidatePath(arguments[4], regenerate);
   const auto results = RunSuiteTraces(trace_directory);
   if (regenerate) {
     return RegenerateBaseline(results, baseline_path);
@@ -130,7 +131,8 @@ int RunSingle(std::span<char*> arguments) {
                  "[--compare]\n";
     return 2;
   }
-  const auto trace = simulation::ReadTrace(arguments[2]);
+  const auto trace =
+      simulation::ReadTrace(lux::tools::ValidatePath(arguments[2]));
   const std::string format = arguments[4];
   if (format != "json" && format != "markdown") {
     std::cerr << "format must be json or markdown\n";
