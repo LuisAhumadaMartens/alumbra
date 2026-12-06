@@ -64,6 +64,22 @@ class TestVideoSink final : public VideoSink {
   std::shared_ptr<VideoFrameSource> frames_;
 };
 
+class TestAudioSink final : public AudioSink {
+ public:
+  absl::Status Start(AudioInfo format,
+                     std::shared_ptr<AudioSource> audio) override {
+    static_cast<void>(format);
+    if (audio == nullptr) {
+      return absl::InvalidArgumentError("missing audio");
+    }
+    return absl::OkStatus();
+  }
+  absl::StatusOr<TimeDelta> GetOutputLatency() const override {
+    return TimeDelta::FromMilliseconds(25);
+  }
+  absl::Status Stop() override { return absl::OkStatus(); }
+};
+
 class SyntheticDecoder final : public Decoder {
  public:
   SyntheticDecoder(StreamConfig stream, SeekTicket ticket,
@@ -212,17 +228,20 @@ class SyntheticPort final : public Port {
   }
   absl::StatusOr<std::vector<DecoderCandidate>> GetDecoderCandidates(
       StreamType type) const override {
-    if (type != StreamType::kVideo) {
+    if (type != StreamType::kVideo && type != StreamType::kAudio) {
       return std::vector<DecoderCandidate>{};
     }
-    return std::vector<DecoderCandidate>{{.name = "synthetic.video",
-                                          .kind = DecoderKind::kBundledSoftware,
-                                          .output = DecoderOutput::kCpuBuffer,
-                                          .secure = false,
-                                          .codecs = {CodecId::kH264},
-                                          .max_width = 0,
-                                          .max_height = 0,
-                                          .quirks = {}}};
+    return std::vector<DecoderCandidate>{
+        {.name =
+             type == StreamType::kVideo ? "synthetic.video" : "synthetic.audio",
+         .kind = DecoderKind::kBundledSoftware,
+         .output = DecoderOutput::kCpuBuffer,
+         .secure = false,
+         .codecs = {type == StreamType::kVideo ? CodecId::kH264
+                                               : CodecId::kAac},
+         .max_width = 0,
+         .max_height = 0,
+         .quirks = {}}};
   }
   absl::StatusOr<std::unique_ptr<Decoder>> CreateDecoder(
       const DecoderCandidate& candidate, StreamConfig config, SeekTicket ticket,
@@ -239,7 +258,7 @@ class SyntheticPort final : public Port {
     return std::unique_ptr<VideoSink>(std::make_unique<TestVideoSink>(&frames));
   }
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
-    return absl::UnimplementedError("not used");
+    return std::unique_ptr<AudioSink>(std::make_unique<TestAudioSink>());
   }
   absl::StatusOr<std::shared_ptr<ControlTaskRunner>> CreateTaskRunner(
       TaskPriority priority, BlockingPolicy blocking) override {
@@ -310,6 +329,19 @@ StreamConfig VideoConfig() {
                                  .color = ColorSpace{},
                                  .hdr_static_metadata = HdrStaticMetadata{},
                                  .dolby_vision = std::nullopt};
+  return config;
+}
+
+StreamConfig AudioConfig() {
+  StreamConfig config;
+  config.info.track_id = 8;
+  config.info.codec = CodecId::kAac;
+  config.info.codec_string = "mp4a.40.2";
+  config.info.time_base = Rational::Of(1, 48000);
+  config.info.format = AudioInfo{.sample_rate = 48000,
+                                 .channel_count = 2,
+                                 .channel_mask = 0,
+                                 .sample_format = SampleFormat::kF32};
   return config;
 }
 
@@ -444,6 +476,90 @@ TEST(ReferencePlayerTest, RemovesLateFramesBeforeAnEarlyFrameOnlyOnce) {
   ASSERT_TRUE(control
                   ->PostTask([&] { EXPECT_TRUE(player->Stop().ok()); },
                              absl::ZeroDuration())
+                  .ok());
+  environment.RunUntilIdle();
+}
+
+TEST(ReferencePlayerTest, CountsQueueOverflowAndLateDropsUntilSeek) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  SyntheticPort port(control);
+  auto events = std::make_shared<Events>();
+  PlayerConfig config;
+  config.streams = {AudioConfig(), VideoConfig()};
+  std::unique_ptr<Player> player;
+  ASSERT_TRUE(control
+                  ->PostTask(
+                      [&] {
+                        auto result = CreateReferencePlayer(config, events,
+                                                            port, control);
+                        ASSERT_TRUE(result.ok()) << result.status();
+                        player = std::move(*result);
+                        ASSERT_TRUE(player->SetPlaybackRate(1).ok());
+                      },
+                      absl::ZeroDuration())
+                  .ok());
+  environment.RunUntilIdle();
+  ASSERT_NE(player, nullptr);
+  ASSERT_NE(port.frames, nullptr);
+
+  const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
+  for (int batch = 0; batch < 10; ++batch) {
+    std::array<EncodedSample, 2> samples;
+    for (size_t index = 0; index < samples.size(); ++index) {
+      auto& sample = samples[index];
+      sample.track_id = 7;
+      sample.data = SharedBytes::Copy(bytes);
+      sample.pts = {.value = (batch * 2 + static_cast<int>(index)) * 3000,
+                    .time_base = Rational::Of(1, 90000)};
+      sample.key_frame = true;
+    }
+    ASSERT_TRUE(
+        control
+            ->PostTask(
+                [&] { EXPECT_TRUE(player->WriteSamples(1, 7, samples).ok()); },
+                absl::ZeroDuration())
+            .ok());
+    environment.RunUntilIdle();
+  }
+  ASSERT_TRUE(control
+                  ->PostTask(
+                      [&] {
+                        auto snapshot = player->GetSnapshot();
+                        ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                        EXPECT_EQ(snapshot->frames.decoded, 20U);
+                        EXPECT_EQ(snapshot->frames.dropped, 4U);
+                        EXPECT_EQ(snapshot->audio_output_latency,
+                                  TimeDelta::FromMilliseconds(25));
+                        auto current = player->GetCurrentFrame(7);
+                        ASSERT_TRUE(current.ok()) << current.status();
+                        ASSERT_TRUE(current->has_value());
+                        EXPECT_EQ((*current)->presentation_time,
+                                  MediaTime::FromMilliseconds(500));
+                      },
+                      absl::ZeroDuration())
+                  .ok());
+  environment.RunUntilIdle();
+
+  EXPECT_FALSE(
+      port.frames->TakeDueFrame(MediaTime::FromSeconds(1)).has_value());
+  ASSERT_TRUE(control
+                  ->PostTask(
+                      [&] {
+                        auto snapshot = player->GetSnapshot();
+                        ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                        EXPECT_EQ(snapshot->frames.dropped, 20U);
+                        ASSERT_TRUE(
+                            player->Seek(2, MediaTime::FromSeconds(2)).ok());
+                        snapshot = player->GetSnapshot();
+                        ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                        EXPECT_EQ(snapshot->frames.decoded, 0U);
+                        EXPECT_EQ(snapshot->frames.dropped, 0U);
+                        EXPECT_TRUE(player->Stop().ok());
+                      },
+                      absl::ZeroDuration())
                   .ok());
   environment.RunUntilIdle();
 }
