@@ -249,12 +249,14 @@ absl::StatusOr<std::string> ResolveUrl(const std::string& base,
 
 absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                      StreamKind kind, bool initialization,
-                     std::optional<std::int64_t> bandwidth) {
+                     std::optional<std::int64_t> bandwidth, bool dynamic) {
   source::CmcdData data;
   data.session_id = config.session_id;
   data.streaming_format = config.format == CmcdFormat::kDash
                               ? source::CmcdStreamingFormat::kDash
                               : source::CmcdStreamingFormat::kHls;
+  data.stream_type =
+      dynamic ? source::CmcdStreamType::kLive : source::CmcdStreamType::kVod;
   if (initialization) {
     data.object_type = source::CmcdObjectType::kInitialization;
   } else {
@@ -289,13 +291,13 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
 absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
                           const std::optional<CmcdConfig>& config,
                           StreamKind kind, ItemKind item_kind,
-                          std::optional<std::int64_t> bandwidth) {
+                          std::optional<std::int64_t> bandwidth, bool dynamic) {
   if (!config.has_value() ||
       (item_kind != ItemKind::kInit && item_kind != ItemKind::kMedia)) {
     return absl::OkStatus();
   }
   return AddCmcd(request, *config, kind, item_kind == ItemKind::kInit,
-                 bandwidth);
+                 bandwidth, dynamic);
 }
 
 absl::Status HttpStatusError(int status) {
@@ -1142,7 +1144,8 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   request.connect_timeout = config_.connect_timeout;
   absl::Status cmcd_status =
       MaybeAddCmcd(request, config_.cmcd, kind, item.kind,
-                   StreamOf(kind).selection.track->bandwidth_bps);
+                   StreamOf(kind).selection.track->bandwidth_bps,
+                   StreamOf(kind).selection.dynamic);
   if (!cmcd_status.ok()) {
     return cmcd_status;
   }

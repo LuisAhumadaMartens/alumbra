@@ -725,6 +725,7 @@ TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string::npos);
   EXPECT_NE(requests[0].url.find("br%3D1000%2Cot%3Dv%2Csf%3Dd"),
             std::string::npos);
+  EXPECT_NE(requests[0].url.find("%2Cst%3Dv"), std::string::npos);
   EXPECT_NE(requests[1].url.find("sid%3D%22" + id + "%22"), std::string::npos);
   EXPECT_TRUE(requests[0].headers.empty());
 }
@@ -1529,6 +1530,8 @@ TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
         ASSERT_NE(pos, std::string::npos);
         const std::string id = request.url.substr(pos + 9, 32);
         EXPECT_NE(request.url.find("ot%3Dm%2Csf%3Dd"), std::string::npos);
+        EXPECT_NE(request.url.find("%2Cst%3Dl"), std::string::npos);
+        EXPECT_NE(segments.front().url.find("%2Cst%3Dl"), std::string::npos);
         EXPECT_NE(segments.front().url.find("sid%3D%22" + id + "%22"),
                   std::string::npos);
         EXPECT_TRUE(request.headers.empty());
@@ -1542,6 +1545,7 @@ TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
             [](const auto& header) { return header.name == "CMCD-Session"; });
         ASSERT_NE(segment_session, segments.front().headers.end());
         EXPECT_EQ(session->value, segment_session->value);
+        EXPECT_NE(session->value.find(",st=l"), std::string::npos);
         EXPECT_TRUE(
             std::ranges::any_of(request.headers, [](const auto& header) {
               return header.name == "CMCD-Object" && header.value == "ot=m";
@@ -1551,6 +1555,103 @@ TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
       runner->PostTask([&] { source->Close(); });
       environment.RunUntilIdle();
     }
+  }
+}
+
+TEST(AdaptiveSourceTest, FailoverAfterLiveEndsUsesUpdatedTrackAndCmcdType) {
+  for (const bool query : {false, true}) {
+    auto parsed = manifest::ParseDashMpd(CmcdLiveMpd());
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    manifest::Period period = *parsed->periods.front();
+    manifest::SwitchingSet set = *period.switching_sets.front();
+    manifest::Track track = *set.tracks.front();
+    auto* extension =
+        std::get_if<manifest::DashTrackExtension>(&track.extension);
+    ASSERT_NE(extension, nullptr);
+    extension->base_urls = {"https://primary.example/path/",
+                            "https://backup.example/path/"};
+    track.segments = MakeTrackAt(track.id.Value(), penumbra::StreamType::kVideo,
+                                 4, "old.m4s")
+                         ->segments;
+    set.tracks.front() = manifest::Freeze(track);
+    period.switching_sets.front() = manifest::Freeze(set);
+    parsed->periods.front() = manifest::Freeze(period);
+
+    manifest::Presentation ended = *parsed;
+    ended.type = manifest::PresentationType::kStatic;
+    ended.duration = penumbra::TimeDelta::FromSeconds(12);
+    track.segments = MakeTrackAt(track.id.Value(), penumbra::StreamType::kVideo,
+                                 4, "updated.m4s")
+                         ->segments;
+    set.tracks.front() = manifest::Freeze(std::move(track));
+    period.switching_sets.front() = manifest::Freeze(std::move(set));
+    ended.periods.front() = manifest::Freeze(std::move(period));
+
+    base::TestTaskEnvironment environment;
+    auto config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.cmcd = CmcdOptions{.enabled = true, .query = query};
+    config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+    const auto initial_requests = transport->Requests();
+    ASSERT_FALSE(initial_requests.empty());
+    if (query) {
+      EXPECT_NE(initial_requests.front().url.find("%2Cst%3Dl"),
+                std::string::npos);
+    } else {
+      EXPECT_TRUE(std::ranges::any_of(
+          initial_requests.front().headers, [](const auto& header) {
+            return header.name == "CMCD-Session" &&
+                   header.value.find(",st=l") != std::string::npos;
+          }));
+    }
+
+    penumbra::test::HttpScript failure;
+    failure.status = 403;
+    ASSERT_TRUE(transport->SetScript(std::move(failure)).ok());
+    runner->PostTask([&] {
+      EXPECT_TRUE(source
+                      ->UpdatePresentation(
+                          std::make_shared<const manifest::Presentation>(ended))
+                      .ok());
+      source->Seek(1, penumbra::MediaTime::FromSeconds(4));
+    });
+    environment.RunUntilIdle();
+    for (int i = 0; i < 20; ++i) {
+      const auto requests = transport->Requests();
+      if (std::ranges::any_of(requests, [](const auto& request) {
+            return request.url.starts_with("https://backup.example/");
+          })) {
+        break;
+      }
+      transport->Pump(1);
+      environment.RunUntilIdle();
+    }
+    const auto requests = transport->Requests();
+    const auto backup = std::ranges::find_if(requests, [](const auto& request) {
+      return request.url.starts_with("https://backup.example/");
+    });
+    ASSERT_NE(backup, requests.end());
+    EXPECT_NE(backup->url.find("/updated.m4s"), std::string::npos);
+    if (query) {
+      EXPECT_NE(backup->url.find("%2Cst%3Dv"), std::string::npos);
+    } else {
+      EXPECT_TRUE(std::ranges::any_of(backup->headers, [](const auto& header) {
+        return header.name == "CMCD-Session" &&
+               header.value.find(",st=v") != std::string::npos;
+      }));
+    }
+    runner->PostTask([&] { source->Close(); });
+    environment.RunUntilIdle();
   }
 }
 
