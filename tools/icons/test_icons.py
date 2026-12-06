@@ -168,6 +168,32 @@ class IconGoldenTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 generate.polygons(path)
 
+    def test_self_intersecting_polygons_are_rejected(self):
+        for path in (
+            'M 12 1 L 18 21 L 2 8 L 22 8 L 6 21 Z',
+            'M 0 0 L 4 4 L 0 4 L 3 0 Z',
+            'M 0 0 L 4 0 L 4 4 L 2 0 L 0 4 Z',
+            'M 0 0 L 4 0 L 2 0 L 4 4 L 0 4 Z',
+            'M 0 0 L 4 0 L 4 0 L 4 4 L 0 4 Z',
+            'M 1 0 L 1.00000000000000001 0 L 4 4 L 0 4 Z',
+            'M 0 0 L 24 0 L 24 24 L 0 24 Z M 12 1 L 18 21 L 2 8 L 22 8 L 6 21 Z',
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                generate.polygons(path)
+
+    def test_simple_concave_and_collinear_polygons_are_allowed(self):
+        for path in (
+            'M 0 0 L 4 0 L 4 4 L 2 2 L 0 4 Z',
+            'M 0 0 L 2 0 L 4 0 L 4 4 L 0 4 Z',
+            'M 0 0 L 2.0000000000000001 0 L 4 0 L 4 4 L 0 4 Z',
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(len(generate.polygons(path)), 1)
+
+    def test_nested_same_winding_subpaths_are_allowed(self):
+        path = 'M 0 0 L 24 0 L 24 24 L 0 24 Z M 4 4 L 20 4 L 20 20 L 4 20 Z'
+        self.assertEqual(len(generate.polygons(path)), 2)
+
     def test_check_detects_stale_output(self):
         original = pathlib.Path.read_bytes
 
