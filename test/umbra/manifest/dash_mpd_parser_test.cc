@@ -58,6 +58,24 @@ TEST(DashMpdParserTest, ParsesFfmpegStaticManifest) {
   EXPECT_EQ(audio->InitSections()[0].uri, "init-stream1.m4s");
 }
 
+TEST(DashMpdParserTest, SplitsCommaSeparatedProfiles) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S' "
+      "profiles=' urn:mpeg:dash:profile:isoff-live:2011, "
+      "urn:dvb:dash:profile:dvb-dash:2014 , ,third '>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_TRUE(result->dash_extension.has_value());
+  EXPECT_EQ(result->dash_extension->profiles,
+            (std::vector<std::string>{"urn:mpeg:dash:profile:isoff-live:2011",
+                                      "urn:dvb:dash:profile:dvb-dash:2014",
+                                      "third"}));
+}
+
 TEST(DashMpdParserTest, RetainsUnresolvedParentsInRelativeBaseUrls) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT2S'>"
