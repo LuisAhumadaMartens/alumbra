@@ -246,6 +246,20 @@ jobs:
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.wasm
           test -f build/wasm-threaded/test/wasm/umbra_wasm_smoke_test.wasm
+      - name: Measure and check WASM bundle sizes
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+        working-directory: src
+        run: |
+          node --test tools/wasm/size-report.test.mjs
+          node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report"
+      - name: Publish WASM size report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-size-report
+          path: ${{ runner.temp }}/wasm-size-report
+          if-no-files-found: warn
       - name: Install pinned pnpm
         env:
           PNPM_VERSION: 12.16.1
