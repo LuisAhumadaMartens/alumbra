@@ -174,6 +174,37 @@ TEST(HlsParserTest, RejectsMalformedValuesForEveryAttributeKind) {
   }
 }
 
+TEST(HlsParserTest, ReportsSourceLineForDeferredVariantErrors) {
+  constexpr std::array<std::string_view, 10> variants = {
+      "BANDWIDTH=0",
+      "BANDWIDTH=1,CODECS=\"avc1.invalid\"",
+      "BANDWIDTH=1,RESOLUTION=0x720",
+      "BANDWIDTH=1,FRAME-RATE=0",
+      "BANDWIDTH=1,VIDEO-RANGE=INVALID",
+      "BANDWIDTH=1,AVERAGE-BANDWIDTH=0",
+      "BANDWIDTH=1,SCORE=invalid",
+      "BANDWIDTH=1,HDCP-LEVEL=invalid",
+      "BANDWIDTH=1,SUPPLEMENTAL-CODECS=\"invalid\"",
+      "BANDWIDTH=1,SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p\"",
+  };
+  for (const std::string_view attributes : variants) {
+    const std::string playlist =
+        "#EXTM3U\n#EXT-X-STREAM-INF:" + std::string(attributes) +
+        "\nfirst.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nsecond.m3u8\n";
+    const auto parsed = ParseHlsPlaylist(playlist);
+    ASSERT_FALSE(parsed.ok()) << attributes;
+    EXPECT_NE(parsed.status().message().find("line 2 EXT-X-STREAM-INF"),
+              std::string::npos)
+        << attributes << ": " << parsed.status();
+  }
+  const auto second = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nfirst.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=0\nsecond.m3u8\n");
+  ASSERT_FALSE(second.ok());
+  EXPECT_NE(second.status().message().find("line 4 EXT-X-STREAM-INF"),
+            std::string::npos);
+}
+
 TEST(HlsParserTest, ParsesMultivariantPlaylistAndDeferredMedia) {
   constexpr std::string_view input =
       "#EXTM3U\n"
@@ -469,6 +500,85 @@ TEST(HlsParserTest, ExpandsStandardVariableReferencesInPlaylistUris) {
       "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
       "https://cdn.test/{$missing}.m3u8\n");
   EXPECT_FALSE(undefined.ok());
+}
+
+TEST(HlsParserTest, PreservesUnmatchedBracesAfterVariableReferences) {
+  HlsParserOptions options;
+  options.query_parameters.emplace("token", "a1");
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:QUERYPARAM=\"token\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{token}/{$token}/open-{tail{\n",
+      options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/a1/a1/open-{tail{");
+}
+
+TEST(HlsParserTest, ExpandsStandardReferencesAfterLiteralOpeningBraces) {
+  HlsParserOptions options;
+  options.query_parameters.emplace("token", "a1");
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:QUERYPARAM=\"token\"\n"
+      "#EXT-X-SESSION-DATA:DATA-ID=\"example\",URI=\"open-{{$token}\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{token}/open-{{$token}/x{prefix-{$token}\n",
+      options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->session_data.size(), 1U);
+  EXPECT_EQ(parsed->hls->session_data[0].uri, "open-{a1");
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/a1/open-{a1/x{prefix-a1");
+
+  const auto undefined = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/open-{{$missing}\n");
+  EXPECT_FALSE(undefined.ok());
+  EXPECT_NE(undefined.status().message().find("undefined variable reference"),
+            std::string::npos);
+}
+
+TEST(HlsParserTest, PreservesUnmatchedBracesInUriAttributes) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-SESSION-DATA:DATA-ID=\"example\",URI=\"https://cdn.test/open{\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/close}.m3u8\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->session_data.size(), 1U);
+  EXPECT_EQ(parsed->hls->session_data[0].uri, "https://cdn.test/open{");
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/close}.m3u8");
+}
+
+TEST(HlsParserTest, RejectsUnterminatedStandardVariableReferences) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{$token\n");
+  EXPECT_FALSE(parsed.ok());
+  EXPECT_NE(parsed.status().message().find("unterminated variable reference"),
+            std::string::npos);
+  const auto after_literal = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{literal/{$token\n");
+  EXPECT_FALSE(after_literal.ok());
+  EXPECT_NE(
+      after_literal.status().message().find("unterminated variable reference"),
+      std::string::npos);
 }
 
 TEST(HlsParserTest, IgnoresUnknownTagsAndUnknownRequiredVariant) {

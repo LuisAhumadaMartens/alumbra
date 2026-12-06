@@ -622,6 +622,54 @@ TEST_F(ComposeTest, PreservesDefaultCaptionPlacement) {
   EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
 }
 
+TEST_F(ComposeTest, PreservesSingleCaptionGeometryInShortViewports) {
+  Compute(testing::Playing, Size{480, 270});
+  const Style style = StyleOf(tokens_);
+  auto cue = CaptionCue("A");
+  cue.size = 50;
+  auto inactive = CaptionCue("X");
+  inactive.start_time = 2;
+  inactive.end_time = 3;
+  for (const float scale : {1.0F, 2.0F}) {
+    penumbra::CaptionPreferences preferences;
+    preferences.font_size_scale = scale;
+    const float height = (style.large + style.medium) * scale;
+    for (const double position : {0.0, 50.0, 100.0}) {
+      cue.position = position;
+      const Size viewport{480, height / 2};
+      const auto list =
+          RunCaptions({inactive, cue}, 500000, viewport, preferences);
+      const auto boxes = CaptionBoxes(list);
+      ASSERT_EQ(boxes.size(), 1U);
+      EXPECT_FLOAT_EQ(boxes[0].x, 120.0F);
+      EXPECT_FLOAT_EQ(boxes[0].width, 240.0F);
+      EXPECT_FLOAT_EQ(boxes[0].height, height);
+      EXPECT_FLOAT_EQ(
+          boxes[0].y,
+          (viewport.height * static_cast<float>(position / 100)) - height);
+      const auto& glyph = std::get<GlyphCommand>(list.Commands()[1]);
+      const auto shaped = Shaper().Shape("A", TextDirection::kLeftToRight);
+      ASSERT_EQ(shaped.glyphs.size(), 1U);
+      EXPECT_FLOAT_EQ(glyph.origin.y,
+                      boxes[0].Bottom() - (style.small * scale) -
+                          (shaped.glyphs[0].y_offset * glyph.font_size));
+    }
+  }
+}
+
+TEST_F(ComposeTest, MultipleCaptionsStayClampedInShortViewports) {
+  Compute(testing::Playing, Size{480, 270});
+  const Style style = StyleOf(tokens_);
+  const float viewport_height = (style.large + style.medium) / 2;
+  const auto boxes = CaptionBoxes(RunCaptions(
+      {CaptionCue("A"), CaptionCue("B")}, 500000, Size{480, viewport_height}));
+  ASSERT_EQ(boxes.size(), 2U);
+  for (const Rect& box : boxes) {
+    EXPECT_FLOAT_EQ(box.y, 0);
+    EXPECT_FLOAT_EQ(box.height, viewport_height);
+  }
+}
+
 TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
   umbra::settings::Store store(umbra::settings::GetRegistry(),
                                umbra::settings::Platform::kMacos);

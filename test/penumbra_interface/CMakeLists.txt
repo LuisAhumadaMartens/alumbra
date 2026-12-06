@@ -64,7 +64,8 @@ set(_broken_port_expectations
   "broken_transport_arrival_regresses|TransportConformance|ArrivalTimesNeverDecrease"
   "broken_fallback_retains_recipients|FallbackDemuxerConformance|APortWithoutTheSlotAnswersUnimplemented"
   "broken_elementary_samples_before_streams|StreamProviderConformance|ElementaryStreamDeliversFixtureInOrder"
-  "broken_elementary_duplicate_error|StreamProviderConformance|ElementaryStreamReportsFixtureErrorOnce")
+  "broken_elementary_duplicate_error|StreamProviderConformance|ElementaryStreamReportsFixtureErrorOnce"
+  "broken_elementary_ignores_pause|StreamProviderConformance|ElementaryStreamPauseAndResumePreserveDelivery")
 foreach(_expectation IN LISTS _broken_port_expectations)
   string(REPLACE "|" ";" _fields "${_expectation}")
   list(GET _fields 0 _port)
