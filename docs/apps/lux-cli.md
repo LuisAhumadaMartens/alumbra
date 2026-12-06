@@ -14,6 +14,12 @@ lux-cli --list-settings
 
 Windowed playback is the default on desktop builds with the UI package enabled. `--headless` selects null video output and dummy audio output. Use `--help` to list all options. `--set key=value` can be repeated; each value is validated against the generated settings schema and applied to the player's integrator layer. Settings wired into the current playback configuration include `player.events.timeupdate_interval_ms`, `buffer.start_threshold_ms`, `buffer.rebuffer_threshold_ms`, `buffer.video_max_bytes` and `buffer.audio_max_bytes`.
 
+`--ca-bundle <path>` selects a PEM CA bundle for this player's HTTPS requests, replacing the default trust bundle. On macOS it bypasses SecTrust and the Keychain trust store. Certificate chain and hostname verification remain enabled. This creation-time transport option is not a runtime setting and has no effect on file or HTTP sources.
+
+The HTTPS integration test generates a short-lived localhost-only certificate with the `openssl` command, checks that
+the default trust and an IP-address hostname both reject it, then plays all four fixtures with the explicit bundle.
+The current source-read failure path reports TLS rejection as `LUX-1009` and exit 14.
+
 The settings index is embedded in the executable at build time, so listing and validating settings do not depend on the build directory remaining in place.
 
 The window uses the Antumbra desktop controls. `Space`, `k` and `MediaPlayPause` toggle playback; `j` and `l` seek back and forward; the arrow keys seek or adjust volume; `m` mutes; `f` toggles fullscreen; `Tab` and `Shift+Tab` move focus; `Enter` activates a focused control; and `Escape` backs out of a menu or hides the controls.
