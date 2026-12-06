@@ -68,6 +68,12 @@ state maps onto `networkState`, `readyState` and `paused`.
 The derivation order is: error, empty, no metadata, seeking, not yet prerolled, ended, below `HAVE_FUTURE_DATA`,
 playing, then ready or paused. `ready` applies only when the previous state was `prerolling` or `ready`.
 
+The `ended` attribute is not the same as the `ended` state. As in HTML, the attribute is true only while playback has
+ended and `loop` is off. Setting `loop` on an element that has ended makes the attribute false at once, without an
+event and without leaving the `ended` state: the position stays at the end, `paused` stays true and the next `play()`
+still seeks to the start. Clearing `loop` again while the element is still at the end makes the attribute true again.
+The state carried by an event holds the attribute as it was when the event was queued.
+
 ## Transition table
 
 Any state except `idle` can move to `idle`: `Load()` resets the element first, as the HTML load algorithm does.
@@ -126,8 +132,9 @@ the closer keyframe. Targets are clamped to zero and the known duration before r
 
 A seek advances the port ticket and resets per-track grants. A newer seek invalidates callbacks and samples from
 older tickets and replaces the in-flight target. The `seeking` event is queued only when entering the seeking
-state; completion queues `timeupdate` and `seeked` once the port has presentable data. A seek while paused leaves
-the port paused and still waits for the target frame to become ready.
+state; completion queues `timeupdate` and `seeked` once the port has presentable data, or once it reports that every
+stream drained, after which playback ends. A seek while paused leaves the port paused and still waits for the
+target frame to become ready.
 
 The `playback.seek.default_mode` setting is for UI controls. The HTML `currentTime` setter remains accurate and
 `fastSeek()` remains fast regardless of that UI default. The source contract and fake source cover keyframe

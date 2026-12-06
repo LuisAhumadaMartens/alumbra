@@ -167,9 +167,10 @@ Returns whether playback is paused.
 HTML counterpart: `paused`. It changes at once when Player::Play() or Player::Pause() is called.
 
 \fn bool umbra::player::Player::ended() const
-Returns whether playback has reached the end of the media.
+Returns true when playback has reached the end of the media and looping is off.
 
-HTML counterpart: `ended`.
+HTML counterpart: `ended`. Setting Player::set_loop() to true on an element that has ended makes this false at once;
+the position stays at the end and Player::paused() stays true.
 
 \fn bool umbra::player::Player::autoplay() const
 Returns whether playback starts as soon as enough data is buffered.
