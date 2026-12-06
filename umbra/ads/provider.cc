@@ -170,7 +170,7 @@ void BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed) {
   progress.current_time = elapsed;
   const std::uint64_t generation = ad_generation_;
   Emit(progress);
-  if (generation != ad_generation_ || !active_ad_) {
+  if (destroyed_ || !active_ad_ || ad_generation_ != generation) {
     return;
   }
   if (active_ad_->skippable && active_ad_->skip_offset.is_finite() &&
@@ -197,7 +197,7 @@ void BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed) {
     event.quartile = quartile;
     last_quartile_ = quartile;
     Emit(event);
-    if (generation != ad_generation_) {
+    if (destroyed_ || !active_ad_ || ad_generation_ != generation) {
       return;
     }
   }
@@ -265,8 +265,9 @@ const std::vector<AdBreak>& BuiltInAdProvider::Breaks() const {
 }
 
 void BuiltInAdProvider::Emit(const AdProviderEvent& event) const {
-  if (event_callback_) {
-    event_callback_(event);
+  const AdProviderEventCallback callback = event_callback_;
+  if (callback) {
+    callback(event);
   }
 }
 
