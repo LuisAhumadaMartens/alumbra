@@ -37,6 +37,9 @@ absl::Status MergeHlsDateRanges(
   }
   HlsPresentationExtension merged =
       next.hls.value_or(previous.hls.value_or(HlsPresentationExtension{}));
+  if (next.hls_strict_date_ranges.has_value()) {
+    merged.strict_date_ranges = *next.hls_strict_date_ranges;
+  }
   if (previous.hls) {
     for (const HlsDateRange& old_range : previous.hls->date_ranges) {
       const auto current = std::ranges::find_if(

@@ -404,6 +404,7 @@ class HlsParser {
         options_(options),
         variables_(options.imported_variables) {
     result_.protocol = Protocol::kHls;
+    result_.hls_strict_date_ranges = options.strict;
     hls_.strict_date_ranges = options.strict;
   }
 
@@ -430,7 +431,9 @@ class HlsParser {
       }
     }
     result_.ad_breaks = std::move(ad_breaks_);
-    result_.hls = std::move(hls_);
+    if (has_hls_metadata_) {
+      result_.hls = std::move(hls_);
+    }
     const auto built = BuildPresentation(result_);
     if (!built.ok()) {
       return built.status();
@@ -502,6 +505,7 @@ class HlsParser {
         return HandleStart(line);
       case Tag::kIndependent:
         hls_.independent_segments = true;
+        has_hls_metadata_ = true;
         return absl::OkStatus();
       case Tag::kExtinf:
         return HandleExtinf(line);
@@ -536,6 +540,7 @@ class HlsParser {
         return HandleBitrate(line);
       case Tag::kIframeOnly:
         iframe_only_ = true;
+        has_hls_metadata_ = true;
         return absl::OkStatus();
       case Tag::kPart:
         return HandlePart(line);
@@ -682,6 +687,7 @@ class HlsParser {
         }
       }
       hls_.renditions.push_back(std::move(record));
+      has_hls_metadata_ = true;
     }
     return absl::OkStatus();
   }
@@ -739,6 +745,7 @@ class HlsParser {
       data.uri = Resolve(options_.base_uri, *expanded);
     }
     hls_.session_data.push_back(std::move(data));
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -752,6 +759,7 @@ class HlsParser {
       return key.status();
     }
     hls_.session_keys.push_back(std::move(*key));
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -853,6 +861,7 @@ class HlsParser {
     hls_.content_steering =
         HlsContentSteering{.server_uri = Resolve(options_.base_uri, *expanded),
                            .pathway_id = Get(*parsed, "PATHWAY-ID")};
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -872,6 +881,7 @@ class HlsParser {
     hls_.start_offset =
         penumbra::TimeDelta::FromMicroseconds(MicrosecondsFromSeconds(*value));
     hls_.start_time_precise = IsYes(*parsed, "PRECISE");
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1072,6 +1082,7 @@ class HlsParser {
       date_range_indexes_.emplace(range.id, hls_.date_ranges.size());
       hls_.date_ranges.push_back(range);
     }
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1260,6 +1271,7 @@ class HlsParser {
       part.byte_range = ByteRange{.offset = offset, .length = length};
     }
     pending_parts_.push_back(std::move(part));
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1278,6 +1290,7 @@ class HlsParser {
     }
     hls_.part_target_duration = penumbra::TimeDelta::FromMicroseconds(
         MicrosecondsFromSeconds(*seconds));
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1312,6 +1325,7 @@ class HlsParser {
       return length_status;
     }
     hls_.preload_hint = std::move(hint);
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1342,6 +1356,7 @@ class HlsParser {
       return part_status;
     }
     hls_.rendition_reports.push_back(std::move(report));
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1369,6 +1384,7 @@ class HlsParser {
       return part_status;
     }
     has_server_control_ = true;
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1382,6 +1398,7 @@ class HlsParser {
         hls_.skipped_segments < 0) {
       return Failure(line_number_, "EXT-X-SKIP", "invalid SKIPPED-SEGMENTS");
     }
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -1391,6 +1408,7 @@ class HlsParser {
       return Failure(line_number_, "EXT-X-PROGRAM-ID", "invalid value");
     }
     hls_.program_id = program_id;
+    has_hls_metadata_ = true;
     return absl::OkStatus();
   }
 
@@ -2115,6 +2133,7 @@ class HlsParser {
   bool vod_ = false;
   bool iframe_only_ = false;
   bool pending_gap_ = false;
+  bool has_hls_metadata_ = false;
   bool has_server_control_ = false;
   std::size_t line_number_ = 0;
 };

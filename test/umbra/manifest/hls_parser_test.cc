@@ -911,6 +911,7 @@ TEST(HlsParserTest, StrictEndOnNextRequiresClassAndExcludesEndAndDuration) {
 TEST(HlsParserTest, StrictRefreshValidatesMergedEndOnNextAttributes) {
   constexpr std::string_view first_playlist =
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-START:TIME-OFFSET=-2\n"
       "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",END-ON-NEXT=YES\n"
       "#EXTINF:4,\na.ts\n";
   HlsParserOptions options;
@@ -989,6 +990,7 @@ TEST(HlsParserTest, StrictRefreshValidatesMergedEndOnNextAttributes) {
   ASSERT_TRUE(relaxed.ok()) << relaxed.status();
   ASSERT_TRUE((*relaxed)->hls.has_value());
   EXPECT_FALSE((*relaxed)->hls->strict_date_ranges);
+  EXPECT_EQ((*relaxed)->hls->start_offset, (*base)->hls->start_offset);
 }
 
 TEST(HlsParserTest, RepeatedDateRangeConflictFollowsStrictMode) {
