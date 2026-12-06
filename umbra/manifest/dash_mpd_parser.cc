@@ -1185,7 +1185,7 @@ absl::StatusOr<DurationParts> ParseDurationParts(std::string_view text) {
 
 absl::StatusOr<std::int64_t> CalendarDurationMicros(const DurationParts& parts,
                                                     absl::Time anchor) {
-  constexpr std::int64_t kMaxCalendarMonths = 12 * 100'000;
+  constexpr std::int64_t kMaxCalendarMonths = 12LL * 100'000;
   if (parts.years > kMaxCalendarMonths / 12 ||
       parts.months > kMaxCalendarMonths) {
     return InvalidManifest("xs:duration calendar value overflows");
