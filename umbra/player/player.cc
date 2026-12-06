@@ -19,10 +19,11 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
-#include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
@@ -103,31 +104,6 @@ MediaErrorCode ToPublic(pipeline::MediaErrorCode code) {
   }
   return MediaErrorCode::kDecode;
 }
-
-class UnsupportedSource final : public pipeline::SampleSource {
- public:
-  void Open(std::shared_ptr<pipeline::SampleSink> sink) override {
-    const base::ErrorCatalogueEntry* entry =
-        base::FindError(base::ErrorCode::kCodecUnsupported);
-    sink->OnOpenFailed({entry->code,
-                        entry->category,
-                        entry->severity,
-                        entry->retryable,
-                        {{"reason", "no source handles this resource"}},
-                        nullptr});
-  }
-  void RequestSamples([[maybe_unused]] penumbra::SeekTicket ticket,
-                      [[maybe_unused]] uint32_t track_id,
-                      [[maybe_unused]] size_t max_samples) override {}
-  [[nodiscard]] pipeline::SeekPoint ResolveSeek(
-      penumbra::MediaTime position, [[maybe_unused]] pipeline::SeekMode mode,
-      [[maybe_unused]] pipeline::FastSeekSnap snap) const override {
-    return {.presentation_time = position, .decode_time = position};
-  }
-  void Seek([[maybe_unused]] penumbra::SeekTicket ticket,
-            [[maybe_unused]] penumbra::MediaTime position) override {}
-  void Close() override {}
-};
 
 struct Listener {
   EventType type = EventType::kLoadStart;
@@ -455,20 +431,36 @@ class Player::Impl {
     if (options.on_events_available) {
       machine_.Events().SetNotifyHook(std::move(options.on_events_available));
     }
-    settings_.SetChangeHandler(
-        [this, alive = std::weak_ptr<int>(alive_)](std::string_view key,
-                                                   const SettingValue& value) {
-          if (control_ == nullptr) {
-            return;
-          }
+    settings_.SetChangeHandler([this, alive = std::weak_ptr<int>(alive_)](
+                                   std::string_view key,
+                                   const SettingValue& value) {
+      if (key == "network.tls.post_quantum") {
+        const absl::Status status = ConfigureTlsPostQuantumMode(value);
+        if (!status.ok() && control_ != nullptr) {
+          const std::string message = absl::StrCat(status.message());
           static_cast<void>(control_->PostTask(
-              [this, alive, owned_key = std::string(key), value] {
+              [this, alive, message] {
                 if (!alive.expired()) {
-                  ApplySetting(owned_key, value);
+                  Log(TraceCategory::kNet, LogLevel::kError,
+                      absl::StrCat("cannot configure TLS post-quantum mode: ",
+                                   message));
                 }
               },
               absl::ZeroDuration()));
-        });
+        }
+        return;
+      }
+      if (control_ == nullptr) {
+        return;
+      }
+      static_cast<void>(control_->PostTask(
+          [this, alive, owned_key = std::string(key), value] {
+            if (!alive.expired()) {
+              ApplySetting(owned_key, value);
+            }
+          },
+          absl::ZeroDuration()));
+    });
     text_track_events_ =
         tracks_.AddEventListener([this](TextTrackListEventType type) {
           switch (type) {
@@ -500,28 +492,26 @@ class Player::Impl {
       machine_.Load(nullptr);
       return;
     }
-    std::unique_ptr<pipeline::SampleSource> source;
-    if (!src_.empty() && resolve_source_) {
-      const auto languages = settings_.Get("tracks.audio.preferred_languages");
-      const auto descriptions =
-          settings_.Get("tracks.audio.prefer_descriptions");
-      std::vector<std::string> preferred_languages;
-      if (languages.has_value() &&
-          std::holds_alternative<std::vector<std::string>>(*languages)) {
-        preferred_languages = std::get<std::vector<std::string>>(*languages);
-      }
-      const bool prefer_descriptions =
-          descriptions.has_value() &&
-                  std::holds_alternative<bool>(*descriptions)
-              ? std::get<bool>(*descriptions)
-              : false;
-      source = resolve_source_(src_, &tracks_, TextTrackOptions(),
-                               preferred_languages, prefer_descriptions);
+    machine_.Load([this] { return ResolveSource(); });
+  }
+
+  std::unique_ptr<pipeline::SampleSource> ResolveSource() {
+    if (src_.empty() || !resolve_source_) {
+      return nullptr;
     }
-    if (source == nullptr) {
-      source = std::make_unique<UnsupportedSource>();
+    const auto languages = settings_.Get("tracks.audio.preferred_languages");
+    const auto descriptions = settings_.Get("tracks.audio.prefer_descriptions");
+    std::vector<std::string> preferred_languages;
+    if (languages.has_value() &&
+        std::holds_alternative<std::vector<std::string>>(*languages)) {
+      preferred_languages = std::get<std::vector<std::string>>(*languages);
     }
-    machine_.Load(std::move(source));
+    const bool prefer_descriptions =
+        descriptions.has_value() && std::holds_alternative<bool>(*descriptions)
+            ? std::get<bool>(*descriptions)
+            : false;
+    return resolve_source_(src_, &tracks_, TextTrackOptions(),
+                           preferred_languages, prefer_descriptions);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {
@@ -557,9 +547,9 @@ class Player::Impl {
       return false;
     }
     if (fast) {
-      static_cast<void>(machine_.FastSeek(FromSeconds(seconds)));
+      static_cast<void>(machine_.FastSeek(FromSeconds(seconds), seconds));
     } else {
-      static_cast<void>(machine_.Seek(FromSeconds(seconds)));
+      static_cast<void>(machine_.Seek(FromSeconds(seconds), seconds));
     }
     UpdateTracks();
     return true;
@@ -567,6 +557,11 @@ class Player::Impl {
 
   double CurrentTime() {
     UpdateTracks();
+    const std::optional<double> default_start_position =
+        machine_.DefaultStartPositionSeconds();
+    if (default_start_position.has_value()) {
+      return *default_start_position;
+    }
     return ToSeconds(machine_.CurrentTime());
   }
 
@@ -741,7 +736,10 @@ class Player::Impl {
     RefreshTrackLists();
     const std::weak_ptr<int> alive = alive_;
     const std::shared_ptr<Registry> registry = registry_;
-    for (pipeline::QueueEntry& entry : machine_.Events().Drain()) {
+    pipeline::EventQueue& queue = machine_.Events();
+    std::vector<pipeline::QueueEntry> entries = queue.Drain();
+    const std::uint64_t drop_count = queue.DropCount();
+    for (pipeline::QueueEntry& entry : entries) {
       if (alive.expired()) {
         return;
       }
@@ -749,7 +747,7 @@ class Player::Impl {
         if (completion->callback) {
           completion->callback(std::move(completion->result));
         }
-      } else {
+      } else if (queue.DropCount() == drop_count) {
         Deliver(std::get<pipeline::MediaEvent>(entry), *registry, alive);
       }
     }
@@ -848,6 +846,34 @@ class Player::Impl {
                                 ? pipeline::FastSeekSnap::kNearest
                                 : pipeline::FastSeekSnap::kPrevious;
     return config;
+  }
+
+  absl::Status ConfigureTlsPostQuantumMode(const SettingValue& value) {
+    if (!std::holds_alternative<std::string>(value)) {
+      return absl::InvalidArgumentError(
+          "TLS post-quantum mode must be a string");
+    }
+    const auto& selected = std::get<std::string>(value);
+    auto mode = penumbra::TlsPostQuantumMode::kPrefer;
+    if (selected == "prefer") {
+      mode = penumbra::TlsPostQuantumMode::kPrefer;
+    } else if (selected == "off") {
+      mode = penumbra::TlsPostQuantumMode::kOff;
+    } else if (selected == "require") {
+      mode = penumbra::TlsPostQuantumMode::kRequire;
+    } else {
+      return absl::InvalidArgumentError(
+          absl::StrCat("unsupported TLS post-quantum mode: ", selected));
+    }
+    if (port_ == nullptr) {
+      return absl::OkStatus();
+    }
+    const auto transport = port_->GetHttpTransport();
+    if (!transport.ok()) {
+      return transport.status();
+    }
+    (*transport)->SetTlsPostQuantumMode(mode);
+    return absl::OkStatus();
   }
 
   void ApplySetting(std::string_view key, const SettingValue& value) {
