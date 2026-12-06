@@ -261,8 +261,7 @@ class CapturingVideoSink final : public VideoSink {
           std::chrono::duration_cast<std::chrono::microseconds>(
               now - playback_anchor);
       const auto due = frames_->TakeDueFrame(
-          anchored ? MediaTime::FromMicroseconds(elapsed.count())
-                   : MediaTime::Zero());
+          anchored ? capture_->PlaybackMediaTime(elapsed) : MediaTime::Zero());
       PresentRequest request;
       request.frame = due.has_value() ? &*due : nullptr;
       request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
