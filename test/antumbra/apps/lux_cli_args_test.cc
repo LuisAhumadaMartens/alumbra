@@ -38,6 +38,20 @@ TEST(ArgumentsTest, RejectsMissingSource) {
   EXPECT_EQ(result.error, "a URL or path is required");
 }
 
+TEST(ArgumentsTest, EndsOptionsBeforeDashPrefixedSource) {
+  const ParseResult result = ParseArguments({"--headless", "--", "-movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  EXPECT_TRUE(result.options.headless);
+  EXPECT_EQ(result.options.source, "-movie.mkv");
+  EXPECT_EQ(ParseArguments({"--", "--headless"}).options.source, "--headless");
+  EXPECT_EQ(ParseArguments({"--"}).error, "a URL or path is required");
+  EXPECT_EQ(ParseArguments({"movie.mkv", "--", "--headless"}).error,
+            "only one source may be specified");
+  EXPECT_EQ(ParseArguments({"--start", "--", "movie.mkv"}).error,
+            "--start requires a value");
+  EXPECT_EQ(ParseArguments({"--unknown"}).error, "unknown option: --unknown");
+}
+
 TEST(ArgumentsTest, ParsesCaBundlePath) {
   const auto result =
       ParseArguments({"--ca-bundle", "roots.pem", "https://localhost/video"});

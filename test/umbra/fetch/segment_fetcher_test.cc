@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -23,6 +25,7 @@
 #include "umbra/base/status.h"
 #include "umbra/fetch/fetch_types.h"
 #include "umbra/manifest/hls_parser.h"
+#include "umbra/manifest/presentation.h"
 #include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
@@ -1065,6 +1068,415 @@ TEST(SegmentFetcherTest, DeferredIndexIsResolvedThroughTheResolver) {
               ElementsAre("https://cdn.test/v1/media.m3u8"));
   EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
               ElementsAre(0, 1));
+}
+
+TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
+  struct Case {
+    manifest::ByteRange index;
+    manifest::ByteRange init;
+    manifest::ByteRange combined;
+  };
+  const std::vector<Case> cases = {
+      {.index = {.offset = 10, .length = 4},
+       .init = {.offset = 6, .length = 4},
+       .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 6, .length = 4},
+       .init = {.offset = 10, .length = 4},
+       .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 10, .length = 6},
+       .init = {.offset = 6, .length = 6},
+       .combined = {.offset = 6, .length = 10}},
+      {.index = {.offset = 8, .length = 2},
+       .init = {.offset = 6, .length = 8},
+       .combined = {.offset = 6, .length = 8}},
+      {.index = {.offset = 6, .length = 8},
+       .init = {.offset = 8, .length = 2},
+       .combined = {.offset = 6, .length = 8}},
+  };
+  for (const auto& test : cases) {
+    Fixture fixture;
+    manifest::IndexLocation location;
+    location.source = manifest::IndexLocation::Source::kDashSegmentBase;
+    location.uri = "https://cdn.test/video.mp4";
+    location.byte_range = test.index;
+    location.init_section =
+        manifest::InitSection{.uri = location.uri, .byte_range = test.init};
+    manifest::ExplicitSegmentIndexParameters parameters;
+    parameters.init_sections.push_back(*location.init_section);
+    manifest::Segment segment;
+    segment.sequence_number = 0;
+    segment.start = Seconds(0);
+    segment.duration = penumbra::TimeDelta::FromSeconds(4);
+    segment.uri = "https://cdn.test/segment.m4s";
+    segment.init_index = 0;
+    parameters.segments.push_back(segment);
+    auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+    ASSERT_TRUE(index.ok()) << index.status();
+    fixture.resolver->index = *index;
+    manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+    track.segments = manifest::SegmentIndexProvider::Deferred(location);
+    penumbra::test::HttpScript script;
+    script.status = 206;
+    std::vector<std::uint8_t> body;
+    for (auto i = test.combined.offset;
+         i < test.combined.offset + test.combined.length; ++i) {
+      body.push_back(static_cast<std::uint8_t>(i));
+    }
+    const auto middle = body.size() / 2;
+    script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(
+             std::span<const std::uint8_t>(body).first(middle)),
+         .arrival_time = absl::ZeroDuration()});
+    script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(
+             std::span<const std::uint8_t>(body).subspan(middle)),
+         .arrival_time = absl::ZeroDuration()});
+    ASSERT_TRUE(fixture.transport->SetScript(std::move(script)).ok());
+    FetchConfig config;
+    config.init_cache_max_entries = 1;
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+    auto requests = fixture.transport->Requests();
+    ASSERT_EQ(requests.size(), 1U);
+    ASSERT_TRUE(requests[0].range.has_value());
+    EXPECT_EQ(requests[0].range->offset, test.combined.offset);
+    EXPECT_EQ(requests[0].range->length, test.combined.length);
+    fixture.transport->Pump();
+    fixture.env.RunUntilIdle();
+    ASSERT_EQ(fixture.resolver->bodies.size(), 1U);
+    EXPECT_EQ(fixture.resolver->ranges[0], location.byte_range);
+    const auto index_bytes = fixture.resolver->bodies[0];
+    ASSERT_EQ(index_bytes.size(), test.index.length);
+    for (size_t i = 0; i < index_bytes.size(); ++i) {
+      EXPECT_EQ(index_bytes.span()[i], test.index.offset + i);
+    }
+    ASSERT_EQ(fixture.sink->init_bytes.size(), 1U);
+    const auto init_bytes = fixture.sink->init_bytes[0];
+    ASSERT_EQ(init_bytes.size(), test.init.length);
+    for (size_t i = 0; i < init_bytes.size(); ++i) {
+      EXPECT_EQ(init_bytes.span()[i], test.init.offset + i);
+    }
+    EXPECT_TRUE(fixture.sink->events[1].from_cache);
+    requests = fixture.transport->Requests();
+    EXPECT_EQ(std::ranges::count_if(requests,
+                                    [](const auto& request) {
+                                      return request.request_class ==
+                                             penumbra::RequestClass::kInit;
+                                    }),
+              0);
+    fixture.Run([&] { fixture.fetcher.reset(); });
+    EXPECT_EQ(index_bytes.span().front(), test.index.offset);
+    EXPECT_EQ(init_bytes.span().front(), test.init.offset);
+  }
+}
+
+TEST(SegmentFetcherTest, CombinedInitSurvivesSeekDuringIndexCallback) {
+  Fixture fixture;
+  manifest::IndexLocation location;
+  location.source = manifest::IndexLocation::Source::kDashSegmentBase;
+  location.uri = "https://cdn.test/video.mp4";
+  location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
+  location.init_section = manifest::InitSection{
+      .uri = location.uri,
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.init_sections.push_back(*location.init_section);
+  manifest::Segment segment;
+  segment.sequence_number = 0;
+  segment.start = Seconds(0);
+  segment.duration = penumbra::TimeDelta::FromSeconds(4);
+  segment.uri = "https://cdn.test/segment.m4s";
+  segment.init_index = 0;
+  parameters.segments.push_back(segment);
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  ASSERT_TRUE(index.ok()) << index.status();
+  fixture.resolver->index = *index;
+  manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+  track.segments = manifest::SegmentIndexProvider::Deferred(location);
+  ASSERT_TRUE(fixture.transport->SetScript(BodyScript(4, 206)).ok());
+  FetchConfig config;
+  config.init_cache_max_entries = 1;
+  fixture.Create(config);
+  fixture.sink->on_index_resolved = [&](StreamKind) {
+    fixture.fetcher->Seek(Seconds(0));
+  };
+  fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+  fixture.transport->Pump();
+  fixture.env.RunUntilIdle();
+  ASSERT_EQ(fixture.sink->init_bytes.size(), 1U);
+  EXPECT_THAT(fixture.sink->init_bytes[0].span(), ElementsAre(1, 1, 1, 1));
+  for (const auto& request : fixture.transport->Requests()) {
+    EXPECT_NE(request.request_class, penumbra::RequestClass::kInit);
+  }
+}
+
+void CheckCombinedInitAfterEviction(bool seek_during_init) {
+  Fixture fixture;
+  manifest::IndexLocation video;
+  video.source = manifest::IndexLocation::Source::kDashSegmentBase;
+  video.uri = "https://cdn.test/video.mp4";
+  video.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
+  video.init_section = manifest::InitSection{
+      .uri = video.uri,
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+  manifest::IndexLocation audio = video;
+  audio.uri = "https://cdn.test/audio.mp4";
+  audio.init_section->uri = audio.uri;
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.init_sections.push_back(*video.init_section);
+  manifest::Segment segment;
+  segment.sequence_number = 0;
+  segment.start = Seconds(0);
+  segment.duration = penumbra::TimeDelta::FromSeconds(4);
+  segment.uri = "https://cdn.test/segment.m4s";
+  segment.init_index = 0;
+  parameters.segments.push_back(segment);
+  auto audio_parameters = parameters;
+  audio_parameters.init_sections[0] = *audio.init_section;
+  auto audio_index =
+      manifest::ExplicitSegmentIndex::Create(std::move(audio_parameters));
+  ASSERT_TRUE(audio_index.ok()) << audio_index.status();
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  ASSERT_TRUE(index.ok()) << index.status();
+  fixture.resolver->index = *index;
+  fixture.resolver->indexes[audio.uri] = *audio_index;
+  manifest::Track video_track = *MakeDeferredTrack("v1", video.uri);
+  video_track.segments = manifest::SegmentIndexProvider::Deferred(video);
+  manifest::Track audio_track = *MakeDeferredTrack("a1", audio.uri);
+  audio_track.format = manifest::AudioTrackFormat{};
+  audio_track.segments = manifest::SegmentIndexProvider::Deferred(audio);
+  ASSERT_TRUE(fixture.transport->SetScript(BodyScript(4, 206)).ok());
+  FetchConfig config;
+  config.init_cache_max_entries = 1;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(video_track)));
+  fixture.Select(StreamKind::kAudio, manifest::Freeze(std::move(audio_track)));
+  ASSERT_EQ(fixture.transport->Requests().size(), 2U);
+  bool reentered = false;
+  std::optional<uint64_t> seek_generation;
+  fixture.sink->on_index_resolved = [&](StreamKind kind) {
+    if (kind == StreamKind::kVideo) {
+      reentered = true;
+      fixture.transport->Pump();
+      fixture.env.RunUntilIdle();
+    }
+  };
+  fixture.sink->on_init_segment = [&](StreamKind kind) {
+    if (seek_during_init && kind == StreamKind::kVideo &&
+        !seek_generation.has_value()) {
+      seek_generation = fixture.fetcher->Seek(Seconds(0));
+    }
+  };
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_EQ(fixture.transport->Pump(1), 1U);
+  }
+  fixture.env.RunUntilIdle();
+  EXPECT_TRUE(reentered);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kIndex), 2U);
+  std::vector<uint64_t> video_init_generations;
+  for (const Event& event : fixture.sink->events) {
+    if (event.kind == Event::Kind::kInit &&
+        event.stream == StreamKind::kVideo) {
+      video_init_generations.push_back(event.generation);
+    }
+  }
+  if (seek_during_init) {
+    ASSERT_TRUE(seek_generation.has_value());
+    ASSERT_EQ(video_init_generations.size(), 2U);
+    EXPECT_NE(video_init_generations[0], *seek_generation);
+    EXPECT_EQ(video_init_generations[1], *seek_generation);
+  } else {
+    EXPECT_EQ(video_init_generations.size(), 1U);
+  }
+  for (const auto& bytes : fixture.sink->init_bytes) {
+    EXPECT_THAT(bytes.span(), ElementsAre(1, 1, 1, 1));
+  }
+  for (const auto& request : fixture.transport->Requests()) {
+    EXPECT_NE(request.request_class, penumbra::RequestClass::kInit);
+  }
+}
+
+TEST(SegmentFetcherTest, CombinedInitSurvivesEvictionBeforePlanning) {
+  CheckCombinedInitAfterEviction(false);
+}
+
+TEST(SegmentFetcherTest, CombinedInitSurvivesSeekDuringInitAfterEviction) {
+  CheckCombinedInitAfterEviction(true);
+}
+
+TEST(SegmentFetcherTest, SeparateDashRangesFetchInitializationNormally) {
+  for (const bool different_url : {false, true}) {
+    Fixture fixture;
+    manifest::IndexLocation location;
+    location.source = manifest::IndexLocation::Source::kDashSegmentBase;
+    location.uri = "https://cdn.test/video.mp4";
+    location.byte_range = manifest::ByteRange{.offset = 10, .length = 4};
+    location.init_section = manifest::InitSection{
+        .uri = different_url ? "https://cdn.test/init.mp4" : location.uri,
+        .byte_range = manifest::ByteRange{.offset = 5, .length = 4}};
+    if (different_url) {
+      location.init_section->byte_range->offset = 6;
+    }
+    manifest::ExplicitSegmentIndexParameters parameters;
+    parameters.init_sections.push_back(*location.init_section);
+    manifest::Segment segment;
+    segment.sequence_number = 0;
+    segment.start = Seconds(0);
+    segment.duration = penumbra::TimeDelta::FromSeconds(4);
+    segment.uri = "https://cdn.test/segment.m4s";
+    segment.init_index = 0;
+    parameters.segments.push_back(segment);
+    auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+    ASSERT_TRUE(index.ok()) << index.status();
+    fixture.resolver->index = *index;
+    manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+    track.segments = manifest::SegmentIndexProvider::Deferred(location);
+    auto script = BodyScript(2, 206);
+    ASSERT_TRUE(fixture.transport->SetScript(script).ok());
+    fixture.Create();
+    fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+    fixture.transport->Pump();
+    fixture.env.RunUntilIdle();
+    const auto requests = fixture.transport->Requests();
+    ASSERT_GE(requests.size(), 2U);
+    const auto init = std::ranges::find_if(requests, [](const auto& request) {
+      return request.request_class == penumbra::RequestClass::kInit;
+    });
+    ASSERT_NE(init, requests.end());
+    EXPECT_EQ(init->url, location.init_section->uri);
+    ASSERT_TRUE(init->range.has_value());
+    EXPECT_EQ(init->range->offset, location.init_section->byte_range->offset);
+    EXPECT_EQ(init->range->length, location.init_section->byte_range->length);
+    fixture.transport->Pump();
+    fixture.env.RunUntilIdle();
+    ASSERT_EQ(fixture.sink->init_bytes.size(), 1U);
+    EXPECT_EQ(fixture.sink->init_bytes[0].size(), 4U);
+    EXPECT_FALSE(fixture.sink->events[1].from_cache);
+  }
+}
+
+TEST(SegmentFetcherTest, RejectsIncompleteCombinedDashResponse) {
+  Fixture fixture;
+  manifest::IndexLocation location;
+  location.source = manifest::IndexLocation::Source::kDashSegmentBase;
+  location.uri = "https://cdn.test/video.mp4";
+  location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
+  location.init_section = manifest::InitSection{
+      .uri = location.uri,
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+  manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+  track.segments = manifest::SegmentIndexProvider::Deferred(location);
+  ASSERT_TRUE(fixture.transport->SetScript(BodyScript(2, 206)).ok());
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+  fixture.Settle();
+  EXPECT_TRUE(fixture.resolver->bodies.empty());
+  EXPECT_TRUE(fixture.sink->init_bytes.empty());
+  ASSERT_EQ(fixture.sink->errors.size(), 1U);
+  EXPECT_EQ(fixture.sink->errors[0].code(), absl::StatusCode::kDataLoss);
+}
+
+TEST(SegmentFetcherTest, CancelledCombinedDashRequestDoesNotPopulateCache) {
+  Fixture fixture;
+  manifest::IndexLocation location;
+  location.source = manifest::IndexLocation::Source::kDashSegmentBase;
+  location.uri = "https://cdn.test/video.mp4";
+  location.byte_range = manifest::ByteRange{.offset = 4, .length = 4};
+  location.init_section = manifest::InitSection{
+      .uri = location.uri,
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+  manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+  track.segments = manifest::SegmentIndexProvider::Deferred(location);
+  ASSERT_TRUE(fixture.transport->SetScript(BodyScript(4, 206)).ok());
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+  fixture.Run([&] { fixture.fetcher->ClearTrack(StreamKind::kVideo); });
+  fixture.Settle();
+  EXPECT_TRUE(fixture.resolver->bodies.empty());
+  EXPECT_TRUE(fixture.sink->init_bytes.empty());
+  size_t cache_size = 1;
+  fixture.Run([&] { cache_size = fixture.fetcher->InitCacheSize(); });
+  EXPECT_EQ(cache_size, 0U);
+}
+
+TEST(SegmentFetcherTest, RejectsOverflowingDashIndexRangeBeforeRequest) {
+  Fixture fixture;
+  manifest::IndexLocation location;
+  location.source = manifest::IndexLocation::Source::kDashSegmentBase;
+  location.uri = "https://cdn.test/video.mp4";
+  location.byte_range = manifest::ByteRange{
+      .offset = std::numeric_limits<std::int64_t>::max() - 1, .length = 4};
+  location.init_section = manifest::InitSection{
+      .uri = location.uri,
+      .byte_range = manifest::ByteRange{.offset = 0, .length = 4}};
+  manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+  track.segments = manifest::SegmentIndexProvider::Deferred(location);
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+  EXPECT_TRUE(fixture.transport->Requests().empty());
+  ASSERT_EQ(fixture.sink->errors.size(), 1U);
+  EXPECT_EQ(fixture.sink->errors[0].code(), absl::StatusCode::kInvalidArgument);
+}
+
+TEST(SegmentFetcherTest, DoesNotCombineIneligibleDashRanges) {
+  struct Case {
+    std::optional<manifest::ByteRange> index;
+    std::optional<manifest::ByteRange> init;
+    std::string init_uri;
+    manifest::IndexLocation::Source source;
+  };
+  using Source = manifest::IndexLocation::Source;
+  const auto max = std::numeric_limits<std::int64_t>::max();
+  const std::vector<Case> cases = {
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = 5, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = 6, .length = 4},
+       .init_uri = "https://cdn.test/other.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = std::nullopt,
+       .init = manifest::ByteRange{.offset = 6, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = std::nullopt,
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = max - 1, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = -1, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kDashSegmentBase},
+      {.index = manifest::ByteRange{.offset = 10, .length = 4},
+       .init = manifest::ByteRange{.offset = 6, .length = 4},
+       .init_uri = "https://cdn.test/video.mp4",
+       .source = Source::kHlsMediaPlaylist},
+  };
+  for (const auto& test : cases) {
+    Fixture fixture;
+    manifest::IndexLocation location;
+    location.source = test.source;
+    location.uri = "https://cdn.test/video.mp4";
+    location.byte_range = test.index;
+    location.init_section =
+        manifest::InitSection{.uri = test.init_uri, .byte_range = test.init};
+    manifest::Track track = *MakeDeferredTrack("v1", location.uri);
+    track.segments = manifest::SegmentIndexProvider::Deferred(location);
+    fixture.Create();
+    fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_EQ(requests.size(), 1U);
+    EXPECT_EQ(requests[0].range.has_value(), test.index.has_value());
+    if (test.index.has_value()) {
+      EXPECT_EQ(requests[0].range->offset, test.index->offset);
+      EXPECT_EQ(requests[0].range->length, test.index->length);
+    }
+  }
 }
 
 TEST(SegmentFetcherTest, LiveStreamWaitsForNewSegments) {
