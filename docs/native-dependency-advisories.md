@@ -111,18 +111,130 @@ is an ancestor of the 9.1 tag according to the GitHub compare API.
 
 ## Remaining FFmpeg findings
 
-The following identifiers have not had their code paths or individual 9.1
-fixes verified. Grouping by severity does not exempt them. The 9.0.2 OSV
-query matched the first groups; the remaining groups were returned by the
-NVD 9.0.2 CPE query. The two 2025 Git-master advisories use date-based CPE
-ranges, so their applicability to a release tag is uncertain.
+Each configuration observation below is for FFmpeg 9.1 on macOS arm64.
+The named generated `CONFIG_` flags are zero. They identify an entry point or
+feature mentioned in the advisory; they do not prove that shared code is
+unreachable. The 9.0.2 overlay used the same component exclusions. No 9.1
+fix has been independently verified for these rows. An NVD description or
+OSV range ending at 9.0.2 is not by itself proof of a code fix.
 
-| Source and severity | Identifiers |
-|---|---|
-| OSV Medium | [CVE-2026-107675](https://osv.dev/vulnerability/CVE-2026-107675), [CVE-2026-107676](https://osv.dev/vulnerability/CVE-2026-107676), [CVE-2026-107677](https://osv.dev/vulnerability/CVE-2026-107677), [CVE-2026-125064](https://osv.dev/vulnerability/CVE-2026-125064), [CVE-2026-125065](https://osv.dev/vulnerability/CVE-2026-125065), [CVE-2026-125066](https://osv.dev/vulnerability/CVE-2026-125066), [CVE-2026-125067](https://osv.dev/vulnerability/CVE-2026-125067), [CVE-2026-125068](https://osv.dev/vulnerability/CVE-2026-125068), [CVE-2026-125069](https://osv.dev/vulnerability/CVE-2026-125069), [CVE-2026-125070](https://osv.dev/vulnerability/CVE-2026-125070), [CVE-2026-125071](https://osv.dev/vulnerability/CVE-2026-125071), [CVE-2026-125072](https://osv.dev/vulnerability/CVE-2026-125072), [CVE-2026-125073](https://osv.dev/vulnerability/CVE-2026-125073), [CVE-2026-125095](https://osv.dev/vulnerability/CVE-2026-125095), [CVE-2026-125096](https://osv.dev/vulnerability/CVE-2026-125096), [CVE-2026-125097](https://osv.dev/vulnerability/CVE-2026-125097), [CVE-2026-125098](https://osv.dev/vulnerability/CVE-2026-125098), [CVE-2026-125099](https://osv.dev/vulnerability/CVE-2026-125099), [CVE-2026-125100](https://osv.dev/vulnerability/CVE-2026-125100), [CVE-2026-125101](https://osv.dev/vulnerability/CVE-2026-125101), [CVE-2026-125102](https://osv.dev/vulnerability/CVE-2026-125102), [CVE-2026-125103](https://osv.dev/vulnerability/CVE-2026-125103), [CVE-2026-125104](https://osv.dev/vulnerability/CVE-2026-125104), [CVE-2026-125170](https://osv.dev/vulnerability/CVE-2026-125170), [CVE-2026-125171](https://osv.dev/vulnerability/CVE-2026-125171), [CVE-2026-125175](https://osv.dev/vulnerability/CVE-2026-125175), [CVE-2026-125176](https://osv.dev/vulnerability/CVE-2026-125176), [CVE-2026-125177](https://osv.dev/vulnerability/CVE-2026-125177), [CVE-2026-125178](https://osv.dev/vulnerability/CVE-2026-125178), [CVE-2026-125179](https://osv.dev/vulnerability/CVE-2026-125179), [CVE-2026-125180](https://osv.dev/vulnerability/CVE-2026-125180), [CVE-2026-125182](https://osv.dev/vulnerability/CVE-2026-125182), [CVE-2026-125184](https://osv.dev/vulnerability/CVE-2026-125184), [CVE-2026-125186](https://osv.dev/vulnerability/CVE-2026-125186), [CVE-2026-125187](https://osv.dev/vulnerability/CVE-2026-125187), [CVE-2026-125189](https://osv.dev/vulnerability/CVE-2026-125189), [CVE-2026-125190](https://osv.dev/vulnerability/CVE-2026-125190), [CVE-2026-125191](https://osv.dev/vulnerability/CVE-2026-125191), [CVE-2026-125192](https://osv.dev/vulnerability/CVE-2026-125192), [CVE-2026-125193](https://osv.dev/vulnerability/CVE-2026-125193), [CVE-2026-125194](https://osv.dev/vulnerability/CVE-2026-125194), [CVE-2026-125197](https://osv.dev/vulnerability/CVE-2026-125197), [CVE-2026-125199](https://osv.dev/vulnerability/CVE-2026-125199), [CVE-2026-125200](https://osv.dev/vulnerability/CVE-2026-125200), [CVE-2026-125205](https://osv.dev/vulnerability/CVE-2026-125205), [CVE-2026-125207](https://osv.dev/vulnerability/CVE-2026-125207), [CVE-2026-125215](https://osv.dev/vulnerability/CVE-2026-125215), [CVE-2026-125216](https://osv.dev/vulnerability/CVE-2026-125216), [CVE-2026-125217](https://osv.dev/vulnerability/CVE-2026-125217), [CVE-2026-125220](https://osv.dev/vulnerability/CVE-2026-125220), [CVE-2026-125224](https://osv.dev/vulnerability/CVE-2026-125224), [CVE-2026-125225](https://osv.dev/vulnerability/CVE-2026-125225), [CVE-2026-125226](https://osv.dev/vulnerability/CVE-2026-125226), [CVE-2026-125230](https://osv.dev/vulnerability/CVE-2026-125230), [CVE-2026-125231](https://osv.dev/vulnerability/CVE-2026-125231), [CVE-2026-125232](https://osv.dev/vulnerability/CVE-2026-125232), [CVE-2026-125234](https://osv.dev/vulnerability/CVE-2026-125234), [CVE-2026-125236](https://osv.dev/vulnerability/CVE-2026-125236), [CVE-2026-125237](https://osv.dev/vulnerability/CVE-2026-125237), [CVE-2026-125238](https://osv.dev/vulnerability/CVE-2026-125238), [CVE-2026-125240](https://osv.dev/vulnerability/CVE-2026-125240), [CVE-2026-125242](https://osv.dev/vulnerability/CVE-2026-125242), [CVE-2026-125243](https://osv.dev/vulnerability/CVE-2026-125243), [CVE-2026-125245](https://osv.dev/vulnerability/CVE-2026-125245), [CVE-2026-125246](https://osv.dev/vulnerability/CVE-2026-125246), [CVE-2026-125247](https://osv.dev/vulnerability/CVE-2026-125247), [CVE-2026-125252](https://osv.dev/vulnerability/CVE-2026-125252), [CVE-2026-125254](https://osv.dev/vulnerability/CVE-2026-125254), [CVE-2026-125255](https://osv.dev/vulnerability/CVE-2026-125255), [CVE-2026-125258](https://osv.dev/vulnerability/CVE-2026-125258), [CVE-2026-125261](https://osv.dev/vulnerability/CVE-2026-125261), [CVE-2026-125263](https://osv.dev/vulnerability/CVE-2026-125263), [CVE-2026-125264](https://osv.dev/vulnerability/CVE-2026-125264), [CVE-2026-125265](https://osv.dev/vulnerability/CVE-2026-125265), [CVE-2026-125266](https://osv.dev/vulnerability/CVE-2026-125266), [CVE-2026-125268](https://osv.dev/vulnerability/CVE-2026-125268), [CVE-2026-125270](https://osv.dev/vulnerability/CVE-2026-125270) |
-| OSV Low | [CVE-2026-125188](https://osv.dev/vulnerability/CVE-2026-125188), [CVE-2026-125195](https://osv.dev/vulnerability/CVE-2026-125195), [CVE-2026-125198](https://osv.dev/vulnerability/CVE-2026-125198), [CVE-2026-125206](https://osv.dev/vulnerability/CVE-2026-125206) |
-| NVD Medium | [CVE-2025-25468](https://nvd.nist.gov/vuln/detail/CVE-2025-25468), [CVE-2026-125172](https://nvd.nist.gov/vuln/detail/CVE-2026-125172), [CVE-2026-125173](https://nvd.nist.gov/vuln/detail/CVE-2026-125173), [CVE-2026-135703](https://nvd.nist.gov/vuln/detail/CVE-2026-135703), [CVE-2026-135704](https://nvd.nist.gov/vuln/detail/CVE-2026-135704), [CVE-2026-135705](https://nvd.nist.gov/vuln/detail/CVE-2026-135705), [CVE-2026-135707](https://nvd.nist.gov/vuln/detail/CVE-2026-135707), [CVE-2026-135708](https://nvd.nist.gov/vuln/detail/CVE-2026-135708), [CVE-2026-135710](https://nvd.nist.gov/vuln/detail/CVE-2026-135710), [CVE-2026-135711](https://nvd.nist.gov/vuln/detail/CVE-2026-135711), [CVE-2026-135712](https://nvd.nist.gov/vuln/detail/CVE-2026-135712), [CVE-2026-135713](https://nvd.nist.gov/vuln/detail/CVE-2026-135713), [CVE-2026-135714](https://nvd.nist.gov/vuln/detail/CVE-2026-135714), [CVE-2026-135715](https://nvd.nist.gov/vuln/detail/CVE-2026-135715), [CVE-2026-135716](https://nvd.nist.gov/vuln/detail/CVE-2026-135716), [CVE-2026-135718](https://nvd.nist.gov/vuln/detail/CVE-2026-135718), [CVE-2026-135721](https://nvd.nist.gov/vuln/detail/CVE-2026-135721), [CVE-2026-135726](https://nvd.nist.gov/vuln/detail/CVE-2026-135726), [CVE-2026-135727](https://nvd.nist.gov/vuln/detail/CVE-2026-135727), [CVE-2026-135728](https://nvd.nist.gov/vuln/detail/CVE-2026-135728), [CVE-2026-135729](https://nvd.nist.gov/vuln/detail/CVE-2026-135729), [CVE-2026-135730](https://nvd.nist.gov/vuln/detail/CVE-2026-135730), [CVE-2026-135731](https://nvd.nist.gov/vuln/detail/CVE-2026-135731), [CVE-2026-135732](https://nvd.nist.gov/vuln/detail/CVE-2026-135732), [CVE-2026-135735](https://nvd.nist.gov/vuln/detail/CVE-2026-135735), [CVE-2026-135741](https://nvd.nist.gov/vuln/detail/CVE-2026-135741), [CVE-2026-135744](https://nvd.nist.gov/vuln/detail/CVE-2026-135744), [CVE-2026-135745](https://nvd.nist.gov/vuln/detail/CVE-2026-135745), [CVE-2026-137908](https://nvd.nist.gov/vuln/detail/CVE-2026-137908), [CVE-2026-137909](https://nvd.nist.gov/vuln/detail/CVE-2026-137909), [CVE-2026-137910](https://nvd.nist.gov/vuln/detail/CVE-2026-137910), [CVE-2026-137911](https://nvd.nist.gov/vuln/detail/CVE-2026-137911) |
-| NVD Low | [CVE-2026-135717](https://nvd.nist.gov/vuln/detail/CVE-2026-135717), [CVE-2026-135719](https://nvd.nist.gov/vuln/detail/CVE-2026-135719) |
+| Advisory | Severity | Local configuration observation |
+|---|---|---|
+| [CVE-2025-25468](https://nvd.nist.gov/vuln/detail/CVE-2025-25468) | Medium 6.5 | Date-based Git CPE does not establish release applicability; source ancestry unverified. |
+| [CVE-2026-107675](https://osv.dev/vulnerability/CVE-2026-107675) | Medium 6.0 | `CONFIG_LIBSSH_PROTOCOL` off; shared-code reachability unverified. |
+| [CVE-2026-107676](https://osv.dev/vulnerability/CVE-2026-107676) | Medium 4.8 | Shared code or entry path and reachability unverified. |
+| [CVE-2026-107677](https://osv.dev/vulnerability/CVE-2026-107677) | Medium 5.7 | `CONFIG_DASH_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-125064](https://osv.dev/vulnerability/CVE-2026-125064) | Medium 6.8 | `CONFIG_ADPCM_G726_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125065](https://osv.dev/vulnerability/CVE-2026-125065) | Medium 6.8 | `CONFIG_EATGV_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125066](https://osv.dev/vulnerability/CVE-2026-125066) | Medium 6.8 | `CONFIG_CLJR_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125067](https://osv.dev/vulnerability/CVE-2026-125067) | Medium 6.8 | `CONFIG_VBLE_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125068](https://osv.dev/vulnerability/CVE-2026-125068) | Medium 6.8 | `CONFIG_BINK_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125069](https://osv.dev/vulnerability/CVE-2026-125069) | Medium 5.7 | `CONFIG_MOTIONPIXELS_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125070](https://osv.dev/vulnerability/CVE-2026-125070) | Medium 6.8 | `CONFIG_EATQI_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125071](https://osv.dev/vulnerability/CVE-2026-125071) | Medium 5.7 | `CONFIG_JV_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125072](https://osv.dev/vulnerability/CVE-2026-125072) | Medium 5.7 | `CONFIG_MP3ADU_DECODER`, `CONFIG_MP3ADUFLOAT_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125073](https://osv.dev/vulnerability/CVE-2026-125073) | Medium 6.8 | `CONFIG_IMC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125095](https://osv.dev/vulnerability/CVE-2026-125095) | Medium 4.8 | `CONFIG_C93_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125096](https://osv.dev/vulnerability/CVE-2026-125096) | Medium 4.8 | `CONFIG_TIERTEXSEQVIDEO_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125097](https://osv.dev/vulnerability/CVE-2026-125097) | Medium 4.8 | `CONFIG_RAWVIDEO_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125098](https://osv.dev/vulnerability/CVE-2026-125098) | Medium 4.8 | `CONFIG_WEBP_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125099](https://osv.dev/vulnerability/CVE-2026-125099) | Medium 4.8 | `CONFIG_GEM_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125100](https://osv.dev/vulnerability/CVE-2026-125100) | Medium 4.8 | `CONFIG_EXR_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125101](https://osv.dev/vulnerability/CVE-2026-125101) | Medium 4.8 | `CONFIG_VMNC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125102](https://osv.dev/vulnerability/CVE-2026-125102) | Medium 4.8 | `CONFIG_TAK_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125103](https://osv.dev/vulnerability/CVE-2026-125103) | Medium 4.8 | `CONFIG_ALS_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125104](https://osv.dev/vulnerability/CVE-2026-125104) | Medium 6.8 | `CONFIG_APE_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125170](https://osv.dev/vulnerability/CVE-2026-125170) | Medium 4.8 | `CONFIG_TARGA_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125171](https://osv.dev/vulnerability/CVE-2026-125171) | Medium 6.9 | `CONFIG_MPC7_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125172](https://nvd.nist.gov/vuln/detail/CVE-2026-125172) | Medium 6.9 | `CONFIG_LIBXEVD_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125173](https://nvd.nist.gov/vuln/detail/CVE-2026-125173) | Medium 6.8 | `CONFIG_LIBXEVD_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125175](https://osv.dev/vulnerability/CVE-2026-125175) | Medium 4.8 | `CONFIG_FLASHSV_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125176](https://osv.dev/vulnerability/CVE-2026-125176) | Medium 4.8 | `CONFIG_FLASHSV2_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125177](https://osv.dev/vulnerability/CVE-2026-125177) | Medium 4.8 | `CONFIG_MSCC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125178](https://osv.dev/vulnerability/CVE-2026-125178) | Medium 6.9 | `CONFIG_TDSC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125179](https://osv.dev/vulnerability/CVE-2026-125179) | Medium 4.8 | `CONFIG_VQA_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125180](https://osv.dev/vulnerability/CVE-2026-125180) | Medium 6.8 | Shared code or entry path and reachability unverified. |
+| [CVE-2026-125182](https://osv.dev/vulnerability/CVE-2026-125182) | Medium 4.8 | `CONFIG_COOK_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125184](https://osv.dev/vulnerability/CVE-2026-125184) | Medium 4.8 | `CONFIG_CSCD_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125186](https://osv.dev/vulnerability/CVE-2026-125186) | Medium 5.7 | `CONFIG_DTS2PTS_BSF` off; shared-code reachability unverified. |
+| [CVE-2026-125187](https://osv.dev/vulnerability/CVE-2026-125187) | Medium 6.8 | `CONFIG_TTA_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125188](https://osv.dev/vulnerability/CVE-2026-125188) | Low 2.0 | `CONFIG_PRORES_AW_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125189](https://osv.dev/vulnerability/CVE-2026-125189) | Medium 5.7 | `CONFIG_LCEVC_METADATA_BSF` off; shared-code reachability unverified. |
+| [CVE-2026-125190](https://osv.dev/vulnerability/CVE-2026-125190) | Medium 4.8 | `CONFIG_MVC2_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125191](https://osv.dev/vulnerability/CVE-2026-125191) | Medium 5.7 | `CONFIG_V4L2_M2M` off; shared-code reachability unverified. |
+| [CVE-2026-125192](https://osv.dev/vulnerability/CVE-2026-125192) | Medium 4.8 | `CONFIG_DXA_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125193](https://osv.dev/vulnerability/CVE-2026-125193) | Medium 6.9 | `CONFIG_BITPACKED_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125194](https://osv.dev/vulnerability/CVE-2026-125194) | Medium 6.8 | `CONFIG_PCM_DVD_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125195](https://osv.dev/vulnerability/CVE-2026-125195) | Low 2.0 | `CONFIG_ADPCM_MS_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125197](https://osv.dev/vulnerability/CVE-2026-125197) | Medium 6.9 | `CONFIG_ZLIB_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125198](https://osv.dev/vulnerability/CVE-2026-125198) | Low 2.0 | `CONFIG_MEDIACODEC` off; shared-code reachability unverified. |
+| [CVE-2026-125199](https://osv.dev/vulnerability/CVE-2026-125199) | Medium 6.8 | `CONFIG_VC1_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125200](https://osv.dev/vulnerability/CVE-2026-125200) | Medium 6.8 | `CONFIG_LIBX265_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125205](https://osv.dev/vulnerability/CVE-2026-125205) | Medium 6.8 | `CONFIG_AV1_FRAME_MERGE_BSF` off; shared-code reachability unverified. |
+| [CVE-2026-125206](https://osv.dev/vulnerability/CVE-2026-125206) | Low 2.0 | `CONFIG_PRORES_KS_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125207](https://osv.dev/vulnerability/CVE-2026-125207) | Medium 6.8 | `CONFIG_INTERPLAY_ACM_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125215](https://osv.dev/vulnerability/CVE-2026-125215) | Medium 5.7 | Shared code or entry path and reachability unverified. |
+| [CVE-2026-125216](https://osv.dev/vulnerability/CVE-2026-125216) | Medium 6.8 | `CONFIG_DPX_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125217](https://osv.dev/vulnerability/CVE-2026-125217) | Medium 4.8 | `CONFIG_ROQ_DPCM_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125220](https://osv.dev/vulnerability/CVE-2026-125220) | Medium 6.8 | `CONFIG_MIMIC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125224](https://osv.dev/vulnerability/CVE-2026-125224) | Medium 6.8 | `CONFIG_VORBIS_PARSER` off; shared-code reachability unverified. |
+| [CVE-2026-125225](https://osv.dev/vulnerability/CVE-2026-125225) | Medium 6.8 | `CONFIG_AAC_ADTSTOASC_BSF` off; shared-code reachability unverified. |
+| [CVE-2026-125226](https://osv.dev/vulnerability/CVE-2026-125226) | Medium 6.8 | `CONFIG_SBG_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-125230](https://osv.dev/vulnerability/CVE-2026-125230) | Medium 6.8 | `CONFIG_PCM_RECHUNK_BSF` off; shared-code reachability unverified. |
+| [CVE-2026-125231](https://osv.dev/vulnerability/CVE-2026-125231) | Medium 6.8 | `CONFIG_ADPCM_ADX_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125232](https://osv.dev/vulnerability/CVE-2026-125232) | Medium 6.8 | `CONFIG_MPEGVIDEOENC` off; shared-code reachability unverified. |
+| [CVE-2026-125234](https://osv.dev/vulnerability/CVE-2026-125234) | Medium 6.8 | `CONFIG_WAVPACK_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125236](https://osv.dev/vulnerability/CVE-2026-125236) | Medium 4.8 | `CONFIG_VVC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125237](https://osv.dev/vulnerability/CVE-2026-125237) | Medium 5.7 | `CONFIG_DPX_VULKAN_HWACCEL` off; shared-code reachability unverified. |
+| [CVE-2026-125238](https://osv.dev/vulnerability/CVE-2026-125238) | Medium 6.8 | `CONFIG_LIBXEVD_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125240](https://osv.dev/vulnerability/CVE-2026-125240) | Medium 6.8 | `CONFIG_LIBSVTJPEGXS_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125242](https://osv.dev/vulnerability/CVE-2026-125242) | Medium 5.7 | `CONFIG_VDPAU` off; shared-code reachability unverified. |
+| [CVE-2026-125243](https://osv.dev/vulnerability/CVE-2026-125243) | Medium 4.8 | `CONFIG_JPEGLS_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125245](https://osv.dev/vulnerability/CVE-2026-125245) | Medium 5.7 | `CONFIG_MJPEG_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125246](https://osv.dev/vulnerability/CVE-2026-125246) | Medium 5.7 | Shared code or entry path and reachability unverified. |
+| [CVE-2026-125247](https://osv.dev/vulnerability/CVE-2026-125247) | Medium 4.8 | `CONFIG_TIFF_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125252](https://osv.dev/vulnerability/CVE-2026-125252) | Medium 5.7 | `CONFIG_VAAPI` off; shared-code reachability unverified. |
+| [CVE-2026-125254](https://osv.dev/vulnerability/CVE-2026-125254) | Medium 6.8 | `CONFIG_VVC_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125255](https://osv.dev/vulnerability/CVE-2026-125255) | Medium 5.8 | `CONFIG_MJPEG_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125258](https://osv.dev/vulnerability/CVE-2026-125258) | Medium 5.7 | Shared code or entry path and reachability unverified. |
+| [CVE-2026-125261](https://osv.dev/vulnerability/CVE-2026-125261) | Medium 6.9 | `CONFIG_SGI_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-125263](https://osv.dev/vulnerability/CVE-2026-125263) | Medium 5.7 | `CONFIG_LIBLCEVC_DEC` off; shared-code reachability unverified. |
+| [CVE-2026-125264](https://osv.dev/vulnerability/CVE-2026-125264) | Medium 6.8 | `CONFIG_JPEGXL_PARSER` off; shared-code reachability unverified. |
+| [CVE-2026-125265](https://osv.dev/vulnerability/CVE-2026-125265) | Medium 5.8 | `CONFIG_NVDEC` off; shared-code reachability unverified. |
+| [CVE-2026-125266](https://osv.dev/vulnerability/CVE-2026-125266) | Medium 4.8 | `CONFIG_SANM_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125268](https://osv.dev/vulnerability/CVE-2026-125268) | Medium 4.8 | `CONFIG_CFHD_DECODER` off; shared-code reachability unverified. |
+| [CVE-2026-125270](https://osv.dev/vulnerability/CVE-2026-125270) | Medium 5.8 | `CONFIG_V4L2_M2M` off; shared-code reachability unverified. |
+| [CVE-2026-135703](https://nvd.nist.gov/vuln/detail/CVE-2026-135703) | Medium 4.8 | `CONFIG_RTSP_DEMUXER`, `CONFIG_SDP_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135704](https://nvd.nist.gov/vuln/detail/CVE-2026-135704) | Medium 4.8 | `CONFIG_MXG_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135705](https://nvd.nist.gov/vuln/detail/CVE-2026-135705) | Medium 6.9 | `CONFIG_RTSP_DEMUXER`, `CONFIG_SDP_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135707](https://nvd.nist.gov/vuln/detail/CVE-2026-135707) | Medium 4.8 | `CONFIG_NISTSPHERE_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135708](https://nvd.nist.gov/vuln/detail/CVE-2026-135708) | Medium 6.8 | `CONFIG_WHIP_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135710](https://nvd.nist.gov/vuln/detail/CVE-2026-135710) | Medium 4.8 | `CONFIG_VMD_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135711](https://nvd.nist.gov/vuln/detail/CVE-2026-135711) | Medium 4.8 | `CONFIG_TTML_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135712](https://nvd.nist.gov/vuln/detail/CVE-2026-135712) | Medium 6.9 | `CONFIG_IMAGE2_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135713](https://nvd.nist.gov/vuln/detail/CVE-2026-135713) | Medium 6.8 | `CONFIG_MMST_PROTOCOL` off; shared-code reachability unverified. |
+| [CVE-2026-135714](https://nvd.nist.gov/vuln/detail/CVE-2026-135714) | Medium 4.8 | `CONFIG_RTMP_PROTOCOL` off; shared-code reachability unverified. |
+| [CVE-2026-135715](https://nvd.nist.gov/vuln/detail/CVE-2026-135715) | Medium 6.8 | `CONFIG_AVIF_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135716](https://nvd.nist.gov/vuln/detail/CVE-2026-135716) | Medium 6.9 | `CONFIG_NUT_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135717](https://nvd.nist.gov/vuln/detail/CVE-2026-135717) | Low 2.5 | `CONFIG_RTSP_DEMUXER`, `CONFIG_SDP_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135718](https://nvd.nist.gov/vuln/detail/CVE-2026-135718) | Medium 6.8 | `CONFIG_DVDVIDEO_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135719](https://nvd.nist.gov/vuln/detail/CVE-2026-135719) | Low 2.5 | `CONFIG_DXA_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135721](https://nvd.nist.gov/vuln/detail/CVE-2026-135721) | Medium 6.8 | `CONFIG_RTP_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135726](https://nvd.nist.gov/vuln/detail/CVE-2026-135726) | Medium 6.8 | `CONFIG_RTSP_DEMUXER`, `CONFIG_SDP_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135727](https://nvd.nist.gov/vuln/detail/CVE-2026-135727) | Medium 4.8 | `CONFIG_RTSP_DEMUXER`, `CONFIG_SDP_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135728](https://nvd.nist.gov/vuln/detail/CVE-2026-135728) | Medium 5.7 | `CONFIG_DASH_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135729](https://nvd.nist.gov/vuln/detail/CVE-2026-135729) | Medium 4.8 | `CONFIG_WEBM_DASH_MANIFEST_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135730](https://nvd.nist.gov/vuln/detail/CVE-2026-135730) | Medium 4.8 | `CONFIG_VPK_DEMUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135731](https://nvd.nist.gov/vuln/detail/CVE-2026-135731) | Medium 6.8 | `CONFIG_RTP_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135732](https://nvd.nist.gov/vuln/detail/CVE-2026-135732) | Medium 6.9 | `CONFIG_MXF_MUXER` off; shared-code reachability unverified. |
+| [CVE-2026-135735](https://nvd.nist.gov/vuln/detail/CVE-2026-135735) | Medium 6.9 | `CONFIG_AVFILTER` off; shared-code reachability unverified. |
+| [CVE-2026-135741](https://nvd.nist.gov/vuln/detail/CVE-2026-135741) | Medium 6.1 | `CONFIG_AVFILTER` off; shared-code reachability unverified. |
+| [CVE-2026-135744](https://nvd.nist.gov/vuln/detail/CVE-2026-135744) | Medium 5.8 | `CONFIG_AVFILTER` off; shared-code reachability unverified. |
+| [CVE-2026-135745](https://nvd.nist.gov/vuln/detail/CVE-2026-135745) | Medium 6.9 | `CONFIG_AVFILTER` off; shared-code reachability unverified. |
+| [CVE-2026-137908](https://nvd.nist.gov/vuln/detail/CVE-2026-137908) | Medium 5.7 | `CONFIG_LIBSVTAV1_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-137909](https://nvd.nist.gov/vuln/detail/CVE-2026-137909) | Medium 5.7 | `CONFIG_XSUB_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-137910](https://nvd.nist.gov/vuln/detail/CVE-2026-137910) | Medium 5.8 | `CONFIG_PCX_ENCODER` off; shared-code reachability unverified. |
+| [CVE-2026-137911](https://nvd.nist.gov/vuln/detail/CVE-2026-137911) | Medium 5.8 | `CONFIG_XWD_ENCODER` off; shared-code reachability unverified. |
 
 ## `OpenSSL` findings
 
@@ -166,8 +278,9 @@ reachability.
 - Other triplets and downstream builds need their own component and
   reachability assessment. The host tool contains only `bin2c`, but a
   repository-level advisory match alone does not establish host-tool exposure.
-- Most medium and low FFmpeg paths and many 9.1 fixes listed here remain
-  unverified. No empty OSV result establishes that every advisory is fixed.
+- Shared-code reachability and many 9.1 fixes listed here remain unverified.
+  Six remaining FFmpeg findings lack even a local component observation.
+  No empty OSV result establishes that every advisory is fixed.
 - This review does not cover every native dependency. HarfBuzz 14.6.0 is
   still flagged by the scan; its experimental Wasm shaper was turned off in
   the inspected macOS build, but other builds need separate verification.
