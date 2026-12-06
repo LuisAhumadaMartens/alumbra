@@ -19,13 +19,22 @@ contain two positive integers separated by XML whitespace.
 When no tick rate is specified, the default is one tick per second without an explicit frame rate; otherwise it is
 the effective frame rate multiplied by the sub-frame rate.
 
-Text-track routing assigns `stpp` cue identifiers uniquely within the track across documents. It currently offsets
-each document by the segment start, not the sample presentation time. Mapping the sample timestamp into the DASH
-presentation timeline, full `stpp` playback and conformance-stream verification remain open.
+Text-track routing assigns `stpp` cue identifiers uniquely within the track across documents. Each document's
+sample-relative times are offset by the sample presentation time, including composition offsets. DASH text loading
+maps that time from the track media timeline to the presentation timeline using the period start and presentation
+time offset; timestamps are rounded to microseconds. Already-mapped in-band samples are not mapped a second time.
+Samples with unknown, unrepresentable or negative presentation times are not routed. Cue times are not clipped to
+sample or period boundaries.
+
+This path is limited to resolved text indexes, the first representation and first initialisation section, up to 4096
+segments, and MP4 text signalled with the exact codec `stpp`. The text loader does not apply byte ranges or refresh
+live text indexes, and does not decrypt samples or extract image subsamples. Full `stpp` playback and verification
+against DASH conformance streams remain open.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
-origin. Language and region references inherit from content ancestors. The model does not yet represent the complete
+origin. Text before, between and after inline elements retains its document order and inherited run styling.
+Language and region references inherit from content ancestors. The model does not yet represent the complete
 IMSC style tree or decode embedded PNG images.
 
 The parser has unit tests for offset timing, frame and tick rates, sample offsets, document and depth limits, and
