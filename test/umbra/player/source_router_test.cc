@@ -258,10 +258,13 @@ TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
 }
 
 TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
-  const std::string manifest =
-      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
-      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
-  for (int mode = 0; mode != 3; ++mode) {
+  for (int scenario = 0; scenario != 6; ++scenario) {
+    const int mode = scenario % 3;
+    const bool live = scenario >= 3;
+    const std::string manifest = std::string(
+                                     "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+                                     "#EXTINF:4,\nsegment.ts\n") +
+                                 (live ? "" : "#EXT-X-ENDLIST\n");
     pipeline::CmcdOptions options{.enabled = mode != 0, .query = mode == 2};
     provider_ = std::make_shared<source::test::FakeStreamProvider>(
         std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
@@ -293,6 +296,17 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
         });
     EXPECT_EQ(has_header, mode == 1);
     EXPECT_EQ(request.url.find("CMCD=") != std::string::npos, mode == 2);
+    if (mode == 1) {
+      EXPECT_TRUE(std::ranges::any_of(
+          request.headers, [live](const penumbra::HttpHeader& header) {
+            return header.name == "CMCD-Session" &&
+                   header.value.find(live ? ",st=l" : ",st=v") !=
+                       std::string::npos;
+          }));
+    } else if (mode == 2) {
+      EXPECT_NE(request.url.find(live ? "%2Cst%3Dl" : "%2Cst%3Dv"),
+                std::string::npos);
+    }
     ASSERT_TRUE(
         runner_->PostTask([source = routed.get()] { source->Close(); }));
     environment_.RunUntilIdle();

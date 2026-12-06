@@ -181,6 +181,7 @@ int Run(const lux::cli::Options& options) {
 #endif
   umbra::player::PlayerOptions player_options;
   player_options.headless = options.headless;
+  player_options.ca_bundle_path = options.ca_bundle_path;
   player_options.log_sink = [](const umbra::player::LogRecord& record) {
     std::cerr << record.message << '\n';
   };

@@ -18,7 +18,9 @@ an explicit interval.
 The clock applies that transition to its anchor as well as to the raw audio
 position, including across audio updates. Retargeting a transition starts
 from the compensation already reached; hard resynchronisation remains
-available after the transition ends.
+available after the transition ends. An audio observation older than the
+current audio anchor or reset is ignored, so delayed reports cannot undo newer
+timing or a seek.
 
 The state is published through atomic fields and a sequence counter so readers
 do not take a mutex. Mutations belong to the player's control sequence. A seek
@@ -42,6 +44,10 @@ removes the dropped prefix from its frame queue and keeps audio consumption
 independent of video selection. A late prefix is removed even when the next
 frame is still early, so it is counted only once and does not occupy queue
 capacity. Late frames beyond the consumed prefix are counted when removed.
+The bounded reference-player queue also counts decoded frames rejected when
+it is full. This accounts for frames that were never presented, but does not
+provide backpressure: early frames can still be lost when decoding outruns
+presentation.
 
 These components provide the clock, cadence and late-frame policy. The
 platform player's audio callback, vsync deadline source, decoder keyframe-skip

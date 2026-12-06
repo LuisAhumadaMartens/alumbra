@@ -40,6 +40,9 @@ enum class Capability {
   kTransportStep,
   kCoarseHttpTiming,
   kFallbackDemuxer,
+  kByteStreamFixture,
+  kByteStreamStep,
+  kByteStreamErrorFixture,
 };
 
 struct HttpFixture {
@@ -51,6 +54,12 @@ struct HttpFixture {
 struct FallbackClip {
   std::vector<uint8_t> bytes;
   std::string name_hint;
+};
+
+struct ByteStreamFixture {
+  std::string url;
+  std::vector<uint8_t> bytes;
+  bool seekable = false;
 };
 
 std::string CapabilityName(Capability capability);
@@ -71,6 +80,9 @@ class PortHarness {
   virtual absl::StatusOr<std::string> ServeHttp(const HttpFixture& fixture);
   virtual size_t StepTransport(size_t max_events);
   virtual absl::StatusOr<FallbackClip> LoadFallbackClip();
+  virtual absl::StatusOr<ByteStreamFixture> LoadByteStreamFixture();
+  virtual absl::StatusOr<std::string> LoadByteStreamErrorFixture();
+  virtual size_t StepByteStream(size_t max_events);
 };
 
 using PortFactory = std::function<std::unique_ptr<PortHarness>(

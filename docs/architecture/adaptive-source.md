@@ -29,6 +29,16 @@ finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
 the first affected sample.
 
+HLS audio recovery retains the selected track identity, including for
+content-steering clones when a pathway ID and resolved index are available.
+Audio recovery uses the first track with the selected ID and does not add other
+same-ID period tracks as alternatives; lookup itself is not period-scoped. It
+does not switch to a corresponding rendition in another audio group because
+compatibility with the selected video is not yet established. HLS video
+recovery still searches across periods. Parsed audio renditions do not carry
+pathway IDs, so network failover between alternatives with empty pathway IDs is
+unavailable. Deferred HLS media-playlist indexes also have no default resolver.
+
 When a presentation refresh replaces the automatic video rendition while a
 manual quality is selected, the source retains the refreshed rendition for
 returning to automatic selection. If that rendition disappears or leaves the

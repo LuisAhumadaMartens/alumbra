@@ -392,7 +392,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
         dash != nullptr && !dash->base_urls.empty()) {
       return DashSources(primary, *dash, base_url_);
     }
-    return {{.pathway_id = base_url_, .track = primary, .base_url = base_url_}};
+    return {{.pathway_id = base_url_,
+             .track = primary,
+             .base_url = base_url_,
+             .cloned = false}};
   }
 
   void OnPathwayClones(
@@ -437,6 +440,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
   [[nodiscard]] std::optional<fetch::StreamSelection> AlternativeForPeriod(
       const manifest::Period& period, penumbra::StreamType type,
       const manifest::TrackId& failed) const {
+    if (model_->protocol == manifest::Protocol::kHls &&
+        type == penumbra::StreamType::kAudio) {
+      return std::nullopt;
+    }
     for (const auto& set : period.switching_sets) {
       if (set->type != type) {
         continue;
@@ -504,6 +511,13 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
       const manifest::HlsTrackExtension& primary,
       const std::shared_ptr<const manifest::Track>& primary_track) const {
     std::vector<fetch::RedundantSource> sources;
+    if (primary_track->type() == penumbra::StreamType::kAudio) {
+      sources.push_back({.pathway_id = primary.pathway_id.value_or(""),
+                         .track = primary_track,
+                         .base_url = base_url_});
+      AddClones(primary_track, primary, sources);
+      return sources;
+    }
     for (const auto& period : model_->periods) {
       for (const auto& set : period->switching_sets) {
         for (const auto& track : set->tracks) {
@@ -514,7 +528,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
           }
           sources.push_back({.pathway_id = extension->pathway_id.value_or(""),
                              .track = track,
-                             .base_url = base_url_});
+                             .base_url = base_url_,
+                             .cloned = false});
           AddClones(track, *extension, sources);
         }
       }
@@ -533,7 +548,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
       if (cloned != nullptr) {
         sources.push_back({.pathway_id = clone.id,
                            .track = std::move(cloned),
-                           .base_url = base_url_});
+                           .base_url = base_url_,
+                           .cloned = true});
       }
     }
   }
@@ -546,8 +562,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
     sources.reserve(dash.base_urls.size());
     for (const std::string& url : dash.base_urls) {
       const auto& base_url = url.empty() ? manifest_url : url;
-      sources.push_back(
-          {.pathway_id = base_url, .track = track, .base_url = base_url});
+      sources.push_back({.pathway_id = base_url,
+                         .track = track,
+                         .base_url = base_url,
+                         .cloned = false});
     }
     return sources;
   }
@@ -1037,6 +1055,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     if (seek_epoch_ != epoch) {
       return absl::AbortedError("presentation update superseded by seek");
+    }
+    if (status.ok() && recovery_ != nullptr) {
+      recovery_->OnTrackUpdated(
+          kind, updated,
+          update.presentation->type == manifest::PresentationType::kDynamic);
     }
     return status;
   }

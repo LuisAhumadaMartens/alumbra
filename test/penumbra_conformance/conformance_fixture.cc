@@ -60,6 +60,12 @@ std::string CapabilityName(Capability capability) {
       return "coarse-http-timing";
     case Capability::kFallbackDemuxer:
       return "fallback-demuxer";
+    case Capability::kByteStreamFixture:
+      return "byte-stream-fixture";
+    case Capability::kByteStreamStep:
+      return "byte-stream-step";
+    case Capability::kByteStreamErrorFixture:
+      return "byte-stream-error-fixture";
   }
   return "unknown";
 }
@@ -115,6 +121,18 @@ size_t PortHarness::StepTransport([[maybe_unused]] size_t max_events) {
 
 absl::StatusOr<FallbackClip> PortHarness::LoadFallbackClip() {
   return absl::UnimplementedError("port has no fallback demuxer clip");
+}
+
+absl::StatusOr<ByteStreamFixture> PortHarness::LoadByteStreamFixture() {
+  return absl::UnimplementedError("port has no byte stream fixture");
+}
+
+absl::StatusOr<std::string> PortHarness::LoadByteStreamErrorFixture() {
+  return absl::UnimplementedError("port has no byte stream error fixture");
+}
+
+size_t PortHarness::StepByteStream([[maybe_unused]] size_t max_events) {
+  return 0;
 }
 
 StreamConfig VideoStream(uint32_t track) {

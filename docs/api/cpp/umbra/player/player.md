@@ -74,6 +74,12 @@ Creates the build's default port without a visible window or audio device where 
 With the desktop port and `headless = false`, create a `lux::desktop_ui::DesktopWindow` before loading video.
 Without an attached window, desktop video sink creation fails.
 
+\var umbra::player::PlayerOptions::ca_bundle_path
+Optional path to a PEM CA bundle for the default desktop port's HTTPS transport. It replaces the default trust
+bundle for this player; certificate chain and hostname verification remain enabled. When unset, the default trust
+configuration is unchanged. Creation fails when the default desktop port is unavailable.
+On macOS, a supplied bundle bypasses SecTrust and the Keychain trust store. An empty path is rejected.
+
 \var umbra::player::PlayerOptions::preroll_ms
 Media duration required ahead of the play position before playback starts. It must be from 0 to 10000 milliseconds.
 

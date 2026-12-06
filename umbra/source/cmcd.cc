@@ -80,6 +80,16 @@ absl::StatusOr<std::string_view> FormatToken(CmcdStreamingFormat format) {
   return absl::InvalidArgumentError("Invalid CMCD streaming format");
 }
 
+absl::StatusOr<std::string_view> StreamTypeToken(CmcdStreamType type) {
+  switch (type) {
+    case CmcdStreamType::kLive:
+      return "l";
+    case CmcdStreamType::kVod:
+      return "v";
+  }
+  return absl::InvalidArgumentError("Invalid CMCD stream type");
+}
+
 absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
   std::vector<Entry> entries;
   if (data.buffer_length_ms) {
@@ -124,6 +134,13 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
       return id.status();
     }
     entries.push_back({"CMCD-Session", "sid", std::move(*id)});
+  }
+  if (data.stream_type) {
+    auto token = StreamTypeToken(*data.stream_type);
+    if (!token.ok()) {
+      return token.status();
+    }
+    entries.push_back({"CMCD-Session", "st", std::string(*token)});
   }
   if (data.startup) {
     entries.push_back({"CMCD-Request", "su", {}});
