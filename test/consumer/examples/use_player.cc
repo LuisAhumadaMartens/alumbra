@@ -4,7 +4,6 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/base/error_catalogue.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
@@ -52,7 +51,7 @@ int main() {
       !error.has_value() ||
       result.code != umbra::player::PlayResultCode::kNotSupported ||
       error->code() != umbra::player::MediaErrorCode::kSrcNotSupported ||
-      error->message().rfind("LUX-", 0) != 0) {
+      !error->message().starts_with("LUX-")) {
     return 1;
   }
   std::cout << error->message() << "\n";
