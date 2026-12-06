@@ -1,5 +1,6 @@
 import functools
 import http.server
+import os
 import pathlib
 import shutil
 import ssl
@@ -34,12 +35,19 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         if filename.name != self.path.lstrip("/"):
             self.send_error(404)
             return
+        is_plain_manifest = (
+            self.path == "/manifest" and hasattr(self.server, "manifest_fixture")
+        )
+        if is_plain_manifest:
+            filename = pathlib.Path(self.server.manifest_fixture)
         media = pathlib.Path(self.directory) / filename
         if not media.is_file():
             self.send_error(404)
             return
         content = media.read_bytes()
         requested = self.headers.get("Range")
+        if hasattr(self.server, "request_ranges"):
+            self.server.request_ranges.append((self.path, requested))
         start = 0
         end = len(content) - 1
         if requested is not None:
@@ -59,7 +67,9 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         else:
             self.send_response(200)
         content_type = (
-            "text/plain" if filename.name == "manifest" else "application/octet-stream"
+            "text/plain"
+            if is_plain_manifest or filename.name == "manifest"
+            else "application/octet-stream"
         )
         self.send_header("Content-Type", content_type)
         self.send_header("Accept-Ranges", "bytes")
@@ -68,10 +78,10 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(content[start : end + 1])
 
 
-def play(executable, urls, options=()):
+def play(executable, urls, options=(), windowed=False):
     for url in urls:
         result = subprocess.run(
-            [executable, "--headless", *options, url],
+            [executable, *([] if windowed else ["--headless"]), *options, url],
             capture_output=True,
             check=False,
             timeout=60,
@@ -81,6 +91,33 @@ def play(executable, urls, options=()):
             sys.stderr.write(result.stderr.decode(errors="replace"))
             return result.returncode
     return 0
+
+
+def conformance_play(executable, media, mode):
+    media = pathlib.Path(media).resolve()
+    if mode == "conformance-file":
+        return play(executable, (media.as_uri(),))
+    if mode == "conformance-http":
+        handler = functools.partial(RangeHandler, directory=str(media.parent))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            address, port = server.server_address
+            result = play(executable, (f"http://{address}:{port}/{media.name}",))
+            if result == 0 and f"/{media.name}" not in server.request_paths:
+                sys.stderr.write(f"Conformance media was not requested: {server.request_paths}\n")
+                return 1
+            return result
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+    if mode == "conformance-https":
+        return https_test(executable, media.parent, media)
+    raise SystemExit(f"Unknown conformance mode: {mode}")
 
 
 def reject(executable, url, options):
@@ -99,7 +136,7 @@ def reject(executable, url, options):
     return True
 
 
-def https_test(executable, fixtures):
+def https_test(executable, fixtures, conformance_media=None):
     with tempfile.TemporaryDirectory(prefix="cli-https-", dir=".") as directory:
         root = pathlib.Path(directory).resolve()
         config = root / "openssl.cnf"
@@ -125,6 +162,7 @@ def https_test(executable, fixtures):
             ],
             check=True,
             capture_output=True,
+            timeout=15,
         )
         handler = functools.partial(RangeHandler, directory=str(fixtures))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -148,8 +186,17 @@ def https_test(executable, fixtures):
             if server.requests != 0:
                 sys.stderr.write("Rejected TLS connections reached the HTTP server\n")
                 return 1
-            urls = (f"https://localhost:{port}/{name}" for name in MEDIA_FILES)
-            return play(executable, urls, ("--ca-bundle", str(certificate)))
+            names = (conformance_media.name,) if conformance_media else MEDIA_FILES
+            urls = (f"https://localhost:{port}/{name}" for name in names)
+            result = play(executable, urls, ("--ca-bundle", str(certificate)))
+            if (
+                conformance_media
+                and result == 0
+                and f"/{conformance_media.name}" not in server.request_paths
+            ):
+                sys.stderr.write(f"Conformance media was not requested: {server.request_paths}\n")
+                return 1
+            return result
         finally:
             server.shutdown()
             server.server_close()
@@ -194,7 +241,39 @@ def hls_gap_test(executable, fixtures):
         return 0
 
 
-def adaptive_plain_test(executable, fixtures, kind):
+def plain_manifest_test(executable, fixtures, manifest, media):
+    handler = functools.partial(RangeHandler, directory=str(fixtures))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.requests = 0
+    server.request_paths = []
+    server.request_ranges = []
+    server.manifest_fixture = manifest
+    server_thread = threading.Thread(target=server.serve_forever)
+    server_thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/manifest"
+        result = play(executable, (url,))
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join()
+    if result != 0:
+        return result
+    if not {"/manifest", f"/{media}"} <= set(server.request_paths):
+        sys.stderr.write(f"Missing manifest or media requests: {server.request_paths}\n")
+        return 1
+    if manifest.endswith(".mpd"):
+        expected = {
+            (f"/{media}", "bytes=0-1276"),
+            (f"/{media}", "bytes=1341-14557"),
+        }
+        if not expected <= set(server.request_ranges):
+            sys.stderr.write(f"Missing DASH range requests: {server.request_ranges}\n")
+            return 1
+    return 0
+
+
+def adaptive_plain_test(executable, fixtures, kind, windowed=False):
     with tempfile.TemporaryDirectory(prefix="cli-adaptive-", dir=".") as directory:
         root = pathlib.Path(directory)
         if kind == "hls":
@@ -235,7 +314,7 @@ def adaptive_plain_test(executable, fixtures, kind):
         server_thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}/manifest"
-            result = play(executable, (url,))
+            result = play(executable, (url,), windowed=windowed)
         finally:
             server.shutdown()
             server.server_close()
@@ -252,6 +331,10 @@ def main():
     executable = sys.argv[1]
     fixtures = pathlib.Path(sys.argv[2])
     mode = sys.argv[3] if len(sys.argv) > 3 else "http"
+    if mode.startswith("conformance-"):
+        if len(sys.argv) < 5:
+            raise SystemExit("Conformance mode requires a media path")
+        return conformance_play(executable, sys.argv[4], mode)
     if mode == "file":
         urls = ((fixtures / name).resolve().as_uri() for name in MEDIA_FILES)
         return play(executable, urls)
@@ -259,8 +342,17 @@ def main():
         return https_test(executable, fixtures)
     if mode == "hls-gap":
         return hls_gap_test(executable, fixtures)
+    if mode == "plain-dash":
+        return plain_manifest_test(
+            executable, fixtures, "cli_plain_dash.mpd", "fragmented_sidx.mp4"
+        )
     if mode in ("hls-plain", "dash-plain"):
         return adaptive_plain_test(executable, fixtures, mode.split("-")[0])
+    if mode in ("hls-plain-windowed", "dash-plain-windowed"):
+        if os.environ.get("LUX_RUN_WINDOWED_CONFORMANCE") != "1":
+            print("Set LUX_RUN_WINDOWED_CONFORMANCE=1 to run windowed playback")
+            return 77
+        return adaptive_plain_test(executable, fixtures, mode.split("-")[0], True)
     if mode != "http":
         raise SystemExit(f"Unknown test mode: {mode}")
     handler = functools.partial(RangeHandler, directory=str(fixtures))

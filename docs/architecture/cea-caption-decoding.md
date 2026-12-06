@@ -8,9 +8,13 @@ metadata by presentation time, so B-frame streams can produce incorrect captions
 
 CEA-608 uses a 32-column by 15-row screen. The decoder handles pop-on, roll-up, paint-on, erase, carriage
 return, PAC positioning, tab offsets, special characters and repeated controls. CEA-708 assembles bounded
-DTVCC packets, dispatches service blocks, tracks the eight windows and decodes basic characters and window
-anchors. Unsupported extended C2 and C3 commands and their parameters are skipped within the service block.
-G2/G3 characters and the effects of C2/C3 commands are not yet decoded.
+DTVCC packets, dispatches service blocks, tracks the eight windows and decodes basic characters, the G1
+Latin-1 set, window anchors, and defined G2 characters from EXT1. Reserved G2 values and unsupported G3 characters are ignored;
+the G3 CC-logo has no faithful Unicode mapping here and is not substituted with a visually different glyph.
+The G2 transparent-space and non-breaking transparent-space characters are approximated as U+0020 and U+00A0.
+Because snapshots contain plain text, this approximation cannot preserve their transparent pen/background
+styling semantics. Unsupported C0/C1 commands and extended C2/C3 commands skip their specified parameters
+within the service block; effects of C2/C3 commands are not decoded.
 
 The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
 and other cell styling are not preserved.
