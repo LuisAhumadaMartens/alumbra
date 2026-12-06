@@ -587,7 +587,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       manifest::ResolveDashUtcOffset(
           *config_.presentation, config_.transport, config_.runner, wall_clock,
           config_.dash_default_utc_timing_url,
-          [weak, wall_clock, delay_ms = config_.dash_start_delay_ms](
+          [weak, delay_ms = config_.dash_start_delay_ms](
               absl::StatusOr<absl::Duration> offset) {
             const std::shared_ptr<Impl> owner = weak.lock();
             if (owner == nullptr || owner->closed_) {
@@ -596,9 +596,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             const absl::Duration utc_offset =
                 offset.ok() ? *offset : absl::ZeroDuration();
             owner->utc_offset_ = utc_offset;
+            const absl::Time now = owner->config_.wall_clock == nullptr
+                                       ? absl::Now()
+                                       : owner->config_.wall_clock();
             const auto start = manifest::DashLiveStartPosition(
-                *owner->config_.presentation, wall_clock(), utc_offset,
-                delay_ms);
+                *owner->config_.presentation, now, utc_offset, delay_ms);
             if (!start.ok()) {
               owner->Fail(start.status());
               return;
