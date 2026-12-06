@@ -819,8 +819,7 @@ TEST_F(WptResourceSelectionInvoke, AnEmptySrcFiresLoadstartAndNeverLoads) {
   EXPECT_TRUE(resolved_.empty());
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds) {
+TEST_F(WptResourceSelectionInvoke, LoadWithoutSrcIsNoSourceUntilTheTaskEnds) {
   StartElement();
   EXPECT_EQ(player_->network_state(), NetworkState::kEmpty);
   Do([this] {
@@ -830,8 +829,7 @@ TEST_F(WptResourceSelectionInvoke,
   EXPECT_EQ(player_->network_state(), NetworkState::kEmpty);
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds) {
+TEST_F(WptResourceSelectionInvoke, PlayWithoutSrcIsNoSourceUntilTheTaskEnds) {
   StartElement();
   Do([this] {
     player_->Play([](const PlayResult&) {});
@@ -840,8 +838,7 @@ TEST_F(WptResourceSelectionInvoke,
   EXPECT_EQ(player_->network_state(), NetworkState::kEmpty);
 }
 
-TEST_F(WptResourceSelectionInvoke,
-       DISABLED_PauseWithoutSrcIsNoSourceUntilTheTaskEnds) {
+TEST_F(WptResourceSelectionInvoke, PauseWithoutSrcIsNoSourceUntilTheTaskEnds) {
   StartElement();
   Do([this] {
     player_->Pause();
