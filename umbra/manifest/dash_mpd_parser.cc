@@ -1940,7 +1940,9 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
       .duration = penumbra::TimeDelta::FromMicroseconds(*duration_micros),
       .uri = std::move(*uri),
       .byte_range = byte_range,
-      .init_index = std::nullopt,
+      .init_index = parameters.init_sections.empty()
+                        ? std::nullopt
+                        : std::optional<std::size_t>{0},
       .key_index = std::nullopt,
       .discontinuity_sequence = 0,
       .gap = false,
@@ -2088,9 +2090,11 @@ void ReadProfiles(const Node& root, DashPresentationExtension& extension);
 void ReadRootLocations(const Node& root, DashPresentationExtension& extension);
 void ReadUtcTimings(const Node& root, DashPresentationExtension& extension);
 absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
+                        penumbra::StreamType type,
                         DashTrackExtension& extension, Track& track);
 absl::Status ReadTrackMetadata(const Node& adaptation,
                                const Node& representation,
+                               penumbra::StreamType type,
                                DashTrackExtension& extension, Track& track);
 
 absl::StatusOr<RootMetadata> ReadRootMetadata(const Node& root,
@@ -2154,16 +2158,17 @@ void ReadProfiles(const Node& root, DashPresentationExtension& extension) {
   }
   std::size_t begin = 0;
   while (begin < profiles->size()) {
-    while (begin < profiles->size() && (*profiles)[begin] == ' ') {
-      ++begin;
+    const std::size_t end = profiles->find(',', begin);
+    const std::string_view profile =
+        absl::StripAsciiWhitespace(std::string_view(*profiles).substr(
+            begin, end == std::string::npos ? end : end - begin));
+    if (!profile.empty()) {
+      extension.profiles.emplace_back(profile);
     }
-    const std::size_t end = profiles->find(' ', begin);
-    const std::size_t length =
-        end == std::string::npos ? profiles->size() - begin : end - begin;
-    if (length > 0) {
-      extension.profiles.emplace_back(profiles->substr(begin, length));
+    if (end == std::string::npos) {
+      break;
     }
-    begin += length + 1;
+    begin = end + 1;
   }
 }
 
@@ -2258,7 +2263,6 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
           .value_or(Integer(adaptation_node, "bandwidth").value_or(0));
   DashTrackExtension extension;
   extension.base_urls = *bases;
-  ReadTrackFormat(adaptation_node, representation_node, set, track);
   ReadRepresentationDescriptors(representation_node, extension);
   const auto segment_template = InheritedSegmentElement(
       {&mpd_node, &period_node, &adaptation_node, &representation_node},
@@ -2288,10 +2292,11 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     return status;
   }
   if (absl::Status status = ReadTrackMetadata(
-          adaptation_node, representation_node, extension, track);
+          adaptation_node, representation_node, set.type, extension, track);
       !status.ok()) {
     return status;
   }
+  ReadTrackFormat(adaptation_node, representation_node, set, track);
   track.timeline.presentation_origin = period.start;
   auto segments = ParseRepresentationIndex(
       mpd_node, period_node, adaptation_node, representation_node, *bases,
@@ -2307,6 +2312,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
 
 absl::Status ReadTrackMetadata(const Node& adaptation,
                                const Node& representation,
+                               penumbra::StreamType type,
                                DashTrackExtension& extension, Track& track) {
   const auto quality = Integer(representation, "qualityRanking");
   if (quality.has_value() &&
@@ -2321,10 +2327,11 @@ absl::Status ReadTrackMetadata(const Node& adaptation,
   if (mime != nullptr) {
     extension.mime_type = *mime;
   }
-  return ReadCodecs(adaptation, representation, extension, track);
+  return ReadCodecs(adaptation, representation, type, extension, track);
 }
 
 absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
+                        penumbra::StreamType type,
                         DashTrackExtension& extension, Track& track) {
   const std::string* codecs = Attribute(representation, "codecs");
   if (codecs == nullptr) {
@@ -2333,7 +2340,7 @@ absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
   if (codecs == nullptr) {
     return absl::OkStatus();
   }
-  if (std::holds_alternative<TextTrackFormat>(track.format) &&
+  if (type == penumbra::StreamType::kText &&
       (*codecs == "wvtt" || *codecs == "stpp")) {
     extension.text_codec = *codecs;
     return absl::OkStatus();
