@@ -477,6 +477,36 @@ TEST_F(DesktopUiInputTest, SpaceTogglesPlayback) {
   EXPECT_EQ(Collect<umbra::ui::PlayerPlay>(rig_->effects).size(), 1U);
 }
 
+TEST_F(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
+  SetUpRig();
+  if (rig_ == nullptr) {
+    return;
+  }
+  SDL_Event entered{};
+  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+  rig_->ui->HandleEvent(entered);
+  rig_->ui->HandleEvent(Key(SDLK_ESCAPE));
+  const auto requests = Collect<umbra::ui::RequestPresentation>(rig_->effects);
+  ASSERT_EQ(requests.size(), 1U);
+  EXPECT_EQ(requests.front().mode, umbra::ui::PresentationMode::kInline);
+}
+
+TEST_F(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
+  SetUpRig();
+  if (rig_ == nullptr) {
+    return;
+  }
+  SDL_Event entered{};
+  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+  rig_->ui->HandleEvent(entered);
+  static_cast<void>(rig_->Render());
+  SDL_Event left{};
+  left.type = SDL_EVENT_WINDOW_LEAVE_FULLSCREEN;
+  rig_->ui->HandleEvent(left);
+  rig_->ui->HandleEvent(Key(SDLK_ESCAPE));
+  EXPECT_TRUE(Collect<umbra::ui::RequestPresentation>(rig_->effects).empty());
+}
+
 TEST_F(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {
   SetUpRig();
   if (rig_ == nullptr) {
