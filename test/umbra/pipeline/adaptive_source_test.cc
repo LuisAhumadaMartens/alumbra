@@ -1377,6 +1377,62 @@ TEST(AdaptiveSourceTest, InfersDashInitializationFromIndexResponse) {
   }));
 }
 
+TEST(AdaptiveSourceTest, CombinesDisjointDashInitializationAndIndex) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+      "<Period><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='video' bandwidth='1000000'>"
+      "<SegmentBase indexRange='1221-1284' indexRangeExact='true'>"
+      "<Initialization range='0-1212'/></SegmentBase>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  auto presentation = manifest::ParseDashMpd(xml);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*presentation));
+  auto fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_GE(fixture.size(), 1277U);
+  fixture.insert(fixture.begin() + 1213, {0, 0, 0, 8, 'f', 'r', 'e', 'e'});
+  penumbra::test::HttpScript script;
+  script.status = 206;
+  script.chunks.push_back({.data = penumbra::SharedBytes::Copy(
+                               std::span<const uint8_t>(fixture).first(1285)),
+                           .arrival_time = absl::ZeroDuration()});
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  auto requests = transport->Requests();
+  ASSERT_EQ(requests.size(), 1U);
+  ASSERT_TRUE(requests[0].range.has_value());
+  EXPECT_EQ(requests[0].range->offset, 0U);
+  EXPECT_EQ(requests[0].range->length, 1285U);
+  transport->Pump();
+  environment.RunUntilIdle();
+  EXPECT_TRUE(sink->opened);
+  EXPECT_FALSE(sink->error.has_value());
+  requests = transport->Requests();
+  EXPECT_EQ(std::ranges::count_if(requests,
+                                  [](const auto& request) {
+                                    return request.request_class ==
+                                           penumbra::RequestClass::kInit;
+                                  }),
+            0);
+  EXPECT_TRUE(std::ranges::any_of(requests, [](const auto& request) {
+    return request.request_class == penumbra::RequestClass::kMedia &&
+           request.range.has_value() && request.range->offset == 1349 &&
+           request.range->length == 13217;
+  }));
+}
+
 TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
@@ -1887,6 +1943,105 @@ TEST(AdaptiveSourceTest, DashSeekAudioFallbackPrefersMatchingSetIdentity) {
     ASSERT_EQ(source->SelectedAudioTrackId(), "audio-origin");
     runner->PostTask(
         [&source] { source->Seek(1, penumbra::MediaTime::FromSeconds(4)); });
+    environment.RunUntilIdle();
+    EXPECT_EQ(source->SelectedAudioTrackId(), test.expected);
+    source->Close();
+  }
+}
+
+TEST(AdaptiveSourceTest, DashSeekPreservesAudioRolesWithAdditionalRoles) {
+  using manifest::Role;
+  struct Case {
+    std::vector<Role> origin_roles;
+    std::vector<Role> first_roles;
+    std::vector<Role> second_roles;
+    const char* second_language;
+    const char* expected;
+  };
+  const std::vector<Case> cases = {
+      {{Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       {Role::kMain},
+       "es",
+       "audio-first"},
+      {{Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       {Role::kAlternate},
+       "es",
+       "audio-second"},
+      {{Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       {Role::kAlternate, Role::kCommentary},
+       "es",
+       "audio-second"},
+      {{Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       {Role::kAlternate, Role::kCommentary},
+       "en",
+       "audio-first"},
+      {{Role::kAlternate},
+       {Role::kMain},
+       {Role::kAlternate},
+       "es",
+       "audio-second"},
+      {{Role::kAlternate, Role::kDub},
+       {Role::kDub, Role::kAlternate, Role::kMain},
+       {Role::kAlternate, Role::kCommentary},
+       "es",
+       "audio-first"},
+      {{Role::kAlternate, Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       {Role::kAlternate},
+       "es",
+       "audio-second"},
+      {{Role::kAlternate},
+       {Role::kAlternate, Role::kAlternate},
+       {Role::kAlternate, Role::kDub},
+       "es",
+       "audio-first"},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.expected);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
+    manifest::Presentation presentation = *config.presentation;
+    auto make_set = [](const char* id, const char* language,
+                       std::vector<Role> roles, const char* track_id,
+                       int start) {
+      manifest::SwitchingSet set;
+      set.id = manifest::SwitchingSetId(id);
+      set.type = penumbra::StreamType::kAudio;
+      set.language = language;
+      set.roles = std::move(roles);
+      set.tracks.push_back(
+          MakeTrackAt(track_id, penumbra::StreamType::kAudio, start,
+                      std::string("https://cdn.example/") + track_id + ".m4s"));
+      return manifest::Freeze(std::move(set));
+    };
+    manifest::Period first = *presentation.periods.front();
+    first.switching_sets.push_back(
+        make_set("preferred", "es", test.origin_roles, "audio-origin", 0));
+    manifest::Period second = *presentation.periods.back();
+    second.switching_sets.push_back(
+        make_set("other", "ES", test.first_roles, "audio-first", 4));
+    second.switching_sets.push_back(make_set("preferred", test.second_language,
+                                             test.second_roles, "audio-second",
+                                             4));
+    presentation.periods = {manifest::Freeze(std::move(first)),
+                            manifest::Freeze(std::move(second))};
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+    config.initial_audio_track = manifest::TrackId("audio-origin");
+    const auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+    ASSERT_EQ(source->SelectedAudioTrackId(), "audio-origin");
+    runner->PostTask(
+        [&] { source->Seek(1, penumbra::MediaTime::FromSeconds(4)); });
     environment.RunUntilIdle();
     EXPECT_EQ(source->SelectedAudioTrackId(), test.expected);
     source->Close();
