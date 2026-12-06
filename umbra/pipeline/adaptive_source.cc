@@ -223,6 +223,20 @@ std::shared_ptr<const manifest::Track> FindManifestTrack(
   return nullptr;
 }
 
+bool SameSwitchingSet(const manifest::Presentation& presentation,
+                      const std::shared_ptr<const manifest::Track>& first,
+                      const std::shared_ptr<const manifest::Track>& second) {
+  for (const auto& period : presentation.periods) {
+    for (const auto& set : period->switching_sets) {
+      if (std::ranges::find(set->tracks, first) != set->tracks.end() &&
+          std::ranges::find(set->tracks, second) != set->tracks.end()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 class FixedLoadPolicy final : public fetch::LoadPolicy {
  public:
   explicit FixedLoadPolicy(BufferManager::Config config) : config_(config) {}
@@ -945,14 +959,18 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return updated_audio.status();
     }
     std::shared_ptr<const manifest::Track> updated_automatic_video =
-        automatic_video_track_;
-    if (config_.presentation->protocol == manifest::Protocol::kDash) {
+        *updated_video;
+    if (manual_video_selection_ && automatic_video_track_ != nullptr) {
       const auto updated =
           FindUpdatedTrack(*presentation, automatic_video_track_);
-      if (!updated.ok()) {
+      if (!updated.ok() &&
+          updated.status().code() != absl::StatusCode::kNotFound) {
         return updated.status();
       }
-      updated_automatic_video = *updated;
+      if (updated.ok() &&
+          SameSwitchingSet(*presentation, *updated_video, *updated)) {
+        updated_automatic_video = *updated;
+      }
     }
     if (const absl::Status status = UpdateSelectedTrack(
             update, fetch::StreamKind::kVideo, *updated_video, epoch);

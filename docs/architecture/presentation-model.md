@@ -146,7 +146,9 @@ characteristics share a switching set across groups. Audio tracks on each varian
 adds new attributes to the prior record; conflicting values fail when strict HLS parsing is enabled and otherwise
 use the update value while reporting a manifest warning through the refresh warning sink. An interstitial
 `START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
-anchor if the date is earlier. Later anchors can change the mapping.
+anchor if the date is earlier. Later anchors can change the mapping. Segments before the first programme-date-time
+tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;
+without an anchor their wall-clock times remain unknown.
 
 | Index | Storage | Use |
 |-------|---------|-----|
@@ -224,9 +226,10 @@ immutable snapshot. It runs on the parsing sequence, so the control sequence onl
 2. For each matched track, `MergeSegmentIndexes` compares the segments that both indexes list. They must have the
    same sequence number, start, duration, URI and byte range, or the refresh fails with `ManifestInvalid`. A window
    that moves backwards or loses segments at its end fails too. Sequence numbers are never renumbered.
-3. An explicit index keeps the previous `Segment` for each overlapping sequence number and appends the new ones.
-   The init and key tables are rebuilt from the segments that remain, so they do not grow. A template index is
-   replaced by the new one after the overlap check, because it stores no segments.
+3. An explicit index keeps the previous `Segment` for each overlapping sequence number, fills its missing
+   programme-date-time from the update when available, and appends the new segments. The init and key tables are
+   rebuilt from the segments that remain, so they do not grow. A template index is replaced by the new one after the
+   overlap check, because it stores no segments.
 4. A node that equals its predecessor is reused as the same `shared_ptr`. If nothing changed, the call returns
    `previous` itself, so `result == previous` is a cheap "no change" test.
 5. A track that is deferred in the draft keeps the index that `previous` loaded for the same location. A refresh of
