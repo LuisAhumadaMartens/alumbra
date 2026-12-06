@@ -61,7 +61,10 @@ The compositor applies enabled, size scale, foreground and background colour and
 existing cue or renderer style. Size scales authored or default glyph sizes, padding and caption box height. Invalid
 opacities and scales, and scales that would produce a box or glyph larger than one quarter of the glyph atlas at the
 current pixel density, are logged and ignored; unsupported glyph sizes are logged and skipped. Font family, edge,
-window and position preferences are not yet painted. Bitmap captions and automatic track selection are not wired into
+window preferences are not yet painted. The position offset translates the desktop caption group by a
+percentage of the viewport height, clamping it to the viewport while preserving spacing between cues.
+When the group is taller than the viewport, the offset is limited to avoid increasing overflow.
+An unset or zero offset preserves existing placement. Bitmap captions and automatic track selection are not wired into
 the desktop window.
 
 The settings reference is generated from `settings/schema/text.toml`.
