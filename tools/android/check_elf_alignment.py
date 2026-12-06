@@ -41,7 +41,7 @@ def check_elf(data):
         raise ElfError(f"not an ELF shared object (type {elf_type})")
     if version != 1:
         raise ElfError(f"invalid ELF version {version}")
-    if ehsize < header_size or ehsize > len(data):
+    if ehsize != header_size:
         raise ElfError("invalid ELF header size")
 
     if phnum == PN_XNUM:
@@ -51,7 +51,7 @@ def check_elf(data):
             raise ElfError("invalid section header for extended program header count")
         phnum = struct.unpack_from(endian + "I", data, shoff + info_offset)[0]
 
-    if phnum and (phoff < ehsize or phentsize < program_size):
+    if phnum and (phoff < ehsize or phentsize != program_size):
         raise ElfError("invalid program header table")
     if phnum and phoff + phentsize * phnum > len(data):
         raise ElfError("truncated program header table")

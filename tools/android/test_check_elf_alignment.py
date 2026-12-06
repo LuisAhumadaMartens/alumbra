@@ -79,10 +79,17 @@ class ElfTest(unittest.TestCase):
         struct.pack_into("<H", bad_type, 16, 2)
         bad_header_size = bytearray(original)
         struct.pack_into("<H", bad_header_size, 52, 1)
+        oversized_header = bytearray(original)
+        struct.pack_into("<H", oversized_header, 52, 65)
+        struct.pack_into("<Q", oversized_header, 32, 65)
+        oversized_header.insert(64, 0)
         bad_program_offset = bytearray(original)
         struct.pack_into("<Q", bad_program_offset, 32, 1)
         bad_program_size = bytearray(original)
         struct.pack_into("<H", bad_program_size, 54, 1)
+        oversized_program = bytearray(original)
+        struct.pack_into("<H", oversized_program, 54, 57)
+        oversized_program.append(0)
         cases = [
             (b"", "truncated ELF identification"),
             (b"not an elf" + bytes(20), "not an ELF"),
@@ -93,8 +100,10 @@ class ElfTest(unittest.TestCase):
             (bad_type, "not an ELF shared object"),
             (bad_version, "invalid ELF version"),
             (bad_header_size, "invalid ELF header size"),
+            (oversized_header, "invalid ELF header size"),
             (bad_program_offset, "invalid program header table"),
             (bad_program_size, "invalid program header table"),
+            (oversized_program, "invalid program header table"),
             (original[:-1], "truncated program header table"),
             (elf(segments=[]), "no PT_LOAD"),
             (elf(segments=[(1, 0, 0, 2, 1, 16384)]), "invalid file or memory size"),
