@@ -9,7 +9,7 @@ lux_disable_exceptions(umbra_caption_layout)
 install(TARGETS umbra_caption_layout EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
-add_library(umbra_text STATIC layout.cc ttml_parser.cc)
+add_library(umbra_text STATIC caption_preferences.cc layout.cc ttml_parser.cc)
 add_library(umbra::text ALIAS umbra_text)
 target_include_directories(umbra_text PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
@@ -17,6 +17,7 @@ target_link_libraries(umbra_text PUBLIC
   umbra::caption_layout
   umbra::player
   umbra::settings
+  penumbra::interface
   PRIVATE
   umbra::base
   SheenBidi::SheenBidi

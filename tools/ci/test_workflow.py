@@ -337,6 +337,14 @@ class WorkflowTest(unittest.TestCase):
             thread[0]["tsan_options"],
             "halt_on_error=1:second_deadlock_stack=1")
         commands = [step.get("run", "") for step in sanitizer["steps"]]
+        steps = {step["name"]: step for step in sanitizer["steps"]}
+        window_filter = "^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]"
+        self.assertIn(f"-E '{window_filter}'", steps["Test full sanitizer suite"]["run"])
+        window = steps["Test macOS sanitizer window lifetime"]
+        self.assertEqual(window["if"], "matrix.id == 'macos-asan'")
+        self.assertEqual(window["env"]["ASAN_OPTIONS"],
+                         "${{ matrix.asan_options }}:intercept_strndup=0")
+        self.assertIn(f"-R '{window_filter}'", window["run"])
         self.assertTrue(any("verify_sanitizer_instrumentation.py" in command
                             for command in commands))
         self.assertTrue(any("sanitizer_canary" in command
