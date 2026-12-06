@@ -422,6 +422,55 @@ TEST_F(ObserverTest, LockChangesNotifyWhenTheEffectiveValueChanges) {
                 ObservabilityLogLevel::kDebug}));
 }
 
+TEST_F(ObserverTest, ExplicitObserversReceiveSameValueSetResetAndLockChanges) {
+  std::vector<std::pair<std::int64_t, bool>> seen;
+  std::vector<std::int64_t> ordinary;
+  auto explicit_subscription = store_.ObserveWithExplicit<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value, bool explicit_set) {
+        EXPECT_TRUE(runner_->RunsTasksInCurrentSequence());
+        seen.emplace_back(value, explicit_set);
+      });
+  auto ordinary_subscription = store_.Observe<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value) { ordinary.push_back(value); });
+  ASSERT_TRUE(explicit_subscription.ok());
+  ASSERT_TRUE(ordinary_subscription.ok());
+
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  store_.SetUserLocked(kTextFontSizePercent, true);
+  store_.SetUserLocked(kTextFontSizePercent, true);
+  store_.SetUserLocked(kTextFontSizePercent, false);
+  store_.Reset(Layer::kUser, kTextFontSizePercent);
+  EXPECT_TRUE(seen.empty());
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{
+                      {100, true}, {100, false}, {100, true}, {100, false}}));
+  EXPECT_TRUE(ordinary.empty());
+}
+
+TEST_F(ObserverTest, ExplicitObserversCaptureValueAndStateOncePerChange) {
+  std::vector<std::pair<std::int64_t, bool>> seen;
+  auto subscription = store_.ObserveWithExplicit<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value, bool explicit_set) {
+        seen.emplace_back(value, explicit_set);
+      });
+  ASSERT_TRUE(subscription.ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kTextFontSizePercent, 150).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 120).ok());
+  store_.Reset(Layer::kUser);
+  store_.Reset(Layer::kSource);
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{
+                      {150, false}, {150, true}, {150, false}, {100, false}}));
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 120).ok());
+  subscription->Cancel();
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen.size(), 4);
+}
+
 TEST_F(ObserverTest, EachSubscriberIsDeliveredOnItsOwnRunnerAndCanCancel) {
   auto other_runner =
       environment_.CreateSequencedTaskRunner(TaskPriority::kBackground);
