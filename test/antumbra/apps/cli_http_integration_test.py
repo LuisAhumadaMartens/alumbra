@@ -1,5 +1,6 @@
 import functools
 import http.server
+import os
 import pathlib
 import shutil
 import ssl
@@ -77,10 +78,10 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(content[start : end + 1])
 
 
-def play(executable, urls, options=()):
+def play(executable, urls, options=(), windowed=False):
     for url in urls:
         result = subprocess.run(
-            [executable, "--headless", *options, url],
+            [executable, *([] if windowed else ["--headless"]), *options, url],
             capture_output=True,
             check=False,
             timeout=60,
@@ -272,7 +273,7 @@ def plain_manifest_test(executable, fixtures, manifest, media):
     return 0
 
 
-def adaptive_plain_test(executable, fixtures, kind):
+def adaptive_plain_test(executable, fixtures, kind, windowed=False):
     with tempfile.TemporaryDirectory(prefix="cli-adaptive-", dir=".") as directory:
         root = pathlib.Path(directory)
         if kind == "hls":
@@ -313,7 +314,7 @@ def adaptive_plain_test(executable, fixtures, kind):
         server_thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}/manifest"
-            result = play(executable, (url,))
+            result = play(executable, (url,), windowed=windowed)
         finally:
             server.shutdown()
             server.server_close()
@@ -347,6 +348,11 @@ def main():
         )
     if mode in ("hls-plain", "dash-plain"):
         return adaptive_plain_test(executable, fixtures, mode.split("-")[0])
+    if mode in ("hls-plain-windowed", "dash-plain-windowed"):
+        if os.environ.get("LUX_RUN_WINDOWED_CONFORMANCE") != "1":
+            print("Set LUX_RUN_WINDOWED_CONFORMANCE=1 to run windowed playback")
+            return 77
+        return adaptive_plain_test(executable, fixtures, mode.split("-")[0], True)
     if mode != "http":
         raise SystemExit(f"Unknown test mode: {mode}")
     handler = functools.partial(RangeHandler, directory=str(fixtures))
