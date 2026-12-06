@@ -40,14 +40,33 @@ def parse_plan(text):
 
 def verify_installed(plan, installed):
     expected = {(p["triplet"], p["name"]): p["version"] for p in plan}
+    installed_packages = dependency_inventory.installed_inventory(installed)
     actual = {(p["triplet"], p["name"]): p["version"]
-              for p in dependency_inventory.installed_inventory(installed)}
+              for p in installed_packages}
     if expected != actual:
         missing = sorted(f"{t}:{n}@{v}" for (t, n), v in expected.items()
                          if actual.get((t, n)) != v)
         extra = sorted(f"{t}:{n}@{v}" for (t, n), v in actual.items()
                        if expected.get((t, n)) != v)
         raise ValueError(f"plan/install mismatch: missing={missing}, unexpected={extra}")
+    expected_features = {}
+    for package in plan:
+        key = (package["triplet"], package["name"])
+        features = package["features"]
+        if not isinstance(features, list) or not features or "core" not in features \
+                or len(features) != len(set(features)):
+            raise ValueError(f"invalid planned features for {key}")
+        expected_features[key] = set(features)
+    actual_features = {(p["triplet"], p["name"]): set(p["features"])
+                       for p in installed_packages}
+    if expected_features != actual_features:
+        differences = [
+            f"{triplet}:{name}: planned={sorted(expected_features.get((triplet, name), set()))} "
+            f"installed={sorted(actual_features.get((triplet, name), set()))}"
+            for triplet, name in sorted(set(expected_features) | set(actual_features))
+            if expected_features.get((triplet, name)) != actual_features.get((triplet, name))
+        ]
+        raise ValueError(f"plan/install feature mismatch: {differences}")
 
 
 def main():
@@ -84,6 +103,11 @@ def main():
                             "Only verified installed upstream commits are scanned."]
         }, indent=2) + "\n", encoding="utf-8")
         return 0
+    except subprocess.CalledProcessError as error:
+        print(f"vcpkg plan failed: {error}", file=sys.stderr)
+        print((error.stdout or "")[-4000:], file=sys.stderr)
+        print((error.stderr or "")[-4000:], file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
             third_party.InventoryError) as error:
         print(f"vcpkg plan failed: {error}", file=sys.stderr)
