@@ -12,6 +12,9 @@ lux-cli --headless --start 30 movie.mp4
 lux-cli --list-settings
 ```
 
+Use `--` before a source whose path starts with `-`, for example `lux-cli -- -movie.mkv`.
+Arguments after `--` are treated as the source, not options.
+
 Windowed playback is the default on desktop builds with the UI package enabled. `--headless` selects null video output and dummy audio output. Use `--help` to list all options. `--set key=value` can be repeated; each value is validated against the generated settings schema and applied to the player's integrator layer. Settings wired into the current playback configuration include `player.events.timeupdate_interval_ms`, `buffer.start_threshold_ms`, `buffer.rebuffer_threshold_ms`, `buffer.video_max_bytes` and `buffer.audio_max_bytes`.
 
 The generated frame-numbered H.264 clip can exercise windowed CLI playback on a machine with a working
