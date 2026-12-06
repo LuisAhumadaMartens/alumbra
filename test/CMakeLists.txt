@@ -17,6 +17,10 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_source_buffer_queue_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_bindings_copy_benchmark
     COMMAND "${LUX_NODE_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/web/bindings.copy-benchmark.mjs"
@@ -231,6 +235,7 @@ add_subdirectory(umbra/fetch)
 add_subdirectory(umbra/observability)
 add_subdirectory(umbra/abr)
 add_subdirectory(umbra/player)
+add_subdirectory(umbra/drm)
 add_subdirectory(c_api)
 add_subdirectory(api_conformance)
 

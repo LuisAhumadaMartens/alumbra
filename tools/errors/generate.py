@@ -89,14 +89,21 @@ def render(records):
             f'.retryable = {str(r["retryable"]).lower()},',
             f'.media_error = {r["media_error"]},',
             f'.canonical = {json.dumps(r["canonical"])},',
-            f'.description = {json.dumps(r["description"])}}},',
+            f'.description = {json.dumps(r["description"])}',
         ]
-        single = "    " + " ".join(fields)
+        single = "    " + " ".join(fields) + "},"
         if len(single) <= 80:
             header.append(single)
         else:
             header.append("    " + fields[0])
-            header.extend("     " + field for field in fields[1:])
+            header.extend("     " + field for field in fields[1:-1])
+            description = fields[-1]
+            if len("     " + description + "},") > 80:
+                header.append("     .description =")
+                header.append(
+                    f'         {json.dumps(r["description"])}}},')
+            else:
+                header.append("     " + description + "},")
     header += ["}};", "",
                "[[nodiscard]] constexpr const ErrorCatalogueEntry* FindError(ErrorCode code) {",
                "  for (const auto& entry : kErrorCatalogue) {",
