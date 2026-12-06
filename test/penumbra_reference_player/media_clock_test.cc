@@ -57,6 +57,36 @@ TEST(MediaClockTest, LargeAdvanceFromNegativePositionDoesNotSaturateEarly) {
       MediaTime::FromMicroseconds(std::numeric_limits<int64_t>::max() - 1));
 }
 
+TEST(MediaClockTest, ElapsedTimeAcrossSignedRangePreservesHalfRate) {
+  constexpr int64_t kStart = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kHalfRange = int64_t{1} << 62;
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), kStart);
+  clock.SetRate(0.5, kStart);
+  clock.SetPaused(false, kStart);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(kHalfRange));
+  EXPECT_EQ(
+      clock.Now(std::numeric_limits<int64_t>::max()),
+      MediaTime::FromMicroseconds(std::numeric_limits<int64_t>::max() - 1));
+}
+
+TEST(MediaClockTest, ReanchoringAudioAcrossSignedRangePreservesElapsedTime) {
+  constexpr int64_t kStart = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kHalfRange = int64_t{1} << 62;
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), kStart);
+  clock.SetRate(0.5, kStart);
+  clock.SetPaused(false, kStart);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = kStart},
+                    0);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(kHalfRange));
+  clock.SetRate(1.0, 0);
+  EXPECT_EQ(clock.Now(1024), MediaTime::FromMicroseconds(kHalfRange + 1024));
+}
+
 TEST(MediaClockTest, OverflowingRateProductKeepsAnchorAndSaturates) {
   MediaClock clock;
   clock.Reset(MediaTime::FromSeconds(1), 0);
