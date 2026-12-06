@@ -150,7 +150,8 @@ the parser or refresh warning sink. An interstitial
 `START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
 anchor if the date is earlier. Later anchors can change the mapping. Segments before the first programme-date-time
 tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;
-without an anchor their wall-clock times remain unknown.
+without an anchor their wall-clock times remain unknown. Between tags, programme-date-time advances by the
+rounded presentation timeline rather than separately rounded segment durations, avoiding cumulative drift.
 
 When refreshing a parsed HLS media playlist, overlapping media sequence numbers must retain their discontinuity
 sequence even when a changed boundary would move a segment to another period. A change is rejected as an invalid
