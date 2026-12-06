@@ -324,18 +324,18 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   bool released = false;
   const std::string first_chunk(4096, 'a');
   const std::string second_chunk(4096, 'b');
-  auto server = HttpTestServer::Start(
-      false, [&](ServerConnection& connection, const ServerRequest&) {
-        if (!SendHead(connection, 200,
-                      {{.name = "Content-Length", .value = "8192"}}) ||
-            !connection.Write(first_chunk)) {
-          return;
-        }
-        std::unique_lock lock(gate_mutex);
-        gate_changed.wait(lock, [&] { return released; });
-        lock.unlock();
-        connection.Write(second_chunk);
-      });
+  const std::vector<ServerHeader> headers = {
+      {.name = "Content-Length", .value = "8192"}};
+  auto server = HttpTestServer::Start(false, [&](ServerConnection& connection,
+                                                 const ServerRequest&) {
+    if (!SendHead(connection, 200, headers) || !connection.Write(first_chunk)) {
+      return;
+    }
+    std::unique_lock lock(gate_mutex);
+    gate_changed.wait(lock, [&] { return released; });
+    lock.unlock();
+    connection.Write(second_chunk);
+  });
   ASSERT_TRUE(server.ok()) << server.status();
   BodyRelease release(gate_changed, released, gate_mutex);
 
