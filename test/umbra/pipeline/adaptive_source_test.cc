@@ -1022,7 +1022,9 @@ void RunDashCachedInitialisationSeek(int reentrant_mode) {
                           static_cast<int64_t>(i) * 4)};
     manifest::ExplicitSegmentIndexParameters parameters;
     parameters.init_sections.push_back(
-        {.uri = "https://primary.example/init.mp4"});
+        {.uri = "https://primary.example/init.mp4",
+         .byte_range = std::nullopt,
+         .key_index = std::nullopt});
     manifest::Segment segment;
     segment.start = period.start;
     segment.duration = period.duration;
@@ -1249,12 +1251,14 @@ void ScriptRefreshMedia(RefreshTransport& transport) {
   penumbra::test::HttpScript init_script;
   init_script.chunks.push_back(
       {.data = penumbra::SharedBytes::Adopt(
-           std::vector<uint8_t>(fixture.begin(), media_begin))});
+           std::vector<uint8_t>(fixture.begin(), media_begin)),
+       .arrival_time = absl::ZeroDuration()});
   ASSERT_TRUE(transport.init->SetScript(std::move(init_script)).ok());
   penumbra::test::HttpScript media_script;
   media_script.chunks.push_back(
       {.data = penumbra::SharedBytes::Adopt(
-           std::vector<uint8_t>(media_begin, fixture.end()))});
+           std::vector<uint8_t>(media_begin, fixture.end())),
+       .arrival_time = absl::ZeroDuration()});
   ASSERT_TRUE(transport.media->SetScript(std::move(media_script)).ok());
 }
 
@@ -1305,7 +1309,8 @@ TEST(AdaptiveSourceTest, RedirectedRefreshKeepsPendingSeekOnCommittedBaseUrl) {
   refresh_script.final_url = "https://redirect.example/new/manifest.mpd";
   refresh_script.chunks.push_back(
       {.data = penumbra::SharedBytes::Adopt(
-           std::vector<uint8_t>(refreshed_xml.begin(), refreshed_xml.end()))});
+           std::vector<uint8_t>(refreshed_xml.begin(), refreshed_xml.end())),
+       .arrival_time = absl::ZeroDuration()});
   ASSERT_TRUE(transport->manifest->SetScript(std::move(refresh_script)).ok());
   config.transport = transport;
   const auto runner = config.runner;
