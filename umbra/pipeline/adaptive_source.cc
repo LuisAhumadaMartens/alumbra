@@ -120,16 +120,27 @@ bool IsHlsAudioSelectionAllowed(
       video->allowed_audio.empty()) {
     return true;
   }
+  const manifest::SwitchingSet* original_set = nullptr;
   for (const auto& period : presentation.periods) {
     for (const auto& set : period->switching_sets) {
-      if (set->type == penumbra::StreamType::kAudio &&
-          std::ranges::find(set->tracks, audio) != set->tracks.end()) {
+      if (set->type != penumbra::StreamType::kAudio) {
+        continue;
+      }
+      if (std::ranges::find(set->tracks, audio) != set->tracks.end()) {
         return std::ranges::find(video->allowed_audio, set->id) !=
                video->allowed_audio.end();
       }
+      if (original_set == nullptr &&
+          std::ranges::any_of(set->tracks, [&](const auto& track) {
+            return track->id == audio->id;
+          })) {
+        original_set = set.get();
+      }
     }
   }
-  return false;
+  return original_set != nullptr &&
+         std::ranges::find(video->allowed_audio, original_set->id) !=
+             video->allowed_audio.end();
 }
 
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(

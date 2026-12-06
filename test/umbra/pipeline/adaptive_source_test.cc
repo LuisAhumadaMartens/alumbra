@@ -3207,6 +3207,20 @@ TEST(AdaptiveSourceTest, HlsAudioSteeringCloneKeepsSelectedTrack) {
   ASSERT_TRUE(index.ok());
   track.segments = manifest::SegmentIndexProvider::Resolved(*index);
   set.tracks.front() = manifest::Freeze(std::move(track));
+  manifest::SwitchingSet video;
+  video.id = manifest::SwitchingSetId("video");
+  video.type = penumbra::StreamType::kVideo;
+  for (const std::string id :
+       {"video-initial", "video-compatible", "video-incompatible"}) {
+    manifest::Track video_track =
+        *MakeTrackAt(id, penumbra::StreamType::kVideo, 0,
+                     "https://primary.example/video.ts");
+    video_track.allowed_audio = {id == "video-incompatible"
+                                     ? manifest::SwitchingSetId("other")
+                                     : set.id};
+    video.tracks.push_back(manifest::Freeze(std::move(video_track)));
+  }
+  period.switching_sets.push_back(manifest::Freeze(std::move(video)));
   period.switching_sets.front() = manifest::Freeze(std::move(set));
   presentation.periods.front() = manifest::Freeze(std::move(period));
   config.presentation =
@@ -3257,12 +3271,26 @@ TEST(AdaptiveSourceTest, HlsAudioSteeringCloneKeepsSelectedTrack) {
   transport->alternative->Pump();
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
-  EXPECT_EQ(transport->urls,
-            (std::vector<std::string>{
-                "https://steering.example/steer?_HLS_pathway=primary",
-                "https://primary.example/segment0.ts",
-                "https://alternative.example/segment1.ts"}));
+  EXPECT_EQ(
+      std::ranges::count(transport->urls,
+                         "https://steering.example/steer?_HLS_pathway=primary"),
+      1);
+  EXPECT_EQ(std::ranges::count(transport->urls,
+                               "https://primary.example/segment0.ts"),
+            1);
+  EXPECT_EQ(std::ranges::count(transport->urls,
+                               "https://alternative.example/segment1.ts"),
+            1);
   EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] {
+    const std::string previous_video = source->SelectedVideoTrackId();
+    EXPECT_FALSE(source->SelectVideoTrack("video-incompatible"));
+    EXPECT_EQ(source->SelectedVideoTrackId(), previous_video);
+    EXPECT_TRUE(source->SelectVideoTrack("video-compatible"));
+    EXPECT_EQ(source->SelectedVideoTrackId(), "video-compatible");
+  });
+  environment.RunUntilIdle();
+  EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
 }
