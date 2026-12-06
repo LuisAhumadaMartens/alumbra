@@ -8,7 +8,7 @@ EXCLUDED = {'build', 'node_modules', 'third_party', '.git', 'fixtures'}
 GENERATED = (
     'antumbra/desktop_ui/generated/',
     'antumbra/desktop_ui/internal_include/lux/desktop_ui/generated/',
-    'antumbra/generated/android/icons/',
+    'antumbra/generated/android/res/drawable/',
     'antumbra/generated/apple/LuxIcons.xcassets/',
     'web/generated/icons/',
 )

@@ -12,3 +12,28 @@ target_link_options(lux_web_bindings PRIVATE
   -sMODULARIZE
   -sEXPORT_ES6
   -sNO_EXIT_RUNTIME=1)
+
+set(_icon_source "${CMAKE_CURRENT_SOURCE_DIR}/generated/icons")
+set(_icon_output "${CMAKE_CURRENT_BINARY_DIR}/ui/icons")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_icon_source}/tokens.json")
+file(READ "${_icon_source}/tokens.json" _icon_tokens)
+configure_file(icon-url.mjs.in "${CMAKE_CURRENT_BINARY_DIR}/ui/icon-url.mjs" @ONLY)
+string(JSON _token_count LENGTH "${_icon_tokens}")
+math(EXPR _last_token "${_token_count} - 1")
+set(_icon_files tokens.json)
+foreach(_index RANGE ${_last_token})
+  string(JSON _token MEMBER "${_icon_tokens}" ${_index})
+  string(JSON _file GET "${_icon_tokens}" "${_token}")
+  list(APPEND _icon_files "${_file}")
+endforeach()
+list(REMOVE_DUPLICATES _icon_files)
+list(TRANSFORM _icon_files PREPEND "${_icon_source}/" OUTPUT_VARIABLE _icon_inputs)
+list(TRANSFORM _icon_files PREPEND "${_icon_output}/" OUTPUT_VARIABLE _icon_outputs)
+add_custom_command(OUTPUT ${_icon_outputs}
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_icon_output}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_icon_output}"
+  COMMAND "${CMAKE_COMMAND}" -E copy ${_icon_inputs} "${_icon_output}"
+  DEPENDS ${_icon_inputs}
+  VERBATIM)
+add_custom_target(lux_web_ui_icons ALL DEPENDS ${_icon_outputs})
+add_dependencies(lux_web_bindings lux_web_ui_icons)
