@@ -386,6 +386,19 @@ TEST(CeaDecoderTest, Retains708PenStylesByWindow) {
   EXPECT_EQ(output[5].text, "ADE");
 }
 
+TEST(CeaDecoderTest, Retains708PenStylesByService) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x24, 0x90, 0x12, 0x80, 'A', 0x41, 'B', 0x21, 'C'}), 1.0);
+  ASSERT_EQ(output.size(), 3U);
+  EXPECT_EQ(output[0].service, 1);
+  EXPECT_TRUE(output[0].runs[0].style.has_attributes);
+  EXPECT_EQ(output[1].service, 2);
+  EXPECT_FALSE(output[1].runs[0].style.has_attributes);
+  EXPECT_EQ(output[2].text, "AC");
+  EXPECT_TRUE(output[2].runs[0].style.has_attributes);
+}
+
 TEST(CeaDecoderTest,
      Truncated708PenCommandsDoNotChangeStateOrConsumeNextBlock) {
   for (const std::vector<uint8_t>& command :
@@ -577,6 +590,94 @@ TEST(CeaDecoderTest, TruncatedExtendedC3DoesNotConsumeNextServiceBlock) {
     EXPECT_EQ(output.front().service, 2);
     EXPECT_EQ(output.front().text, "Z");
   }
+}
+
+TEST(CeaDecoderTest, Isolates708ActiveWindowsAcrossServices) {
+  CeaDecoder decoder;
+  const auto output =
+      decoder.Push(Make708Packet({0x22, 0x81, 'A', 0x41, 'B', 0xE2, 0x3F, 0x87,
+                                  'C', 0x21, 'D', 0x41, 'E', 0xE1, 0x3F, 'F'}),
+                   2.0);
+  ASSERT_EQ(output.size(), 6U);
+  EXPECT_EQ(output[0].service, 1);
+  EXPECT_EQ(output[0].text, "A");
+  EXPECT_EQ(output[1].service, 2);
+  EXPECT_EQ(output[1].text, "B");
+  EXPECT_EQ(output[2].service, 63);
+  EXPECT_EQ(output[2].text, "C");
+  EXPECT_EQ(output[3].service, 1);
+  EXPECT_EQ(output[3].text, "AD");
+  EXPECT_EQ(output[4].service, 2);
+  EXPECT_EQ(output[4].text, "BE");
+  EXPECT_EQ(output[5].service, 63);
+  EXPECT_EQ(output[5].text, "CF");
+}
+
+TEST(CeaDecoderTest, Isolates708WindowDefinitionsAndMasks) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x28, 0x98, 0x20, 0x01, 0x02, 0x00, 0x00, 0x00, 'A',
+                     0x48, 0x98, 0x20, 0x03, 0x04, 0x00, 0x00, 0x00, 'B',
+                     0x42, 0x8A, 0x01, 0x21, 'C',  0x42, 0x8B, 0x01}),
+      2.0);
+  ASSERT_EQ(output.size(), 7U);
+  EXPECT_EQ(output[1].service, 1);
+  EXPECT_EQ(output[1].text, "A");
+  EXPECT_EQ(output[1].row, 1);
+  EXPECT_EQ(output[1].column, 2);
+  EXPECT_EQ(output[3].service, 2);
+  EXPECT_EQ(output[3].text, "B");
+  EXPECT_EQ(output[3].row, 3);
+  EXPECT_EQ(output[3].column, 4);
+  EXPECT_EQ(output[4].service, 2);
+  EXPECT_TRUE(output[4].text.empty());
+  EXPECT_EQ(output[5].service, 1);
+  EXPECT_EQ(output[5].text, "AC");
+  EXPECT_EQ(output[5].row, 1);
+  EXPECT_EQ(output[6].service, 2);
+  EXPECT_EQ(output[6].text, "B");
+}
+
+TEST(CeaDecoderTest, Isolates708ServiceClearAndResetCommands) {
+  for (const uint8_t command : {0x0C, 0x8F}) {
+    CeaDecoder decoder;
+    const auto output =
+        decoder.Push(Make708Packet({0x21, 'A', 0x41, 'B', 0x21, command, 0x41,
+                                    'C', 0x21, 'D'}),
+                     2.0);
+    ASSERT_EQ(output.size(), 5U) << static_cast<int>(command);
+    EXPECT_EQ(output[2].service, 1);
+    EXPECT_TRUE(output[2].text.empty());
+    EXPECT_EQ(output[3].service, 2);
+    EXPECT_EQ(output[3].text, "BC");
+    EXPECT_EQ(output[4].service, 1);
+    EXPECT_EQ(output[4].text, "D");
+  }
+}
+
+TEST(CeaDecoderTest, ResetClearsAll708ServicesAndActiveWindows) {
+  CeaDecoder decoder;
+  const auto before = decoder.Push(
+      Make708Packet({0x22, 0x81, 'A', 0xE2, 0x3F, 0x87, 'B'}), 1.0);
+  ASSERT_EQ(before.size(), 2U);
+  decoder.Reset();
+  const auto after =
+      decoder.Push(Make708Packet({0x21, 'C', 0xE1, 0x3F, 'D', 0x22, 0x81, 'E',
+                                  0xE2, 0x3F, 0x87, 'F'}),
+                   2.0);
+  ASSERT_EQ(after.size(), 6U);
+  EXPECT_EQ(after[0].service, 1);
+  EXPECT_EQ(after[0].text, "C");
+  EXPECT_EQ(after[1].service, 63);
+  EXPECT_EQ(after[1].text, "D");
+  EXPECT_EQ(after[2].service, 1);
+  EXPECT_EQ(after[2].text, "C");
+  EXPECT_EQ(after[3].service, 1);
+  EXPECT_EQ(after[3].text, "E");
+  EXPECT_EQ(after[4].service, 63);
+  EXPECT_EQ(after[4].text, "D");
+  EXPECT_EQ(after[5].service, 63);
+  EXPECT_EQ(after[5].text, "F");
 }
 
 TEST(CeaDecoderTest, DecodesDtvccServiceTextAndWindowAnchor) {

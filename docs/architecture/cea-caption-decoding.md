@@ -19,8 +19,7 @@ parameters are still skipped within the service block; their effects are not dec
 Snapshots retain their raw parameters per styled run, including background, edge, font, size and offset;
 previous characters keep their existing style. Truncated commands are discarded. Clear preserves the pen;
 delete and reset discard it. Defining a window selects it; reset selects window zero. Predefined pen styles are
-not applied. The decoder currently shares windows and
-the current window across 708 services, so interleaved services can contaminate text and pen state.
+not applied. Window and pen state are separate for each service.
 The cue adapter maps explicit italic, underline and foreground colour to the cue model; other
 pen fields are not yet represented there. Foreground 2-bit RGB components expand to 8 bits, and opacity
 maps to opaque, half-transparent or transparent. Flashing is approximated as opaque; this approximation is

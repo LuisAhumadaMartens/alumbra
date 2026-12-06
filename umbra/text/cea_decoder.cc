@@ -208,6 +208,11 @@ struct Window {
   std::vector<Cell708> cells;
 };
 
+struct ServiceState {
+  std::array<Window, kWindows> windows;
+  uint8_t active_window = 0;
+};
+
 }
 
 class CeaDecoder::Impl {
@@ -222,10 +227,9 @@ class CeaDecoder::Impl {
     }
     selected_channels_ = {0, 2};
     last_controls_ = {};
-    windows_.assign(kWindows, Window{});
+    services_ = {};
     packet_.clear();
     packet_size_ = 0;
-    active_window_ = 0;
   }
 
   std::vector<CaptionSnapshot> Push(std::span<const uint8_t> data,
@@ -508,7 +512,7 @@ class CeaDecoder::Impl {
       return true;
     }
     if (code >= 0x80 && code <= 0x87) {
-      active_window_ = code & 7;
+      services_.at(service).active_window = code & 7;
       return true;
     }
     if (code >= 0x88 && code <= 0x8C) {
@@ -526,7 +530,7 @@ class CeaDecoder::Impl {
         return true;
       case 0x0C:
         Clear708Snapshots(service, time, output);
-        windows_.assign(kWindows, Window{});
+        services_.at(service).windows.fill(Window{});
         return true;
       case 0x0D:
         Append708(service, code, time, output);
@@ -544,12 +548,12 @@ class CeaDecoder::Impl {
         return true;
       case 0x8F:
         Clear708Snapshots(service, time, output);
-        windows_.assign(kWindows, Window{});
-        active_window_ = 0;
+        services_.at(service).windows.fill(Window{});
+        services_.at(service).active_window = 0;
         return true;
       case 0x90:
       case 0x91:
-        return Set708Pen(code, data, offset);
+        return Set708Pen(service, code, data, offset);
       default:
         return Process708ExtendedCommand(code, data, offset);
     }
@@ -564,11 +568,10 @@ class CeaDecoder::Impl {
     const uint8_t mask = data[offset - 1];
     for (size_t window = 0; window < kWindows; ++window) {
       if ((mask & (1U << window)) != 0) {
-        const bool was_visible =
-            windows_.at(window).defined && windows_.at(window).visible;
-        Apply708WindowCommand(windows_.at(window), code);
-        if (was_visible &&
-            (!windows_.at(window).defined || !windows_.at(window).visible)) {
+        Window& target = services_.at(service).windows.at(window);
+        const bool was_visible = target.defined && target.visible;
+        Apply708WindowCommand(target, code);
+        if (was_visible && (!target.defined || !target.visible)) {
           Emit708Clear(service, window, time, output);
         }
       }
@@ -597,8 +600,9 @@ class CeaDecoder::Impl {
     if (data.size() - offset < 6) {
       return false;
     }
-    active_window_ = code & 7;
-    Window& window = windows_.at(active_window_);
+    ServiceState& state = services_.at(service);
+    state.active_window = code & 7;
+    Window& window = state.windows.at(state.active_window);
     if (window.defined && window.visible && (data[offset] & 0x20) == 0) {
       Emit708Clear(service, code & 7, time, output);
     }
@@ -623,12 +627,14 @@ class CeaDecoder::Impl {
     return true;
   }
 
-  bool Set708Pen(uint8_t code, std::span<const uint8_t> data, size_t& offset) {
+  bool Set708Pen(uint8_t service, uint8_t code, std::span<const uint8_t> data,
+                 size_t& offset) {
     const size_t count = code == 0x90 ? 2 : 3;
     if (count > data.size() - offset) {
       return false;
     }
-    CaptionPenStyle& pen = windows_.at(active_window_).pen;
+    ServiceState& state = services_.at(service);
+    CaptionPenStyle& pen = state.windows.at(state.active_window).pen;
     if (code == 0x90) {
       pen.has_attributes = true;
       std::ranges::copy(data.subspan(offset, count), pen.attributes.begin());
@@ -696,7 +702,8 @@ class CeaDecoder::Impl {
 
   void Append708(uint8_t service, uint32_t value, double time,
                  std::vector<CaptionSnapshot>& output) {
-    Window& window = windows_.at(active_window_);
+    ServiceState& state = services_.at(service);
+    Window& window = state.windows.at(state.active_window);
     if (!window.defined) {
       window.defined = true;
       window.visible = true;
@@ -713,8 +720,9 @@ class CeaDecoder::Impl {
 
   void Emit708(uint8_t service, double time,
                std::vector<CaptionSnapshot>& output) {
-    for (size_t index = 0; index < windows_.size(); ++index) {
-      const Window& window = windows_[index];
+    const auto& windows = services_.at(service).windows;
+    for (size_t index = 0; index < windows.size(); ++index) {
+      const Window& window = windows[index];
       if (!window.defined || !window.visible) {
         continue;
       }
@@ -751,8 +759,9 @@ class CeaDecoder::Impl {
 
   void Clear708Snapshots(uint8_t service, double time,
                          std::vector<CaptionSnapshot>& output) {
-    for (size_t index = 0; index < windows_.size(); ++index) {
-      if (windows_[index].defined && windows_[index].visible) {
+    const auto& windows = services_.at(service).windows;
+    for (size_t index = 0; index < windows.size(); ++index) {
+      if (windows[index].defined && windows[index].visible) {
         Emit708Clear(service, index, time, output);
       }
     }
@@ -761,10 +770,9 @@ class CeaDecoder::Impl {
   std::vector<Channel> channels_;
   std::array<size_t, 2> selected_channels_ = {0, 2};
   std::array<Last608Control, 2> last_controls_ = {};
-  std::vector<Window> windows_;
+  std::array<ServiceState, 64> services_;
   std::vector<uint8_t> packet_;
   size_t packet_size_ = 0;
-  uint8_t active_window_ = 0;
 };
 
 CeaDecoder::CeaDecoder() : impl_(std::make_unique<Impl>()) {}
