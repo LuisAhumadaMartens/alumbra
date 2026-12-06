@@ -52,6 +52,7 @@
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/cmcd_options.h"
+#include "umbra/pipeline/dash_index_resolver.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
@@ -648,6 +649,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     dependencies.policy = policy_;
     dependencies.timing = shared_from_this();
     dependencies.resolver = config_.index_resolver;
+    if (dependencies.resolver == nullptr &&
+        config_.presentation->protocol == manifest::Protocol::kDash) {
+      dependencies.resolver = CreateDashIndexResolver();
+    }
     auto created =
         fetch::SegmentFetcher::Create(std::move(dependencies), config_.fetch);
     if (!created.ok()) {
