@@ -14,6 +14,7 @@
 #include "absl/time/time.h"
 #include "http_test_server.h"
 #include "penumbra/desktop/desktop_port.h"
+#include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
