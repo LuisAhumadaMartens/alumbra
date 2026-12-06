@@ -344,6 +344,156 @@ std::vector<uint8_t> Make708Packet(std::vector<uint8_t> packet) {
   return data;
 }
 
+TEST(CeaDecoderTest, Retains708PenStylesPerCellAcrossPacketsAndBackspace) {
+  CeaDecoder decoder;
+  const auto initial = decoder.Push(
+      Make708Packet({0x29, 'A', 0x90, 0x12, 0xC5, 0x91, 0x9C, 0x40, 0x03, 'B'}),
+      1.0);
+  ASSERT_EQ(initial.size(), 2U);
+  ASSERT_EQ(initial.back().runs.size(), 2U);
+  EXPECT_EQ(initial.back().text, "AB");
+  EXPECT_EQ(initial.back().runs[0].text, "A");
+  EXPECT_FALSE(initial.back().runs[0].style.has_attributes);
+  const auto& style = initial.back().runs[1].style;
+  EXPECT_TRUE(style.has_attributes);
+  EXPECT_EQ(style.attributes[0], 0x12);
+  EXPECT_EQ(style.attributes[1], 0xC5);
+  EXPECT_TRUE(style.has_colors);
+  EXPECT_EQ(style.colors[0], 0x9C);
+  EXPECT_EQ(style.colors[1], 0x40);
+  EXPECT_EQ(style.colors[2], 0x03);
+
+  const auto next = decoder.Push(Make708Packet({0x23, 0x08, 'C', 'D'}), 2.0);
+  ASSERT_EQ(next.size(), 3U);
+  ASSERT_EQ(next.back().runs.size(), 2U);
+  EXPECT_EQ(next.back().text, "ACD");
+  EXPECT_EQ(next.back().runs[1].text, "CD");
+  EXPECT_TRUE(next.back().runs[1].style == style);
+}
+
+TEST(CeaDecoderTest, Retains708PenStylesByWindow) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x29, 0x90, 0x12, 0x80, 'A', 0x81, 'B', 0x80, 'D', 'E'}),
+      1.0);
+  ASSERT_EQ(output.size(), 7U);
+  EXPECT_EQ(output[0].text, "A");
+  EXPECT_TRUE(output[0].runs[0].style.has_attributes);
+  EXPECT_EQ(output[2].text, "B");
+  EXPECT_FALSE(output[2].runs[0].style.has_attributes);
+  EXPECT_EQ(output[3].text, "AD");
+  EXPECT_TRUE(output[3].runs[0].style.has_attributes);
+  EXPECT_EQ(output[5].text, "ADE");
+}
+
+TEST(CeaDecoderTest, Retains708PenStylesByService) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x24, 0x90, 0x12, 0x80, 'A', 0x41, 'B', 0x21, 'C'}), 1.0);
+  ASSERT_EQ(output.size(), 3U);
+  EXPECT_EQ(output[0].service, 1);
+  EXPECT_TRUE(output[0].runs[0].style.has_attributes);
+  EXPECT_EQ(output[1].service, 2);
+  EXPECT_FALSE(output[1].runs[0].style.has_attributes);
+  EXPECT_EQ(output[2].text, "AC");
+  EXPECT_TRUE(output[2].runs[0].style.has_attributes);
+}
+
+TEST(CeaDecoderTest,
+     Truncated708PenCommandsDoNotChangeStateOrConsumeNextBlock) {
+  for (const std::vector<uint8_t>& command :
+       {std::vector<uint8_t>{0x90, 0x80},
+        std::vector<uint8_t>{0x91, 0xFF, 0x00}}) {
+    CeaDecoder decoder;
+    std::vector<uint8_t> packet = {static_cast<uint8_t>(0x20 + command.size())};
+    packet.insert(packet.end(), command.begin(), command.end());
+    packet.insert(packet.end(), {0x41, 'B', 0x21, 'A'});
+    const auto output = decoder.Push(Make708Packet(packet), 1.0);
+    ASSERT_EQ(output.size(), 2U);
+    EXPECT_EQ(output[0].text, "B");
+    EXPECT_TRUE(output[1].text.ends_with("A"));
+    EXPECT_FALSE(output[1].runs[0].style.has_attributes);
+    EXPECT_FALSE(output[1].runs[0].style.has_colors);
+  }
+}
+
+TEST(CeaDecoderTest, Changing708AttributesKeepsColorsAndStylesUnicode) {
+  CeaDecoder decoder;
+  const auto output =
+      decoder.Push(Make708Packet({0x2C, 0x91, 0xFF, 0x55, 0x01, 0x90, 0x12,
+                                  0x80, 0x10, 0x25, 0x90, 0x34, 0x40}),
+                   1.0);
+  ASSERT_EQ(output.size(), 1U);
+  EXPECT_EQ(output[0].text, "…");
+  EXPECT_EQ(output[0].runs[0].style.attributes[1], 0x80);
+  const auto next = decoder.Push(Make708Packet({0x21, 'A'}), 2.0);
+  ASSERT_EQ(next.size(), 1U);
+  ASSERT_EQ(next[0].runs.size(), 2U);
+  EXPECT_EQ(next[0].runs[0].text, "…");
+  EXPECT_EQ(next[0].runs[1].text, "A");
+  EXPECT_EQ(next[0].runs[1].style.attributes[0], 0x34);
+  EXPECT_EQ(next[0].runs[1].style.attributes[1], 0x40);
+  EXPECT_EQ(next[0].runs[1].style.colors[0], 0xFF);
+  EXPECT_EQ(next[0].runs[1].style.colors[1], 0x55);
+  EXPECT_EQ(next[0].runs[1].style.colors[2], 0x01);
+}
+
+TEST(CeaDecoderTest, ResetClears708Pen) {
+  CeaDecoder decoder;
+  const auto output =
+      decoder.Push(Make708Packet({0x25, 0x90, 0x12, 0x40, 'A', 0x8F}), 1.0);
+  ASSERT_EQ(output.size(), 2U);
+  EXPECT_EQ(output.front().text, "A");
+  EXPECT_TRUE(output.front().runs[0].style.has_attributes);
+  EXPECT_TRUE(output.back().text.empty());
+  decoder.Reset();
+  const auto after = decoder.Push(Make708Packet({0x21, 'B'}), 2.0);
+  ASSERT_EQ(after.size(), 1U);
+  EXPECT_FALSE(after[0].runs[0].style.has_attributes);
+}
+
+TEST(CeaDecoderTest, WindowDefinitionVisibilityAndResetKeepPenLifetime) {
+  CeaDecoder decoder;
+  const auto initial = decoder.Push(
+      Make708Packet({0x2B, 0x99, 0x20, 0, 0, 0, 0, 0, 0x90, 0x12, 0x80, 'A'}),
+      1.0);
+  ASSERT_EQ(initial.size(), 2U);
+  EXPECT_EQ(initial.back().window, 1);
+  EXPECT_EQ(initial.back().text, "A");
+  EXPECT_TRUE(initial.back().runs[0].style.has_attributes);
+  const auto visibility = decoder.Push(
+      Make708Packet({0x28, 0x8A, 0x02, 0x89, 0x02, 0x8B, 0x02, 0x8B, 0x02}),
+      2.0);
+  ASSERT_EQ(visibility.size(), 4U);
+  EXPECT_TRUE(visibility[0].text.empty());
+  EXPECT_EQ(visibility[1].text, "A");
+  EXPECT_TRUE(visibility[2].text.empty());
+  EXPECT_EQ(visibility[3].text, "A");
+  EXPECT_TRUE(visibility[3].runs[0].style.has_attributes);
+  const auto reset = decoder.Push(Make708Packet({0x22, 0x8F, 'B'}), 3.0);
+  ASSERT_EQ(reset.size(), 2U);
+  EXPECT_TRUE(reset[0].text.empty());
+  EXPECT_EQ(reset[1].window, 0);
+  EXPECT_EQ(reset[1].text, "B");
+  EXPECT_FALSE(reset[1].runs[0].style.has_attributes);
+}
+
+TEST(CeaDecoderTest, ClearPreservesPenWhileDeleteResetsIt) {
+  CeaDecoder decoder;
+  const auto output =
+      decoder.Push(Make708Packet({0x2E, 0x90, 0x12, 0x80, 0x91, 0x3F, 0x00,
+                                  0x00, 'A', 0x88, 0x01, 'B', 0x8C, 0x01, 'C'}),
+                   1.0);
+  ASSERT_EQ(output.size(), 5U);
+  EXPECT_EQ(output[2].text, "B");
+  EXPECT_TRUE(output[2].runs[0].style.has_attributes);
+  EXPECT_TRUE(output[2].runs[0].style.has_colors);
+  EXPECT_TRUE(output[3].text.empty());
+  EXPECT_EQ(output[4].text, "C");
+  EXPECT_FALSE(output[4].runs[0].style.has_attributes);
+  EXPECT_FALSE(output[4].runs[0].style.has_colors);
+}
+
 TEST(CeaDecoderTest, DecodesDefined708G2CharactersAsUnicode) {
   const std::array<std::pair<uint8_t, std::string>, 26> characters = {{
       {0x20, " "},      {0x21, "\u00A0"}, {0x25, "\u2026"}, {0x2A, "\u0160"},
@@ -602,7 +752,7 @@ TEST(CeaDecoderTest, Isolates708WindowDefinitionsAndMasks) {
                      0x48, 0x98, 0x20, 0x03, 0x04, 0x00, 0x00, 0x00, 'B',
                      0x42, 0x8A, 0x01, 0x21, 'C',  0x42, 0x8B, 0x01}),
       2.0);
-  ASSERT_EQ(output.size(), 6U);
+  ASSERT_EQ(output.size(), 7U);
   EXPECT_EQ(output[1].service, 1);
   EXPECT_EQ(output[1].text, "A");
   EXPECT_EQ(output[1].row, 1);
@@ -611,11 +761,13 @@ TEST(CeaDecoderTest, Isolates708WindowDefinitionsAndMasks) {
   EXPECT_EQ(output[3].text, "B");
   EXPECT_EQ(output[3].row, 3);
   EXPECT_EQ(output[3].column, 4);
-  EXPECT_EQ(output[4].service, 1);
-  EXPECT_EQ(output[4].text, "AC");
-  EXPECT_EQ(output[4].row, 1);
-  EXPECT_EQ(output[5].service, 2);
-  EXPECT_EQ(output[5].text, "B");
+  EXPECT_EQ(output[4].service, 2);
+  EXPECT_TRUE(output[4].text.empty());
+  EXPECT_EQ(output[5].service, 1);
+  EXPECT_EQ(output[5].text, "AC");
+  EXPECT_EQ(output[5].row, 1);
+  EXPECT_EQ(output[6].service, 2);
+  EXPECT_EQ(output[6].text, "B");
 }
 
 TEST(CeaDecoderTest, Isolates708ServiceClearAndResetCommands) {
@@ -625,11 +777,13 @@ TEST(CeaDecoderTest, Isolates708ServiceClearAndResetCommands) {
         decoder.Push(Make708Packet({0x21, 'A', 0x41, 'B', 0x21, command, 0x41,
                                     'C', 0x21, 'D'}),
                      2.0);
-    ASSERT_EQ(output.size(), 4U) << static_cast<int>(command);
-    EXPECT_EQ(output[2].service, 2);
-    EXPECT_EQ(output[2].text, "BC");
-    EXPECT_EQ(output[3].service, 1);
-    EXPECT_EQ(output[3].text, "D");
+    ASSERT_EQ(output.size(), 5U) << static_cast<int>(command);
+    EXPECT_EQ(output[2].service, 1);
+    EXPECT_TRUE(output[2].text.empty());
+    EXPECT_EQ(output[3].service, 2);
+    EXPECT_EQ(output[3].text, "BC");
+    EXPECT_EQ(output[4].service, 1);
+    EXPECT_EQ(output[4].text, "D");
   }
 }
 
