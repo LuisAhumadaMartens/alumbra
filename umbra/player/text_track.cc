@@ -453,6 +453,17 @@ std::vector<TextCue> TextTrack::active_cues() const {
   }
   return result;
 }
+size_t TextTrack::ActiveCueCount() const { return impl_->active_ids.size(); }
+const TextCue* TextTrack::ActiveCueAt(size_t index) const {
+  if (index >= impl_->active_ids.size()) {
+    return nullptr;
+  }
+  const uint64_t id = impl_->active_ids[index];
+  const auto found =
+      std::find_if(impl_->text.begin(), impl_->text.end(),
+                   [id](const TextCue& cue) { return cue.id == id; });
+  return found == impl_->text.end() ? nullptr : &*found;
+}
 std::vector<BitmapCue> TextTrack::bitmap_cues() const { return impl_->bitmaps; }
 size_t TextTrack::memory_usage_bytes() const { return impl_->bytes; }
 Subscription TextTrack::AddCueChangeListener(std::function<void()> listener) {
