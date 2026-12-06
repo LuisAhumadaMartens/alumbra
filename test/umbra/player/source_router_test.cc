@@ -20,6 +20,7 @@
 #include "fake_stream_provider.h"
 #include "gtest/gtest.h"
 #include "mkv_builder.h"
+#include "mp4_builder.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
@@ -643,6 +644,94 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
   EXPECT_EQ(tracks.item(0)->language(), "en");
   ASSERT_EQ(tracks.item(0)->cues().size(), 1U);
   EXPECT_EQ(tracks.item(0)->cues().front().runs.front().text, "DASH cue");
+  ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
+  environment_.RunUntilIdle();
+}
+
+TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
+  const std::string mpd =
+      "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" "
+      "mediaPresentationDuration=\"PT9S\"><Period start=\"PT5S\" "
+      "duration=\"PT4S\"><AdaptationSet id=\"text\" contentType=\"text\" "
+      "mimeType=\"application/mp4\" codecs=\"stpp\" lang=\"en\">"
+      "<Representation id=\"sub\"><SegmentTemplate timescale=\"1000\" "
+      "presentationTimeOffset=\"10000\" initialization=\"init.mp4\" "
+      "media=\"sub-$Number$.m4s\"><SegmentTimeline>"
+      "<S t=\"10000\" d=\"2000\" r=\"1\"/>"
+      "</SegmentTimeline></SegmentTemplate></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = manifest::ParseDashMpd(mpd);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const std::string document =
+      "<tt><body><div><p begin=\"0.25s\" end=\"0.75s\">caption</p>"
+      "</div></body></tt>";
+  const demux::test::Bytes payload(document.begin(), document.end());
+  demux::test::TrackSpec text;
+  text.codec = demux::test::TestCodec::kUnknown;
+  text.samples = {demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
+                                          1000, 250, true),
+                  demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
+                                          1000, 0, true),
+                  demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
+                                          1000, 0, true)};
+  text.data_override = {{0, payload}, {1, payload}, {2, payload}};
+  demux::test::FragmentedSpec spec;
+  spec.tracks = {text};
+  spec.fragments = 2;
+  spec.samples_per_fragment = 2;
+  spec.tfdt_override = {{0, 10200}, {1, 12200}};
+  auto file = demux::test::BuildFragmented(spec);
+  constexpr std::string_view marker = "xxxx";
+  std::string bytes(file.bytes.begin(), file.bytes.end());
+  const auto entry = bytes.find(marker);
+  ASSERT_NE(entry, std::string::npos);
+  ASSERT_LT(entry, file.init_size);
+  bytes.replace(entry, marker.size(), "stpp");
+  const std::string init = bytes.substr(0, file.init_size);
+  const std::string first =
+      bytes.substr(file.fragment_offsets[0],
+                   file.fragment_offsets[1] - file.fragment_offsets[0]);
+  const std::string second = bytes.substr(file.fragment_offsets[1]);
+
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  const TextTrackUrlLoader loader = [init, first, second](
+                                        const std::string& url, size_t,
+                                        const TextPayloadCallback& callback) {
+    if (url.ends_with("init.mp4")) {
+      callback(init);
+    } else if (url.ends_with("sub-1.m4s")) {
+      callback(first);
+    } else if (url.ends_with("sub-2.m4s")) {
+      callback(second);
+    }
+  };
+  auto create = CreateSourceResolver(
+      resolver, runner_,
+      std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
+      loader);
+  TextTrackList tracks;
+  auto routed = create("fake://example.test/manifest.mpd", &tracks,
+                       DefaultTextOptions(), {}, false, {});
+  ASSERT_NE(routed, nullptr);
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  environment_.RunUntilIdle();
+  provider_->StepAll();
+  environment_.RunUntilIdle();
+  ASSERT_EQ(tracks.length(), 1U);
+  ASSERT_EQ(tracks.item(0)->cues().size(), 3U);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[0].start_time, 5.7);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[0].end_time, 6.2);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[1].start_time, 6.45);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[1].end_time, 6.95);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[2].start_time, 7.45);
+  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[2].end_time, 7.95);
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
 }
