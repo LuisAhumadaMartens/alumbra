@@ -1,17 +1,21 @@
 #include "penumbra/desktop/desktop_port.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
+#include "http_test_server.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/interface.h"
@@ -21,6 +25,7 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
+#include "penumbra/interface/stream_provider.h"
 #include "penumbra/interface/task_runner.h"
 
 namespace penumbra::desktop {
@@ -39,6 +44,155 @@ class TestPlayerCallbacks final : public PlayerCallbacks {
     return absl::OkStatus();
   }
 };
+
+class TestByteStreamCallbacks final : public ByteStreamCallbacks {
+ public:
+  explicit TestByteStreamCallbacks(absl::Status error_result)
+      : error_result_(std::move(error_result)) {}
+
+  absl::Status OnOpen([[maybe_unused]] ByteStreamInfo info) override {
+    const std::scoped_lock lock(mutex_);
+    ++opens_;
+    return absl::OkStatus();
+  }
+  absl::Status OnData([[maybe_unused]] ByteStreamChunk chunk) override {
+    const std::scoped_lock lock(mutex_);
+    ++chunks_;
+    return absl::OkStatus();
+  }
+  absl::Status OnEnd() override {
+    const std::scoped_lock lock(mutex_);
+    ++ends_;
+    condition_.notify_all();
+    return absl::OkStatus();
+  }
+  absl::Status OnError(absl::Status error) override {
+    const std::scoped_lock lock(mutex_);
+    errors_.push_back(std::move(error));
+    condition_.notify_all();
+    return error_result_;
+  }
+
+  bool WaitForError() {
+    std::unique_lock lock(mutex_);
+    return condition_.wait_for(lock, std::chrono::seconds(3),
+                               [this] { return !errors_.empty(); });
+  }
+
+  bool WaitForEnd() {
+    std::unique_lock lock(mutex_);
+    return condition_.wait_for(lock, std::chrono::seconds(3),
+                               [this] { return ends_ != 0; });
+  }
+
+  void ExpectOnlyError(absl::StatusCode code) {
+    const std::scoped_lock lock(mutex_);
+    EXPECT_EQ(opens_, 0);
+    EXPECT_EQ(chunks_, 0);
+    EXPECT_EQ(ends_, 0);
+    ASSERT_EQ(errors_.size(), 1U);
+    EXPECT_EQ(errors_[0].code(), code);
+  }
+
+  void ExpectSuccess() {
+    const std::scoped_lock lock(mutex_);
+    EXPECT_EQ(opens_, 1);
+    EXPECT_GT(chunks_, 0);
+    EXPECT_EQ(ends_, 1);
+    EXPECT_TRUE(errors_.empty());
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  int opens_ = 0;
+  int chunks_ = 0;
+  int ends_ = 0;
+  std::vector<absl::Status> errors_;
+  absl::Status error_result_;
+};
+
+TEST(DesktopPortTest, HttpErrorStopsBodyWhileStreamIsRetained) {
+  for (const auto& [status, code, callback_failure] :
+       std::vector<std::tuple<int, absl::StatusCode, bool>>{
+           {404, absl::StatusCode::kNotFound, false},
+           {410, absl::StatusCode::kNotFound, false},
+           {503, absl::StatusCode::kUnavailable, false},
+           {503, absl::StatusCode::kUnavailable, true}}) {
+    SCOPED_TRACE(status);
+    SCOPED_TRACE(callback_failure);
+    std::atomic<bool> stop = false;
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool disconnected = false;
+    auto server = test::HttpTestServer::Start(
+        false,
+        [&](test::ServerConnection& connection, const test::ServerRequest&) {
+          if (!test::SendHead(connection, status, {})) {
+            return;
+          }
+          while (!stop.load()) {
+            if (!connection.Write("error body")) {
+              const std::scoped_lock lock(mutex);
+              disconnected = true;
+              condition.notify_all();
+              return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          }
+        });
+    ASSERT_TRUE(server.ok()) << server.status();
+    auto port = CreatePort(HeadlessOptions());
+    ASSERT_TRUE(port.ok()) << port.status();
+    auto callbacks = std::make_shared<TestByteStreamCallbacks>(
+        callback_failure ? absl::InternalError("callback failed")
+                         : absl::OkStatus());
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/error";
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    EXPECT_TRUE(callbacks->WaitForError());
+    {
+      std::unique_lock lock(mutex);
+      EXPECT_TRUE(condition.wait_for(lock, std::chrono::seconds(3),
+                                     [&] { return disconnected; }));
+    }
+    stop = true;
+    (*server)->Stop();
+    callbacks->ExpectOnlyError(code);
+  }
+}
+
+TEST(DesktopPortTest, HttpByteStreamDeliversSuccessAndEmptyError) {
+  for (const int status : {200, 404}) {
+    SCOPED_TRACE(status);
+    auto server = test::HttpTestServer::Start(
+        false, [status](test::ServerConnection& connection,
+                        const test::ServerRequest&) {
+          test::SendResponse(connection, status, {},
+                             status == 200 ? "body" : "");
+        });
+    ASSERT_TRUE(server.ok()) << server.status();
+    auto port = CreatePort(HeadlessOptions());
+    ASSERT_TRUE(port.ok()) << port.status();
+    auto callbacks =
+        std::make_shared<TestByteStreamCallbacks>(absl::OkStatus());
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/test";
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    if (status == 200) {
+      ASSERT_TRUE(callbacks->WaitForEnd());
+      callbacks->ExpectSuccess();
+    } else {
+      ASSERT_TRUE(callbacks->WaitForError());
+      (*server)->Stop();
+      callbacks->ExpectOnlyError(absl::StatusCode::kNotFound);
+    }
+  }
+}
 
 absl::Status CreateVideoPlayer(DesktopPortOptions options,
                                DecoderSettings incoming) {

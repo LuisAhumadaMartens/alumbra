@@ -20,6 +20,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
@@ -1964,7 +1965,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                                    const std::string& language,
                                    const std::vector<manifest::Role>& roles) {
     if (set.type != penumbra::StreamType::kAudio || set.tracks.empty() ||
-        (!language.empty() && set.language != language)) {
+        (!language.empty() &&
+         !absl::EqualsIgnoreCase(set.language, language))) {
       return false;
     }
     return roles.empty() ||
@@ -1990,7 +1992,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     for (const auto& set : period.switching_sets) {
       if (set->type == penumbra::StreamType::kAudio &&
-          set->language == language && !set->tracks.empty()) {
+          absl::EqualsIgnoreCase(set->language, language) &&
+          !set->tracks.empty()) {
         return set.get();
       }
     }

@@ -23,6 +23,7 @@ ignored; explicitly set app values still override the author.
 The text colour and opacity fields together represent the FCC foreground colour setting. The background and window
 have separate colour and opacity fields. Colour values in the settings schema use `#RRGGBB`; platform values use
 three 8-bit RGB channels. Opacity values in the schema use percent, while Penumbra values use fractions.
+The settings runtime rejects colour strings that are not a hash followed by six ASCII hexadecimal digits.
 
 ## Platform adapters
 
