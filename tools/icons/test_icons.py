@@ -83,10 +83,33 @@ class IconGoldenTest(unittest.TestCase):
                 check=True,
             )
             table = subprocess.check_output([aapt2, 'dump', 'resources', str(apk)], text=True)
-            for icon in generate.load(ROOT):
+            icons = generate.load(ROOT)
+            for icon in icons:
                 self.assertRegex(table, rf'\bdrawable/icon_{re.escape(icon["name"])}(?=\s|$)')
-            self.assertRegex(table, r'\barray/lux_icon_tokens(?=\s|$)')
-            self.assertRegex(table, r'\barray/lux_icon_drawables(?=\s|$)')
+                xml = subprocess.check_output(
+                    [aapt2, 'dump', 'xmltree', str(apk), '--file',
+                     f'res/drawable/icon_{icon["name"]}.xml'],
+                    text=True,
+                )
+                match = re.search(r':pathData\(0x[0-9a-fA-F]+\)="([^"]*)"', xml)
+                self.assertIsNotNone(match, f'missing compiled path for {icon["name"]}')
+                self.assertEqual(match.group(1), icon['path'])
+            arrays = {}
+            for name in ('lux_icon_tokens', 'lux_icon_drawables'):
+                match = re.search(
+                    rf'(?ms)^\s*resource \S+ array/{name}\s*\n'
+                    r'\s*\(\) \(array\) size=(\d+)\s*\n\s*\[(.*?)\]',
+                    table,
+                )
+                self.assertIsNotNone(match, f'missing compiled array {name}')
+                entries = [entry.strip().strip('"') for entry in match.group(2).split(',')]
+                self.assertEqual(len(entries), int(match.group(1)))
+                arrays[name] = entries
+            expected = [(f'icon.{name}', f'@drawable/icon_{icon["name"]}') for icon in icons
+                        for name in [icon['name'], *icon.get('aliases', [])]]
+            self.assertCountEqual(
+                list(zip(arrays['lux_icon_tokens'], arrays['lux_icon_drawables'], strict=True)), expected
+            )
 
     def test_sdf_matches_source_silhouettes(self):
         data = (ROOT / generate.DESKTOP / 'icon_atlas.bin').read_bytes()

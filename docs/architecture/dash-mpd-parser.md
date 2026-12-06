@@ -16,6 +16,10 @@ deferred. SegmentTimeline runs remain compact, including bounded negative
 repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
+An open negative repeat uses that horizon when the final period has no known
+duration. Duration-based templates retain a final segment that starts before a
+fractional period end. Tick conversions avoid intermediate multiplication
+overflow while rejecting results outside the representable range.
 
 SegmentTemplate initialisation URLs expand representation identifiers,
 bandwidth and escaped dollar signs per representation before URL resolution.

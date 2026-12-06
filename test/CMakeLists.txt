@@ -1,5 +1,13 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+  lux_add_test(NAME lux_c_abi_stability
+    COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tools/ci/check_c_abi.py"
+      --library "$<TARGET_FILE:umbra_c_api>" --version "${PROJECT_VERSION}"
+    LABELS integration)
+endif()
+
 lux_add_test(NAME android_elf_alignment_unit
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${PROJECT_SOURCE_DIR}/tools/android" -p "test_*.py"
