@@ -964,6 +964,45 @@ TEST_F(PlayerTest, TypedUserSettingUpdatesPlaybackConfiguration) {
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 
+TEST_F(PlayerTest, ResetUserPreferenceRestoresLowerLayerAndExplicitState) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    auto& settings = player_->settings();
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{150}));
+    ASSERT_FALSE(settings.SetUser("text.font_size_percent", std::int64_t{100}));
+    ASSERT_FALSE(settings.SetUser("text.text_colour", std::string("#112233")));
+    const auto error = settings.ResetUser("missing.key");
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->code, base::ErrorCode::kSettingsInvalid);
+    EXPECT_TRUE(internal::SettingsAccess::Snapshot(settings).IsExplicitlySet(
+        settings::kTextFontSizePercent));
+    ASSERT_FALSE(settings.ResetUser("text.font_size_percent"));
+    const auto snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_FALSE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextTextColour));
+    EXPECT_EQ(settings.Get("text.font_size_percent"),
+              SettingValue(std::int64_t{150}));
+    EXPECT_FALSE(settings.ResetUser("text.font_size_percent"));
+  });
+}
+
+TEST_F(PlayerTest, ResetUserSettingUpdatesPlaybackConfiguration) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_FALSE(
+        player_->settings().Set("buffer.start_threshold_ms", std::int64_t{0}));
+    ASSERT_FALSE(player_->settings().SetUser("buffer.start_threshold_ms",
+                                             std::int64_t{10000}));
+    ASSERT_FALSE(player_->settings().ResetUser("buffer.start_threshold_ms"));
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_GE(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
 TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {
   Create();
   ASSERT_NE(player_, nullptr);
