@@ -36,7 +36,7 @@ class IconGoldenTest(unittest.TestCase):
         for icon in icons:
             name = icon['name']
             svg = ET.parse(ROOT / generate.WEB / (name + '.svg')).getroot()
-            vector = ET.parse(ROOT / generate.ANDROID / ('icon_' + name + '.xml')).getroot()
+            vector = ET.parse(ROOT / generate.ANDROID / 'drawable' / ('icon_' + name + '.xml')).getroot()
             asset = ROOT / generate.APPLE / ('icon_' + name + '.imageset')
             apple_svg = ET.parse(asset / (name + '.svg')).getroot()
             paths = [svg[0].attrib['d'], vector[0].attrib['{http://schemas.android.com/apk/res/android}pathData'], apple_svg[0].attrib['d']]
@@ -45,6 +45,15 @@ class IconGoldenTest(unittest.TestCase):
                 self.assertEqual(web['icon.' + token], name + '.svg')
                 self.assertEqual(android['icon.' + token], 'icon_' + name)
                 self.assertEqual(apple['icon.' + token], 'icon_' + name)
+
+    def test_android_resource_arrays_resolve_every_token(self):
+        root = ROOT / generate.ANDROID
+        values = ET.parse(root / 'values' / 'lux_icon_tokens.xml')
+        tokens = [item.text for item in values.findall("./string-array[@name='lux_icon_tokens']/item")]
+        references = [item.text for item in values.findall("./array[@name='lux_icon_drawables']/item")]
+        expected = [(f'icon.{name}', f'@drawable/icon_{icon["name"]}') for icon in generate.load(ROOT)
+                    for name in [icon['name'], *icon.get('aliases', [])]]
+        self.assertCountEqual(list(zip(tokens, references, strict=True)), expected)
 
     def test_sdf_matches_source_silhouettes(self):
         data = (ROOT / generate.DESKTOP / 'icon_atlas.bin').read_bytes()

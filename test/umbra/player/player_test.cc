@@ -39,6 +39,7 @@
 #include "umbra/player/observability.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/tracks.h"
@@ -768,6 +769,23 @@ TEST_F(PlayerTest, IntegratorSettingChangesBufferingBehaviour) {
   Do([this] {
     EXPECT_FALSE(player_->settings()
                      .Set("buffer.start_threshold_ms", std::int64_t{10000})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
+TEST_F(PlayerTest, UserSettingControlsBufferingOverLaterIntegratorSetting) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_TRUE(internal::SettingsAccess::SetUserFromString(
+                    player_->settings(), "buffer.start_threshold_ms", "10000")
+                    .ok());
+    ASSERT_FALSE(player_->settings()
+                     .Set("buffer.start_threshold_ms", std::int64_t{0})
                      .has_value());
   });
   SetSrc("https://example.test/a.mp4");
