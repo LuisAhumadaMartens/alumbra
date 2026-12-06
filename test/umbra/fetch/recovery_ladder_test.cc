@@ -79,14 +79,15 @@ TEST(RecoveryLadderTest, CreateRejectsMissingDependencies) {
 TEST(RecoveryLadderTest, RefreshDoesNotReplaceCloneWithPrimaryTrack) {
   class RecordingTarget final : public RecoveryTarget {
    public:
-    absl::Status SelectTrack(StreamKind, StreamSelection selection,
-                             SwitchMode) override {
+    absl::Status SelectTrack([[maybe_unused]] StreamKind kind,
+                             StreamSelection selection,
+                             [[maybe_unused]] SwitchMode mode) override {
       tracks.push_back(std::move(selection.track));
       return absl::OkStatus();
     }
-    void Retry(StreamKind) override {}
-    void Resync(StreamKind) override {}
-    void ClearTrack(StreamKind) override {}
+    void Retry([[maybe_unused]] StreamKind kind) override {}
+    void Resync([[maybe_unused]] StreamKind kind) override {}
+    void ClearTrack([[maybe_unused]] StreamKind kind) override {}
     std::vector<std::shared_ptr<const manifest::Track>> tracks;
   };
 
