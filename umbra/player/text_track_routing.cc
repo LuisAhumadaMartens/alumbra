@@ -285,9 +285,9 @@ bool LoadTextTrackPayload(TextTrack& track, std::string_view bytes,
 namespace {
 
 bool LoadStppSample(TextTrack& track, std::string_view bytes,
-                    double segment_start_seconds) {
+                    double sample_start_seconds) {
   text::TtmlParserOptions options;
-  options.sample_time_offset = segment_start_seconds;
+  options.sample_time_offset = sample_start_seconds;
   auto parsed = text::ParseTtml(bytes, options);
   if (!parsed.ok()) {
     return false;
@@ -305,21 +305,30 @@ bool LoadStppSample(TextTrack& track, std::string_view bytes,
 bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
                          const penumbra::EncodedSample& sample,
                          double segment_start_seconds) {
+  if (stream.codec_string == "stpp" && !sample.pts.is_known()) {
+    return false;
+  }
   const auto start_micros = penumbra::Rescale(
       sample.pts.value, sample.pts.time_base, penumbra::kMicrosecondTimeBase,
       penumbra::Rounding::kNearest);
-  const auto duration_micros = penumbra::Rescale(
-      sample.duration.value, sample.duration.time_base,
-      penumbra::kMicrosecondTimeBase, penumbra::Rounding::kNearest);
-  if (!start_micros.has_value() || !duration_micros.has_value()) {
+  if (!start_micros.has_value()) {
     return false;
   }
   const double start =
       (static_cast<double>(*start_micros) / 1000000.0) + segment_start_seconds;
-  const double end =
-      start + (static_cast<double>(*duration_micros) / 1000000.0);
   const std::string_view bytes(
       reinterpret_cast<const char*>(sample.data.data()), sample.data.size());
+  if (stream.codec_string == "stpp") {
+    return LoadStppSample(track, bytes, start);
+  }
+  const auto duration_micros = penumbra::Rescale(
+      sample.duration.value, sample.duration.time_base,
+      penumbra::kMicrosecondTimeBase, penumbra::Rounding::kNearest);
+  if (!duration_micros.has_value()) {
+    return false;
+  }
+  const double end =
+      start + (static_cast<double>(*duration_micros) / 1000000.0);
   if (stream.codec_string == "wvtt") {
     WebVttResult parsed = WebVttParser::ParseWvttSample(bytes, start, end);
     const bool has_cues = !parsed.cues.empty();
@@ -356,9 +365,6 @@ bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
     run.text = std::string(bytes);
     cue.runs.push_back(std::move(run));
     return track.AddCue(std::move(cue));
-  }
-  if (stream.codec_string == "stpp") {
-    return LoadStppSample(track, bytes, segment_start_seconds);
   }
   if (stream.codec_string == "ass" || stream.codec_string == "ssa") {
     const std::string_view codec_private(

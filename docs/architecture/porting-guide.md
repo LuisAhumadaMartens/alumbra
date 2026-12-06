@@ -150,6 +150,7 @@ future conformance dashboard (#268):
 `result` is `passed`, `failed` or `skipped`. `interface_version` is `penumbra::kApiVersion` at build time. The
 `penumbra_conformance_report` CTest runs the fake port and validates this shape, and
 `penumbra_desktop_conformance_report` does the same for the desktop port.
+An empty or unwritable report path makes the test process fail instead of silently omitting the report.
 
 ## Proving the kit detects broken ports
 
