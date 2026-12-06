@@ -35,6 +35,10 @@ system or anchor point, so correct 708 window placement is not yet implemented.
 The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
 and other cell styling are not preserved.
 
+608 backspace and delete-to-end edit the non-displayed memory in pop-on mode and the displayed memory in
+paint-on and roll-up modes. Visible edits emit snapshots immediately; editing pop-on memory leaves the
+displayed caption unchanged until the next end-of-caption swap.
+
 The decoder returns snapshots rather than modifying a player track. The source router exposes each channel or
 service as a separate caption track and translates each snapshot into the text cue model. Each screen or
 window snapshot replaces its preceding cue at the snapshot time, and remains visible until another snapshot

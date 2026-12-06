@@ -38,6 +38,59 @@ TEST(CeaDecoderTest, Decodes608RollUpAndEraseDisplayedMemory) {
   EXPECT_EQ(output.back().text, "");
 }
 
+TEST(CeaDecoderTest, Edits608NonDisplayedMemoryWithoutChangingVisibleCaption) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 30> data = {
+      0xFC, 0x4F, 0x4C, 0xFC, 0x44, 0x00, 0xFC, 0x14, 0x2F, 0xFC,
+      0x14, 0x20, 0xFC, 0x14, 0x60, 0xFC, 0x4E, 0x45, 0xFC, 0x57,
+      0x21, 0xFC, 0x14, 0x21, 0xFC, 0x14, 0x24, 0xFC, 0x14, 0x2F};
+  const auto output = decoder.Push(data, 1.0);
+  ASSERT_EQ(output.size(), 2U);
+  EXPECT_EQ(output[0].text, "OLD");
+  EXPECT_EQ(output[1].text, "NEW");
+
+  const std::array<uint8_t, 3> swap_back = {0xFC, 0x14, 0x2F};
+  EXPECT_TRUE(decoder.Push(swap_back, 2.0).empty());
+  const std::array<uint8_t, 3> padding = {0xFC, 0x00, 0x00};
+  EXPECT_TRUE(decoder.Push(padding, 2.0).empty());
+  const auto restored = decoder.Push(swap_back, 3.0);
+  ASSERT_EQ(restored.size(), 1U);
+  EXPECT_EQ(restored[0].text, "OLD");
+}
+
+TEST(CeaDecoderTest, DeleteToEndEdits608NonDisplayedMemoryOnly) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 33> data = {
+      0xFC, 0x4F, 0x4C, 0xFC, 0x44, 0x00, 0xFC, 0x14, 0x2F, 0xFC, 0x14,
+      0x20, 0xFC, 0x14, 0x60, 0xFC, 0x41, 0x42, 0xFC, 0x43, 0x44, 0xFC,
+      0x14, 0x60, 0xFC, 0x17, 0x22, 0xFC, 0x14, 0x24, 0xFC, 0x14, 0x2F};
+  const auto output = decoder.Push(data, 1.0);
+  ASSERT_EQ(output.size(), 2U);
+  EXPECT_EQ(output[0].text, "OLD");
+  EXPECT_EQ(output[1].text, "AB");
+}
+
+TEST(CeaDecoderTest, Publishes608VisibleBackspaceAndDeleteToEnd) {
+  for (const uint8_t mode : {0x25, 0x29}) {
+    CeaDecoder decoder;
+    const std::array<uint8_t, 15> data = {0xFC, 0x14, mode, 0xFC, 0x41,
+                                          0x42, 0xFC, 0x43, 0x44, 0xFC,
+                                          0x14, 0x21, 0xFC, 0x14, 0x21};
+    const auto output = decoder.Push(data, 1.0);
+    ASSERT_EQ(output.size(), 3U);
+    EXPECT_EQ(output[0].text, "AB");
+    EXPECT_EQ(output[1].text, "ABCD");
+    EXPECT_EQ(output[2].text, "ABC");
+
+    const std::array<uint8_t, 6> delete_to_end = {0xFC, 0x14, 0x60,
+                                                  0xFC, 0x14, 0x24};
+    const auto erased = decoder.Push(delete_to_end, 2.0);
+    ASSERT_EQ(erased.size(), 1U);
+    EXPECT_EQ(erased[0].text, "");
+    EXPECT_EQ(erased[0].time, 2.0);
+  }
+}
+
 TEST(CeaDecoderTest, Decodes608PaintOnWithCorrectPacRows) {
   CeaDecoder decoder;
   const std::array<uint8_t, 15> data = {0xFC, 0x14, 0x29, 0xFC, 0x11,
