@@ -115,6 +115,8 @@ class TextTrack::Impl {
   std::vector<BitmapCue> bitmaps;
   std::optional<uint64_t> next_generated_cue_id = 1;
   std::vector<uint64_t> active_ids;
+  std::vector<uint64_t> batch_initial_active_ids;
+  size_t cue_batch_depth = 0;
   std::vector<std::shared_ptr<Listener>> listeners;
   std::string subrip_bytes;
   std::string fallback_encoding;
@@ -143,7 +145,7 @@ void TextTrack::set_mode(TextTrackMode mode) {
   impl_->mode = mode;
   if (mode == TextTrackMode::kDisabled) {
     impl_->active_ids.clear();
-    if (had_active) {
+    if (had_active && impl_->cue_batch_depth == 0) {
       impl_->Notify();
     }
   } else {
@@ -330,6 +332,24 @@ void internal::TextTrackCueIdAllocator::End(TextTrack& track, uint64_t id,
   }
 }
 
+void internal::TextTrackCueIdAllocator::BeginBatch(TextTrack& track) {
+  if (track.impl_->cue_batch_depth++ == 0) {
+    track.impl_->batch_initial_active_ids = track.impl_->active_ids;
+  }
+}
+
+void internal::TextTrackCueIdAllocator::EndBatch(TextTrack& track) {
+  if (--track.impl_->cue_batch_depth != 0) {
+    return;
+  }
+  const bool changed =
+      track.impl_->batch_initial_active_ids != track.impl_->active_ids;
+  track.impl_->batch_initial_active_ids.clear();
+  if (changed) {
+    track.impl_->Notify();
+  }
+}
+
 bool internal::TextTrackCueIdAllocator::MatchesCaption(const TextTrack& track,
                                                        uint64_t id,
                                                        const TextCue& cue) {
@@ -434,7 +454,7 @@ void TextTrack::Update(double media_time) {
       }
     }
   }
-  if (old != impl_->active_ids) {
+  if (old != impl_->active_ids && impl_->cue_batch_depth == 0) {
     impl_->Notify();
   }
 }

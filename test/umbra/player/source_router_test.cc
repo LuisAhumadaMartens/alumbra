@@ -799,8 +799,14 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
   caption_track->set_mode(TextTrackMode::kShowing);
   caption_track->Update(digital_cues.back().start_time);
   ASSERT_FALSE(caption_track->active_cues().empty());
+  bool reentered_close = false;
+  auto subscription = caption_track->AddCueChangeListener([&] {
+    reentered_close = true;
+    routed->Close();
+  });
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
+  EXPECT_TRUE(reentered_close);
   EXPECT_TRUE(caption_track->active_cues().empty());
   EXPECT_TRUE(caption_track->cues().empty());
 }
@@ -822,7 +828,7 @@ TEST_F(SourceRouterTest, ProcessesOutOfOrderCaptionMetadata) {
           {0xFF, 0x02, 0x21, 0xFE, static_cast<uint8_t>('A' + i), 0x00});
     }
     demux::test::PesOptions options;
-    options.dts = 900000 + i * 3600;
+    options.dts = 900000 + (i * 3600);
     options.pts = 900000 + offsets[i];
     options.random_access = i == 0;
     if (i == 0) {
@@ -867,6 +873,139 @@ TEST_F(SourceRouterTest, ProcessesOutOfOrderCaptionMetadata) {
   EXPECT_EQ(cues[2].runs[0].text, "AB");
   EXPECT_DOUBLE_EQ(cues[0].end_time, cues[1].start_time);
   EXPECT_DOUBLE_EQ(cues[1].end_time, cues[2].start_time);
+  ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
+  environment_.RunUntilIdle();
+}
+
+TEST_F(SourceRouterTest, CueListenerCanCloseSourceDuringCaptionUpdate) {
+  demux::test::SyntheticSpec spec;
+  spec.frames = 10;
+  spec.audio = false;
+  spec.captions = true;
+  spec.caption_data = {0xFF, 0x02, 0x22, 0xFE, 0x41, 0x42};
+  const auto synthetic = demux::test::BuildSynthetic(spec);
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      demux::test::Flatten(synthetic.packets), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto create = CreateSourceResolver(
+      resolver, runner_,
+      std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
+  TextTrackList tracks;
+  auto routed =
+      create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+  ASSERT_NE(routed, nullptr);
+  bool closed = false;
+  Subscription cue_subscription;
+  auto list_subscription = tracks.AddChangeListener([&] {
+    if (tracks.length() == 0 || cue_subscription.active()) {
+      return;
+    }
+    const auto track = tracks.item(0);
+    track->set_mode(TextTrackMode::kShowing);
+    track->Update(100.0);
+    cue_subscription = track->AddCueChangeListener([&] {
+      if (!closed) {
+        closed = true;
+        routed->Close();
+      }
+    });
+  });
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  for (size_t i = 0; i < 30 && !closed && !sink->description.has_value(); ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  if (!closed) {
+    ASSERT_TRUE(sink->description.has_value());
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get()] { source->RequestSamples(1, 0x101, 100); }));
+    for (size_t i = 0; i < 30 && !closed; ++i) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+  }
+  ASSERT_TRUE(closed);
+  ASSERT_EQ(tracks.length(), 1U);
+  EXPECT_TRUE(tracks.item(0)->cues().empty());
+}
+
+TEST_F(SourceRouterTest, CueListenerCanSeekDuringCaptionUpdate) {
+  demux::test::TsWriter writer;
+  std::vector<demux::test::Bytes> packets;
+  const auto append = [&](const std::vector<demux::test::Bytes>& items) {
+    packets.insert(packets.end(), items.begin(), items.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, 0x101, {{0x1B, 0x101, {}}}));
+  for (size_t i = 0; i < 10; ++i) {
+    demux::test::Bytes sei;
+    if (i == 5) {
+      sei = demux::test::H264CaptionSei({0xFF, 0x02, 0x22, 0xFE, 0x41, 0x42});
+    }
+    demux::test::PesOptions options;
+    options.dts = 900000 + (i * 3600);
+    options.pts = 907200 + (i * 3600);
+    options.random_access = i == 0;
+    if (i == 0) {
+      options.pcr = 900000 * 300;
+    }
+    append(writer.Pes(0x101, demux::test::H264AccessUnit(i == 0, 1500, sei),
+                      options));
+  }
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      demux::test::Flatten(packets), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto create = CreateSourceResolver(
+      resolver, runner_,
+      std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
+  TextTrackList tracks;
+  auto routed =
+      create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+  ASSERT_NE(routed, nullptr);
+  bool sought = false;
+  Subscription cue_subscription;
+  auto list_subscription = tracks.AddChangeListener([&] {
+    if (tracks.length() == 0 || cue_subscription.active()) {
+      return;
+    }
+    const auto track = tracks.item(0);
+    track->set_mode(TextTrackMode::kShowing);
+    track->Update(100.0);
+    cue_subscription = track->AddCueChangeListener([&] {
+      if (!sought) {
+        sought = true;
+        routed->Seek(2, penumbra::MediaTime::FromMicroseconds(10000000));
+      }
+    });
+  });
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  for (size_t i = 0; i < 30 && !sink->description.has_value(); ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_TRUE(sink->description.has_value());
+  ASSERT_TRUE(runner_->PostTask(
+      [source = routed.get()] { source->RequestSamples(1, 0x101, 100); }));
+  for (size_t i = 0; i < 30 && !sought; ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_TRUE(sought);
+  ASSERT_FALSE(sink->error.has_value());
+  ASSERT_EQ(tracks.length(), 1U);
+  EXPECT_TRUE(tracks.item(0)->cues().empty());
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
 }

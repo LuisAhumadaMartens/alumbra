@@ -1,6 +1,7 @@
 #ifndef UMBRA_TEXT_CEA_DECODER_H_
 #define UMBRA_TEXT_CEA_DECODER_H_
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -11,9 +12,9 @@ namespace umbra::text {
 
 struct CaptionPenStyle {
   bool has_attributes = false;
-  uint8_t attributes[2] = {};
+  std::array<uint8_t, 2> attributes = {};
   bool has_colors = false;
-  uint8_t colors[3] = {};
+  std::array<uint8_t, 3> colors = {};
 
   bool operator==(const CaptionPenStyle&) const = default;
 };

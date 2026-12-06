@@ -631,10 +631,10 @@ class CeaDecoder::Impl {
     CaptionPenStyle& pen = windows_.at(active_window_).pen;
     if (code == 0x90) {
       pen.has_attributes = true;
-      std::ranges::copy(data.subspan(offset, count), pen.attributes);
+      std::ranges::copy(data.subspan(offset, count), pen.attributes.begin());
     } else {
       pen.has_colors = true;
-      std::ranges::copy(data.subspan(offset, count), pen.colors);
+      std::ranges::copy(data.subspan(offset, count), pen.colors.begin());
     }
     offset += count;
     return true;

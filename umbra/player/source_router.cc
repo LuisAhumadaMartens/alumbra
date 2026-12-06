@@ -332,9 +332,13 @@ class RoutedSource final : public pipeline::SampleSource {
         return;
       }
       const double time = TimestampSeconds(item.time);
+      const uint64_t generation = caption_generation_;
       const std::vector<text::CaptionSnapshot> snapshots =
           decoder->second->Push(item.payload.span(), time);
       for (const text::CaptionSnapshot& snapshot : snapshots) {
+        if (closed_ || generation != caption_generation_) {
+          return;
+        }
         const auto key = std::make_tuple(source_track->second, snapshot.digital,
                                          snapshot.service);
         auto track = caption_tracks_.find(key);
@@ -356,6 +360,9 @@ class RoutedSource final : public pipeline::SampleSource {
                 TextTrackKind::kCaptions, label, language_value,
                 text_options_.cue_memory_budget_bytes);
             text_tracks_->Add(created);
+            if (closed_ || generation != caption_generation_) {
+              return;
+            }
           }
           track =
               caption_tracks_
@@ -986,21 +993,30 @@ class RoutedSource final : public pipeline::SampleSource {
 
     void Seek(penumbra::SeekTicket ticket,
               penumbra::MediaTime decode_position) {
-      ResetCaptions();
+      if (closed_) {
+        return;
+      }
+      const auto keep_alive = shared_from_this();
+      const uint64_t generation = ResetCaptions();
+      if (closed_ || generation != caption_generation_) {
+        return;
+      }
       if (active_ != nullptr) {
         active_->Seek(ticket, decode_position);
       }
     }
 
-    void ResetCaptions() {
-      for (auto& [key, timeline] : caption_timelines_) {
-        timeline.Reset(*caption_tracks_.at(key));
-      }
-      caption_timelines_.clear();
+    uint64_t ResetCaptions() {
+      const uint64_t generation = ++caption_generation_;
+      auto timelines = std::exchange(caption_timelines_, {});
       for (auto& [track_id, decoder] : caption_decoders_) {
         static_cast<void>(track_id);
         decoder->Reset();
       }
+      for (auto& [key, timeline] : timelines) {
+        timeline.Reset(*caption_tracks_.at(key));
+      }
+      return generation;
     }
 
     void Fail(const absl::Status& status) {
@@ -1014,8 +1030,9 @@ class RoutedSource final : public pipeline::SampleSource {
       if (closed_) {
         return;
       }
+      const auto keep_alive = shared_from_this();
       closed_ = true;
-      ResetCaptions();
+      static_cast<void>(ResetCaptions());
       if (open_request_ != nullptr) {
         open_request_->Cancel();
         open_request_.reset();
@@ -1070,6 +1087,7 @@ class RoutedSource final : public pipeline::SampleSource {
         caption_tracks_;
     std::map<std::tuple<uint32_t, bool, uint8_t>, CaptionCueTimeline>
         caption_timelines_;
+    uint64_t caption_generation_ = 0;
     std::map<std::pair<bool, uint8_t>, std::weak_ptr<TextTrack>>
         caption_service_tracks_;
     source::SourceType manifest_type_ = source::SourceType::kHls;

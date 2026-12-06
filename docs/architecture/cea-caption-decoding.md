@@ -34,7 +34,7 @@ service as a separate caption track and translates each snapshot into the text c
 window snapshot replaces its preceding cue at the snapshot time, and remains visible until another snapshot
 clears or replaces it. Snapshots at the same time collapse to the last state per window. Seek and source close
 clear generated caption cues and reset the decoder. Cue insertion failures are logged. Out-of-order snapshots
-are inserted into the cue timeline, but their text
-still reflects decoder arrival order; correct B-frame decoding requires metadata reordering. Cue-budget eviction
-also limits retrospective updates to retained history. Full edit-based layout, 608 grid positioning, and styling
-remain to be implemented.
+are inserted into the cue timeline, but their text still reflects decoder arrival order; correct B-frame decoding
+requires metadata reordering. Each window retains at most 4096 edit boundaries; updates before its retained
+history are rejected with a warning. Cue-budget eviction also limits retrospective updates to retained history.
+Full edit-based layout, 608 grid positioning, and styling remain to be implemented.

@@ -1,5 +1,6 @@
 #include "umbra/player/text_track_routing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -11,6 +12,7 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/observability/category.h"
 #include "umbra/observability/log.h"
 #include "umbra/player/text_track.h"
 #include "umbra/text/cea_decoder.h"
@@ -201,6 +203,123 @@ TEST(TextTrackRoutingTest, CaptionTimelineRetainsEarlierClearBeforeInsertion) {
   track.Update(3.5);
   ASSERT_EQ(track.active_cues().size(), 1U);
   EXPECT_EQ(track.active_cues()[0].runs[0].text, "A");
+}
+
+TEST(TextTrackRoutingTest,
+     CaptionTimelinePreservesClearBoundariesAfterPruning) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 1.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  snapshot.text.clear();
+  for (int i = 0; i < 255; ++i) {
+    snapshot.time = 2.0 + i;
+    timeline.Apply(track, snapshot);
+  }
+  snapshot.time = 1.5;
+  snapshot.text = "B";
+  timeline.Apply(track, snapshot);
+  track.Update(1.75);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "B");
+  track.Update(2.5);
+  EXPECT_TRUE(track.active_cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineReportsUpdatesBeforeRetainedHistory) {
+  const auto old_level = observability::GetLogLevel();
+  const auto old_mask = observability::GetLogCategoryMask();
+  auto sink = std::make_shared<CaptionLogSink>();
+  observability::SetSink(sink);
+  observability::SetLogLevel(observability::Level::kInfo);
+  observability::SetLogCategoryMask(observability::kAllCategories);
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  for (int i = 1; i <= 4097; ++i) {
+    snapshot.time = i;
+    timeline.Apply(track, snapshot);
+  }
+  snapshot.time = 1.5;
+  snapshot.text = "old";
+  timeline.Apply(track, snapshot);
+  snapshot.time = 2.0;
+  snapshot.text = "retained";
+  timeline.Apply(track, snapshot);
+  observability::SetSink(nullptr);
+  observability::SetLogLevel(old_level);
+  observability::SetLogCategoryMask(old_mask);
+  ASSERT_EQ(sink->records.size(), 1U);
+  EXPECT_EQ(sink->records[0].message,
+            "Caption update precedes retained history");
+  track.Update(1.5);
+  EXPECT_TRUE(track.active_cues().empty());
+  track.Update(2.5);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "retained");
+  track.Update(3.5);
+  EXPECT_TRUE(track.active_cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineResetAllowsReentrantReset) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  track.Update(1.0);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 1.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  snapshot.window = 1;
+  timeline.Apply(track, snapshot);
+  int callbacks = 0;
+  auto subscription = track.AddCueChangeListener([&] {
+    ++callbacks;
+    timeline.Reset(track);
+  });
+  timeline.Reset(track);
+  EXPECT_EQ(callbacks, 1);
+  EXPECT_TRUE(track.cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineApplyAllowsReentrantDestruction) {
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+    track.set_mode(TextTrackMode::kShowing);
+    track.Update(1.0);
+    auto timeline = std::make_unique<CaptionCueTimeline>();
+    text::CaptionSnapshot snapshot;
+    snapshot.digital = true;
+    snapshot.time = 1.0;
+    snapshot.text = "A";
+    if (scenario != 0) {
+      timeline->Apply(track, snapshot);
+    }
+    if (scenario == 2) {
+      track.Update(2.0);
+      snapshot.time = 2.0;
+    }
+    snapshot.text = "B";
+    bool called = false;
+    auto subscription = track.AddCueChangeListener([&] {
+      if (!called) {
+        called = true;
+        timeline->Reset(track);
+        timeline.reset();
+      }
+    });
+    timeline->Apply(track, snapshot);
+    EXPECT_TRUE(called) << scenario;
+    EXPECT_EQ(timeline, nullptr) << scenario;
+    EXPECT_TRUE(track.cues().empty()) << scenario;
+  }
 }
 
 TEST(TextTrackRoutingTest, CaptionTimelineLogsCueInsertionFailure) {
