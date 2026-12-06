@@ -288,8 +288,10 @@ crafted network handshake, the debug archive, or other triplets. The
 [upstream advisory](https://osv.dev/vulnerability/CVE-2026-95690) says only
 DTLS endpoints reach the reassembly issue, so this is mitigation evidence
 for the tested release configuration, not proof of an upstream fix or a
-cross-triplet waiver. The local overlay change was uncommitted when assessed;
-verify its final build, integration tests, and each deployed configuration.
+cross-triplet waiver. The committed [overlay](../cmake/ports/openssl/portfile.cmake)
+disables DTLS but does not apply the upstream CVE patch. The arm64 macOS debug
+configure, build, and CTest passed with 2,452 tests; release and debug macro
+compile checks passed. Verify the mitigation in each deployed configuration.
 
 ## Further native scan matches
 
