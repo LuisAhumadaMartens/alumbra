@@ -186,6 +186,22 @@ class LiteralLintTest(unittest.TestCase):
             self.assertTrue(check_literals.violations(value, 'ui'), value)
         self.assertFalse(check_literals.violations('icon.play "Movie 123"', 'ui'))
 
+    def test_detects_compact_svg_path_strings(self):
+        for value in ('"m.5-.5h2v3z"', '"M.5.5H2"', '"M+1e1,2. L3 4"', '"M0 0 2 2Z"', '"M 12 34 Z M 5 6"'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in ('"Movie 123"', '"M 12 34 items"', '"M 0 0"'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_compact_paths_in_renderer_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('const path = "m.5-.5h2v3z";')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:1: literal icon path'])
+
     def test_repository(self):
         self.assertEqual(check_literals.check(ROOT), [])
 

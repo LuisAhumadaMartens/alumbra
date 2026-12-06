@@ -26,6 +26,7 @@ typedef struct lux_player_config {
   uint32_t struct_size;
   void (*notify)(void* user_data);
   void* user_data;
+  uint32_t headless;
 } lux_player_config;
 
 typedef struct lux_error_info {

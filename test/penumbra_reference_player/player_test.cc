@@ -448,4 +448,54 @@ TEST(ReferencePlayerTest, RemovesLateFramesBeforeAnEarlyFrameOnlyOnce) {
   environment.RunUntilIdle();
 }
 
+TEST(ReferencePlayerTest, SeekPreservesPlaybackAndPauseClockState) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  SyntheticPort port(control);
+  auto events = std::make_shared<Events>();
+  PlayerConfig config;
+  config.streams = {VideoConfig()};
+  int64_t now_us = 0;
+  ASSERT_TRUE(
+      control
+          ->PostTask(
+              [&] {
+                auto result = CreateReferencePlayer(
+                    config, events, port, control, [&] { return now_us; });
+                ASSERT_TRUE(result.ok()) << result.status();
+                auto player = std::move(*result);
+                ASSERT_TRUE(player->SetPlaybackRate(2).ok());
+                ASSERT_TRUE(player->Seek(2, MediaTime::FromSeconds(10)).ok());
+                now_us += 500'000;
+                auto snapshot = player->GetSnapshot();
+                ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                EXPECT_EQ(snapshot->media_time, MediaTime::FromSeconds(11));
+
+                ASSERT_TRUE(player->SetPlaybackRate(0).ok());
+                ASSERT_TRUE(player->Seek(3, MediaTime::FromSeconds(3)).ok());
+                now_us += 500'000;
+                snapshot = player->GetSnapshot();
+                ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                EXPECT_EQ(snapshot->media_time, MediaTime::FromSeconds(3));
+
+                ASSERT_TRUE(player->SetPlaybackRate(1).ok());
+                now_us += 500'000;
+                snapshot = player->GetSnapshot();
+                ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                EXPECT_EQ(snapshot->media_time,
+                          MediaTime::FromMilliseconds(3500));
+                ASSERT_TRUE(player->Flush(4).ok());
+                now_us += 500'000;
+                snapshot = player->GetSnapshot();
+                ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                EXPECT_EQ(snapshot->media_time, MediaTime::FromSeconds(4));
+                EXPECT_TRUE(player->Stop().ok());
+              },
+              absl::ZeroDuration())
+          .ok());
+  environment.RunUntilIdle();
+}
+
 }
