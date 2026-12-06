@@ -21,7 +21,18 @@ action advisory matching, tool provenance, and lockfile licences still need
 work. The native job installs the macOS arm64 desktop and test dependencies,
 checks source archives against the vcpkg SPDX checksums, and scans verified
 upstream commits. It fails on unresolved provenance as well as findings.
-Other triplets still need coverage. Review the gaps separately. The lockfile
+
+The cross-triplet jobs install the core Apple iOS and tvOS device and simulator
+slices, Linux x64 desktop with tests, Windows x64 clang-cl with tests, and both
+WASM variants with tests.
+Each records a vcpkg dry-run plan, compares its package versions with the
+installed target and host closure, inventories the installed SPDX metadata,
+and attempts to verify and scan upstream commits. The plan is not evidence of
+installed source or licences, and unsupported or unverifiable source remains
+unscanned. These jobs run on the dependency workflow's push, schedule and
+manual triggers, not on pull requests. Windows desktop features, other desktop
+architectures, sanitizer triplets, decoder fuzzing and patent-free feature
+combinations are not covered by these jobs. Review the gaps separately; the
 inventory is not a complete project SBOM.
 
 The WebAssembly workflow pins the Emscripten SDK manager to a release commit

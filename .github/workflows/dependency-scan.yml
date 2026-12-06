@@ -14,6 +14,7 @@ on:
       - tools/ci/dependency_native_scan.py
       - tools/ci/dependency_exemptions.json
       - tools/ci/dependency_inventory.py
+      - tools/ci/dependency_vcpkg_plan.py
       - tools/apple/swiftpm-consumer/**
       - vcpkg.json
       - cmake/ports/**
@@ -175,4 +176,262 @@ jobs:
         with:
           name: dependency-native-arm64-osx
           path: src/build/dependency-native
+          if-no-files-found: warn
+
+  cross-triplet:
+    name: Dependency scan ${{ matrix.triplet }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triplet: arm64-ios-lux
+            host: arm64-osx
+            runner: macos-26
+            features: ""
+          - triplet: arm64-ios-simulator-lux
+            host: arm64-osx
+            runner: macos-26
+            features: ""
+          - triplet: arm64-tvos-lux
+            host: arm64-osx
+            runner: macos-26
+            features: ""
+          - triplet: arm64-tvos-simulator-lux
+            host: arm64-osx
+            runner: macos-26
+            features: ""
+          - triplet: x64-linux
+            host: x64-linux
+            runner: ubuntu-26.04
+            features: desktop tests
+          - triplet: wasm32-emscripten
+            host: x64-linux
+            runner: ubuntu-26.04
+            features: tests
+            wasm: true
+          - triplet: wasm32-emscripten-threaded
+            host: x64-linux
+            runner: ubuntu-26.04
+            features: tests
+            wasm: true
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DISABLE_METRICS: "1"
+      VCPKG_MAX_CONCURRENCY: "4"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      TRIPLET: ${{ matrix.triplet }}
+      HOST_TRIPLET: ${{ matrix.host }}
+      FEATURES: ${{ matrix.features }}
+      EMSDK: ${{ github.workspace }}/emsdk
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Read pinned versions
+        id: pins
+        run: |
+          python3 -c 'import json,re; s=json.load(open("vcpkg.json"))["builtin-baseline"]; assert re.fullmatch(r"[0-9a-f]{40}",s); print("sha="+s)' >> "$GITHUB_OUTPUT"
+          python3 -c 'import pathlib,re; s=pathlib.Path("cmake/emsdk-version.txt").read_text().strip(); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",s); print("emsdk="+s)' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.pins.outputs.sha }}
+          path: vcpkg
+          persist-credentials: false
+      - name: Install Linux desktop prerequisites
+        if: ${{ matrix.triplet == 'x64-linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl1-mesa-dev
+      - name: Install pinned Emscripten SDK
+        if: ${{ matrix.wasm == true }}
+        env:
+          EMSDK_MANAGER_COMMIT: 35659964bc2762fffec0d257997fb61475f765b7
+          EMSDK_MANAGER_SHA256: e3ef5e4a46753aecc700ec72f81abda6d0601a262c5afe2669323ce2721a22b8
+          EMSDK_VERSION: ${{ steps.pins.outputs.emsdk }}
+        run: |
+          curl -fsSL --retry 3 "https://github.com/emscripten-core/emsdk/archive/${EMSDK_MANAGER_COMMIT}.tar.gz" -o build-emsdk.tar.gz
+          echo "${EMSDK_MANAGER_SHA256}  build-emsdk.tar.gz" | sha256sum --check --strict
+          mkdir -p "$EMSDK"
+          tar -xzf build-emsdk.tar.gz -C "$EMSDK" --strip-components=1
+          "$EMSDK/emsdk" install "$EMSDK_VERSION"
+          "$EMSDK/emsdk" activate "$EMSDK_VERSION"
+          echo "$EMSDK/upstream/emscripten" >> "$GITHUB_PATH"
+          echo "$EMSDK/node/24.19.0_64bit/bin" >> "$GITHUB_PATH"
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Install existing CI dependencies
+        run: |
+          python3 -m venv build/dependency-tools/ci-venv
+          build/dependency-tools/ci-venv/bin/python -m pip install -r tools/ci/requirements.txt
+      - name: Install verified OSV-Scanner
+        id: scanner
+        env:
+          OSV_VERSION: 2.7.1
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            asset=osv-scanner_darwin_arm64
+            checksum=b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3
+          else
+            asset=osv-scanner_linux_amd64
+            checksum=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+          fi
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/${asset}"
+          echo "${checksum}  build/dependency-tools/osv-scanner" | shasum -a 256 -c
+          chmod +x build/dependency-tools/osv-scanner
+      - name: Bootstrap vcpkg
+        run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
+      - name: Record resolved install plan
+        run: |
+          features=()
+          for feature in $FEATURES; do features+=("--feature=$feature"); done
+          build/dependency-tools/ci-venv/bin/python tools/ci/dependency_vcpkg_plan.py \
+            --vcpkg ../vcpkg/vcpkg --triplet "$TRIPLET" --host-triplet "$HOST_TRIPLET" \
+            --installed build/dependency-cross-installed --output build/dependency-cross/plan.json "${features[@]}"
+      - name: Install dependency closure
+        id: install
+        run: |
+          features=()
+          for feature in $FEATURES; do features+=("--x-feature=$feature"); done
+          ../vcpkg/vcpkg install --triplet="$TRIPLET" --host-triplet="$HOST_TRIPLET" \
+            --x-no-default-features --x-install-root=build/dependency-cross-installed \
+            --no-print-usage "${features[@]}"
+      - name: Compare installed closure with plan
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        run: |
+          build/dependency-tools/ci-venv/bin/python tools/ci/dependency_vcpkg_plan.py \
+            --vcpkg ../vcpkg/vcpkg --triplet "$TRIPLET" --host-triplet "$HOST_TRIPLET" \
+            --installed build/dependency-cross-installed --output build/dependency-cross/plan.json --verify
+      - name: Verify installed upstream provenance
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          build/dependency-tools/ci-venv/bin/python tools/ci/dependency_native_scan.py \
+            --installed build/dependency-cross-installed --triplet "$TRIPLET" \
+            --output build/dependency-cross
+      - name: Scan resolved upstream commits
+        if: ${{ always() && steps.install.outcome == 'success' && steps.scanner.outcome == 'success' }}
+        run: |
+          python3 tools/ci/dependency_scan.py \
+            --scanner build/dependency-tools/osv-scanner \
+            --output build/dependency-cross/scan \
+            --exemptions tools/ci/dependency_exemptions.json \
+            --no-git-exemptions --custom build/dependency-cross/osv-scanner.json
+      - name: Upload plan, inventory, provenance and findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-cross-${{ matrix.triplet }}
+          path: src/build/dependency-cross
+          if-no-files-found: warn
+
+  windows-dependencies:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    env:
+      PYTHONUTF8: "1"
+      VCPKG_DISABLE_METRICS: "1"
+      VCPKG_MAX_CONCURRENCY: "4"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      LLVM_VERSION: 21.1.8
+      LLVM_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f4dbc00c0450113
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Read pinned vcpkg baseline
+        id: baseline
+        run: |
+          python -c 'import json,re; s=json.load(open("vcpkg.json"))["builtin-baseline"]; assert re.fullmatch(r"[0-9a-f]{40}",s); print("sha="+s)' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: vcpkg
+          persist-credentials: false
+      - name: Install pinned LLVM
+        run: |
+          curl -fsSL --retry 3 -o llvm.exe "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-win64.exe"
+          echo "${LLVM_SHA256}  llvm.exe" | sha256sum --check --strict
+          7z x -y -o../llvm llvm.exe > /dev/null
+          compiler="$(cygpath -m "$GITHUB_WORKSPACE/llvm/bin/clang-cl.exe")"
+          {
+            echo "CC=$compiler"
+            echo "CXX=$compiler"
+            echo "LUX_CLANG_CL=$compiler"
+            echo "VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+            echo "LUX_VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+          } >> "$GITHUB_ENV"
+          cygpath -w "$GITHUB_WORKSPACE/llvm/bin" >> "$GITHUB_PATH"
+      - name: Set up MSVC x64
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+          toolset: "14.44"
+      - name: Install existing CI dependencies
+        run: |
+          python -m venv build/dependency-tools/ci-venv
+          build/dependency-tools/ci-venv/Scripts/python.exe -m pip install -r tools/ci/requirements.txt
+      - name: Install verified OSV-Scanner
+        id: scanner
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: 7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800
+        run: |
+          curl -fsSL --retry 3 -o build/dependency-tools/osv-scanner.exe "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_windows_amd64.exe"
+          echo "${OSV_SHA256}  build/dependency-tools/osv-scanner.exe" | sha256sum --check --strict
+      - name: Bootstrap vcpkg
+        run: ../vcpkg/bootstrap-vcpkg.bat -disableMetrics
+      - name: Record resolved install plan
+        run: |
+          build/dependency-tools/ci-venv/Scripts/python.exe tools/ci/dependency_vcpkg_plan.py \
+            --vcpkg ../vcpkg/vcpkg.exe --triplet x64-windows-clang --host-triplet x64-windows \
+            --feature tests --installed build/dependency-cross-installed --output build/dependency-cross/plan.json
+      - name: Install dependency closure
+        id: install
+        run: |
+          ../vcpkg/vcpkg.exe install --triplet=x64-windows-clang --host-triplet=x64-windows \
+            --x-feature=tests --x-no-default-features --x-install-root=build/dependency-cross-installed --no-print-usage
+      - name: Compare installed closure with plan
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        run: |
+          build/dependency-tools/ci-venv/Scripts/python.exe tools/ci/dependency_vcpkg_plan.py \
+            --vcpkg ../vcpkg/vcpkg.exe --triplet x64-windows-clang --host-triplet x64-windows \
+            --installed build/dependency-cross-installed --output build/dependency-cross/plan.json --verify
+      - name: Verify installed upstream provenance
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          build/dependency-tools/ci-venv/Scripts/python.exe tools/ci/dependency_native_scan.py \
+            --installed build/dependency-cross-installed --triplet x64-windows-clang \
+            --output build/dependency-cross
+      - name: Scan resolved upstream commits
+        if: ${{ always() && steps.install.outcome == 'success' && steps.scanner.outcome == 'success' }}
+        run: |
+          python tools/ci/dependency_scan.py \
+            --scanner build/dependency-tools/osv-scanner.exe \
+            --output build/dependency-cross/scan \
+            --exemptions tools/ci/dependency_exemptions.json \
+            --no-git-exemptions --custom build/dependency-cross/osv-scanner.json
+      - name: Upload plan, inventory, provenance and findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-cross-x64-windows-clang
+          path: src/build/dependency-cross
           if-no-files-found: warn
