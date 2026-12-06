@@ -840,8 +840,8 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   script.response_start = absl::Milliseconds(1);
   script.completion = absl::Milliseconds(2);
   script.chunks.push_back(
-      {.data = penumbra::SharedBytes::Adopt(std::vector<uint8_t>(
-           fixture.begin() + 1213, fixture.begin() + 1277)),
+      {.data = penumbra::SharedBytes::Adopt(
+           std::vector<uint8_t>(fixture.begin(), fixture.begin() + 1277)),
        .arrival_time = absl::Milliseconds(2)});
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
@@ -856,18 +856,15 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   auto requests = transport->Requests();
   ASSERT_EQ(requests.size(), 1U);
   ASSERT_TRUE(requests[0].range.has_value());
-  EXPECT_EQ(requests[0].range->offset, 1213U);
-  EXPECT_EQ(requests[0].range->length, 64U);
+  EXPECT_EQ(requests[0].range->offset, 0U);
+  EXPECT_EQ(requests[0].range->length, 1277U);
   transport->Pump();
   environment.RunUntilIdle();
   requests = transport->Requests();
   const auto init = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kInit;
   });
-  ASSERT_NE(init, requests.end());
-  ASSERT_TRUE(init->range.has_value());
-  EXPECT_EQ(init->range->offset, 0U);
-  EXPECT_EQ(init->range->length, 1213U);
+  EXPECT_EQ(init, requests.end());
   const auto media = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kMedia;
   });
@@ -1669,6 +1666,60 @@ std::string CmcdLiveMpd() {
         </AdaptationSet>
       </Period>
     </MPD>)";
+}
+
+TEST(AdaptiveSourceTest, DashRefreshHonorsSnapshotMpdSizeLimit) {
+  for (const auto [size, use_snapshot] :
+       {std::pair{std::size_t{65536}, true},
+        std::pair{std::size_t{65537}, true},
+        std::pair{std::size_t{65536}, false},
+        std::pair{std::size_t{65537}, false}}) {
+    auto parsed = manifest::ParseDashMpd(CmcdLiveMpd());
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    base::TestTaskEnvironment environment;
+    auto config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
+    settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+    ASSERT_TRUE(store
+                    .Set(settings::Layer::kIntegrator,
+                         settings::kDashMpdMaxBytes, std::uint64_t{65536})
+                    .ok());
+    if (use_snapshot) {
+      config.settings = store.TakeSnapshot();
+    } else {
+      config.max_mpd_bytes = 65536;
+    }
+    auto transport = std::make_shared<RefreshTransport>();
+    ScriptRefreshMedia(*transport);
+    std::string xml = CmcdLiveMpd();
+    xml.replace(xml.find("dynamic"), 7, "static");
+    xml.insert(xml.find(">\n"), " mediaPresentationDuration=\"PT12S\"");
+    ASSERT_LT(xml.size(), size);
+    xml.append(size - xml.size(), ' ');
+    penumbra::test::HttpScript script;
+    script.chunks.push_back({.data = penumbra::SharedBytes::Adopt(
+                                 std::vector<uint8_t>(xml.begin(), xml.end())),
+                             .arrival_time = absl::ZeroDuration()});
+    ASSERT_TRUE(transport->manifest->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+    environment.FastForwardBy(absl::Seconds(1));
+    ASSERT_EQ(transport->manifest->Requests().size(), 1U);
+    transport->manifest->Pump();
+    environment.RunUntilIdle();
+    EXPECT_EQ(sink->changed_duration.has_value(), size == 65536);
+    EXPECT_FALSE(sink->error.has_value());
+    runner->PostTask([&] { source->Close(); });
+    environment.RunUntilIdle();
+  }
 }
 
 TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {

@@ -51,6 +51,12 @@ RenditionDescriptor Describe(const manifest::Track& track) {
       .bitrate_bps = track.bandwidth_bps.value_or(0)};
 }
 
+manifest::HlsTrackExtension WithSupplementalCodecs(std::string codecs) {
+  manifest::HlsTrackExtension extension;
+  extension.supplemental_codecs = std::move(codecs);
+  return extension;
+}
+
 class FakeCapabilityProvider : public penumbra::CapabilityProvider {
  public:
   absl::StatusOr<penumbra::DecodingCapability> QueryDecoding(
@@ -155,8 +161,7 @@ TEST(RenditionFilterTest, DolbyVisionFallbackRespectsSupportAndProvenance) {
   auto& video = std::get<manifest::VideoTrackFormat>(track.format);
   video.range = manifest::VideoRange::kPq;
   video.dolby_vision = penumbra::DolbyVisionConfig{.profile = 8, .level = 4};
-  track.extension =
-      manifest::HlsTrackExtension{.supplemental_codecs = "dvh1.08.04/db1p"};
+  track.extension = WithSupplementalCodecs("dvh1.08.04/db1p");
   const std::vector<const manifest::Track*> tracks{&track};
 
   HdrCapabilityProvider supported;
@@ -187,8 +192,7 @@ TEST(RenditionFilterTest, DolbyVisionFallbackRespectsSupportAndProvenance) {
   EXPECT_FALSE(no_supplement->front().supported);
   EXPECT_EQ(primary.requests.size(), 1);
 
-  track.extension =
-      manifest::HlsTrackExtension{.supplemental_codecs = "dvh1.08.04/db1p"};
+  track.extension = WithSupplementalCodecs("dvh1.08.04/db1p");
   video.range = manifest::VideoRange::kUnspecified;
   const HdrCapabilityProvider unknown_range;
   const auto unknown = QueryRenditionCapabilities(tracks, unknown_range);
@@ -196,15 +200,13 @@ TEST(RenditionFilterTest, DolbyVisionFallbackRespectsSupportAndProvenance) {
   EXPECT_EQ(unknown_range.requests.size(), 1);
 
   video.range = manifest::VideoRange::kPq;
-  track.extension =
-      manifest::HlsTrackExtension{.supplemental_codecs = "dvh1.09.04/db1p"};
+  track.extension = WithSupplementalCodecs("dvh1.09.04/db1p");
   const HdrCapabilityProvider mismatch;
   const auto different = QueryRenditionCapabilities(tracks, mismatch);
   ASSERT_TRUE(different.ok()) << different.status();
   EXPECT_EQ(mismatch.requests.size(), 1);
 
-  track.extension =
-      manifest::HlsTrackExtension{.supplemental_codecs = "dvh1.08.04/db1p"};
+  track.extension = WithSupplementalCodecs("dvh1.08.04/db1p");
   track.codecs.front() = codec::AvcCodec{};
   const HdrCapabilityProvider wrong_base;
   const auto different_base = QueryRenditionCapabilities(tracks, wrong_base);
@@ -252,8 +254,7 @@ TEST(RenditionFilterTest, RejectsUnprovenDolbyVisionBaseCompatibility) {
     video.range = test.range;
     video.dolby_vision =
         penumbra::DolbyVisionConfig{.profile = test.profile, .level = 4};
-    track.extension =
-        manifest::HlsTrackExtension{.supplemental_codecs = test.supplemental};
+    track.extension = WithSupplementalCodecs(test.supplemental);
     HdrCapabilityProvider provider;
     provider.supported_format =
         test.range == manifest::VideoRange::kPq ? "pq" : "hlg";
@@ -273,10 +274,9 @@ TEST(RenditionFilterTest, FallsBackForCompatibleAv1DolbyVision) {
     auto& video = std::get<manifest::VideoTrackFormat>(track.format);
     video.range = range;
     video.dolby_vision = penumbra::DolbyVisionConfig{.profile = 10, .level = 4};
-    track.extension = manifest::HlsTrackExtension{
-        .supplemental_codecs = range == manifest::VideoRange::kPq
-                                   ? "dav1.10.04/db1p"
-                                   : "dav1.10.04/db4h"};
+    track.extension = WithSupplementalCodecs(range == manifest::VideoRange::kPq
+                                                 ? "dav1.10.04/db1p"
+                                                 : "dav1.10.04/db4h");
     HdrCapabilityProvider provider;
     provider.supported_format =
         range == manifest::VideoRange::kPq ? "pq" : "hlg";
