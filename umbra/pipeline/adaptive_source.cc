@@ -1352,6 +1352,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return absl::InvalidArgumentError(
           "audio rendition is not allowed by the selected video");
     }
+    if (kind == fetch::StreamKind::kVideo && audio_track_ != nullptr &&
+        !IsHlsAudioSelectionAllowed(*config_.presentation, selected.get(),
+                                    audio_track_)) {
+      return absl::InvalidArgumentError(
+          "video rendition does not allow the selected audio");
+    }
     if (kind == fetch::StreamKind::kVideo && !manual_video_selection_) {
       automatic_video_track_ = current;
     }
