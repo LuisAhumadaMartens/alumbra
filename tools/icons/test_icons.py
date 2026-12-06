@@ -349,6 +349,40 @@ class LiteralLintTest(unittest.TestCase):
             (source / 'controls.kt').write_text('path.moveTo(x = 1f, y = 2f)')
             self.assertEqual(check_literals.check(root), ['antumbra/controls.kt:1: literal icon path'])
 
+    def test_detects_relative_and_curve_path_coordinates(self):
+        for value in (
+            'path.relativeMoveTo(-1f, 2f)',
+            'path.relativeLineTo(dx = 1f, dy = 2f)',
+            'path.relativeQuadraticTo(dy2 = 4f, dx1 = 1f, dy1 = 2f, dx2 = 3f)',
+            'path.quadraticBezierTo(x1 = 1f, y1 = 2f, x2 = 3f, y2 = 4f)',
+            'path.cubicTo(\n x1 = 1f, y1 = 2f, x2 = 3f,\n y2 = 4f, x3 = 5f, y3 = 6f,\n)',
+            'path.relativeCubicTo(1f, 2f, 3f, 4f, 5f, 6f)',
+            'path.rQuadTo(1f, 2f, 3f, 4f)',
+            'path.rCubicTo(1f, 2f, 3f, 4f, 5f, 6f)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui.kt'))
+        for value in (
+            'path.relativeLineTo(dx = offset, dy = 2f)',
+            'path.relativeMoveTo(1f * scale, 2f)',
+            'path.relativeCubicTo(1f, 2f, x2, 4f, 5f, 6f)',
+            'path.quadraticTo(x1 = 1f, y1 = 2f, x2 = width, y2 = 4f)',
+            'path.cubicTo(x1 = 1f * scale, y1 = 2f, x2 = 3f, y2 = 4f, x3 = 5f, y3 = 6f)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.kt'))
+
+    def test_scans_compose_named_curve_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra'
+            source.mkdir()
+            (source / 'controls.kt').write_text(
+                'val path = Path()\n'
+                'path.relativeQuadraticTo(dx1 = 1f, dy1 = 2f, dx2 = 3f, dy2 = 4f)'
+            )
+            self.assertEqual(check_literals.check(root), ['antumbra/controls.kt:2: literal icon path'])
+
     def test_scans_swift_renderer_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
