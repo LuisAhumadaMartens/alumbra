@@ -28,6 +28,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/base/xml_character_reference.h"
 #include "umbra/codec/codec_string.h"
 #include "umbra/codec/pssh.h"
 #include "umbra/manifest/ids.h"
@@ -55,63 +56,6 @@ std::string_view LocalName(std::string_view name) {
   return colon == std::string_view::npos ? name : name.substr(colon + 1);
 }
 
-absl::StatusOr<std::uint32_t> ParseXmlCharacterReference(
-    std::string_view reference) {
-  std::string_view digits = reference.substr(2, reference.size() - 3);
-  const bool hexadecimal = digits.starts_with('x');
-  if (hexadecimal) {
-    digits.remove_prefix(1);
-  }
-  if (digits.empty()) {
-    return InvalidManifest("invalid numeric XML entity reference");
-  }
-  const std::uint32_t base = hexadecimal ? 16 : 10;
-  std::uint32_t code_point = 0;
-  for (const char digit : digits) {
-    std::uint32_t value = 0;
-    if (digit >= '0' && digit <= '9') {
-      value = static_cast<std::uint32_t>(digit - '0');
-    } else if (hexadecimal && digit >= 'a' && digit <= 'f') {
-      value = static_cast<std::uint32_t>(digit - 'a') + 10;
-    } else if (hexadecimal && digit >= 'A' && digit <= 'F') {
-      value = static_cast<std::uint32_t>(digit - 'A') + 10;
-    } else {
-      return InvalidManifest("invalid numeric XML entity reference");
-    }
-    if (code_point > (0x10ffff - value) / base) {
-      return InvalidManifest("invalid numeric XML entity reference");
-    }
-    code_point = (code_point * base) + value;
-  }
-  const bool valid = code_point == 0x09 || code_point == 0x0a ||
-                     code_point == 0x0d ||
-                     (code_point >= 0x20 && code_point <= 0xd7ff) ||
-                     (code_point >= 0xe000 && code_point <= 0xfffd) ||
-                     (code_point >= 0x10000 && code_point <= 0x10ffff);
-  if (!valid) {
-    return InvalidManifest("invalid numeric XML entity reference");
-  }
-  return code_point;
-}
-
-void AppendUtf8(std::uint32_t code_point, std::string& output) {
-  if (code_point <= 0x7f) {
-    output.push_back(static_cast<char>(code_point));
-  } else if (code_point <= 0x7ff) {
-    output.push_back(static_cast<char>(0xc0 | (code_point >> 6)));
-    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
-  } else if (code_point <= 0xffff) {
-    output.push_back(static_cast<char>(0xe0 | (code_point >> 12)));
-    output.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3f)));
-    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
-  } else {
-    output.push_back(static_cast<char>(0xf0 | (code_point >> 18)));
-    output.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3f)));
-    output.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3f)));
-    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
-  }
-}
-
 absl::StatusOr<std::string> DecodeXmlText(std::string_view text) {
   constexpr std::array<std::pair<std::string_view, char>, 5> entities = {{
       {"&amp;", '&'},
@@ -133,11 +77,11 @@ absl::StatusOr<std::string> DecodeXmlText(std::string_view text) {
     }
     const std::string_view reference = text.substr(i, end - i + 1);
     if (reference.starts_with("&#")) {
-      auto code_point = ParseXmlCharacterReference(reference);
-      if (!code_point.ok()) {
-        return code_point.status();
+      const auto code_point = base::ParseXmlCharacterReference(reference);
+      if (!code_point.has_value()) {
+        return InvalidManifest("invalid numeric XML entity reference");
       }
-      AppendUtf8(*code_point, result);
+      base::AppendXmlCharacterUtf8(*code_point, result);
       i = end + 1;
       continue;
     }
