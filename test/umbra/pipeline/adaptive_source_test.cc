@@ -748,6 +748,73 @@ TEST(AdaptiveSourceTest, FetchesAndDemuxesDashSegmentListInitialisation) {
   }
 }
 
+TEST(AdaptiveSourceTest, FetchesAndDemuxesRangeOnlyDashSegmentList) {
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  const std::array<uint8_t, 4> moof = {'m', 'o', 'o', 'f'};
+  const auto box = std::ranges::search(fixture, moof).begin();
+  ASSERT_NE(box, fixture.end());
+  ASSERT_GE(std::distance(fixture.begin(), box), 4);
+  const auto media_begin = box - 4;
+  const auto offset =
+      static_cast<std::size_t>(std::distance(fixture.begin(), media_begin));
+  const std::string xml =
+      "<MPD type='static' mediaPresentationDuration='PT4S'>"
+      "<BaseURL>https://cdn.example/video.mp4?token=1</BaseURL>"
+      "<Period id='p' duration='PT4S'><AdaptationSet id='v' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='1000'>"
+      "<SegmentList duration='4'><Initialization sourceURL='init.mp4'/>"
+      "<SegmentURL mediaRange='" +
+      std::to_string(offset) + "-" + std::to_string(fixture.size() - 1) +
+      "'/></SegmentList></Representation></AdaptationSet></Period></MPD>";
+  auto parsed = manifest::ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  auto transport = std::make_shared<RefreshTransport>();
+  penumbra::test::HttpScript init_script;
+  penumbra::HttpChunk init_chunk;
+  init_chunk.data = penumbra::SharedBytes::Adopt(
+      std::vector<uint8_t>(fixture.begin(), media_begin));
+  init_script.chunks.push_back(std::move(init_chunk));
+  ASSERT_TRUE(transport->init->SetScript(std::move(init_script)).ok());
+  penumbra::test::HttpScript media_script;
+  media_script.status = 206;
+  penumbra::HttpChunk media_chunk;
+  media_chunk.data = penumbra::SharedBytes::Adopt(
+      std::vector<uint8_t>(media_begin, fixture.end()));
+  media_script.chunks.push_back(std::move(media_chunk));
+  ASSERT_TRUE(transport->media->SetScript(std::move(media_script)).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  const auto requests = transport->media->Requests();
+  ASSERT_EQ(requests.size(), 1U);
+  EXPECT_EQ(requests.front().url, "https://cdn.example/video.mp4?token=1");
+  ASSERT_TRUE(requests.front().range.has_value());
+  EXPECT_EQ(requests.front().range->offset, offset);
+  EXPECT_EQ(requests.front().range->length, fixture.size() - offset);
+  for (int i = 0; i < 3; ++i) {
+    transport->init->Pump();
+    transport->media->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_FALSE(sink->error.has_value());
+  ASSERT_TRUE(sink->opened);
+  runner->PostTask([&] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  EXPECT_FALSE(sink->samples.empty());
+  EXPECT_FALSE(sink->error.has_value());
+}
+
 TEST(AdaptiveSourceTest, RelativeDashBaseUrlResolvesFetchedSegments) {
   constexpr auto kMpd =
       "<MPD type='static' mediaPresentationDuration='PT4S'>"
@@ -1050,7 +1117,7 @@ TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   const auto id = requests[0].url.substr(session + 9, 32);
   EXPECT_EQ(id.size(), 32U);
   EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string::npos);
-  EXPECT_NE(requests[0].url.find("br%3D1000%2Cot%3Dv%2Csf%3Dd"),
+  EXPECT_NE(requests[0].url.find("br%3D1000%2Cd%3D4000%2Cot%3Dv%2Csf%3Dd"),
             std::string::npos);
   EXPECT_NE(requests[0].url.find("%2Cst%3Dv"), std::string::npos);
   EXPECT_NE(requests[1].url.find("sid%3D%22" + id + "%22"), std::string::npos);

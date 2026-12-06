@@ -140,7 +140,8 @@ the latest tag as the segment's active key. Unsupported formats fail closed in t
 discover session protection before loading a media playlist.
 
 HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including muxed renditions without a URI.
-Renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
+Video rendition records and the variant's `VIDEO` group are retained as metadata; alternate video selection is not
+wired into playback. Other renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
 characteristics share a switching set across groups. Audio tracks on each variant remain constrained by its
 `AUDIO` group. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
 adds new attributes to the prior record; repeated tags in one playlist are merged by the same rule. Conflicting
