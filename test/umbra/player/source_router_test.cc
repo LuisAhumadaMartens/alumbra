@@ -136,6 +136,86 @@ TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("list-and-sidx.mpd", "fake://example.test/manifest.mpd");
 }
 
+TEST_F(SourceRouterTest, HlsDefaultAudioPriorityRespectsGroupAmbiguity) {
+  for (const bool multiple_groups : {false, true}) {
+    SCOPED_TRACE(multiple_groups);
+    const std::string playlist =
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:7\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Autoselect\","
+        "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"audio/auto.m3u8\"\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"" +
+        std::string(multiple_groups ? "other" : "aud") +
+        "\",NAME=\"Default\",LANGUAGE=\"fr\",DEFAULT=YES,AUTOSELECT=YES,"
+        "URI=\"audio/default.m3u8\"\n" +
+        (multiple_groups
+             ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Autoselect\","
+               "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"audio/other-auto.m3u8\"\n"
+               "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Default\","
+               "LANGUAGE=\"fr\",DEFAULT=YES,AUTOSELECT=YES,"
+               "URI=\"audio/aud-default.m3u8\"\n"
+             : "") +
+        "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+        "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n"
+        "video/720p.m3u8\n" +
+        (multiple_groups ? "#EXT-X-STREAM-INF:BANDWIDTH=3000000,"
+                           "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"other\"\n"
+                           "video/other.m3u8\n"
+                         : "");
+
+    auto parsed = manifest::ParseHlsPlaylist(
+        playlist, {.base_uri = "https://media.example.test/master.m3u8",
+                   .query_parameters = {},
+                   .imported_variables = {},
+                   .strict = false,
+                   .warning_sink = {}});
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    ASSERT_FALSE(parsed->periods.empty());
+    const auto& switching_sets = parsed->periods.front()->switching_sets;
+    const auto expected_set = std::ranges::find_if(
+        switching_sets, [multiple_groups](const auto& set) {
+          return set->type == penumbra::StreamType::kAudio &&
+                 set->label == (multiple_groups ? "Autoselect" : "Default") &&
+                 !set->tracks.empty();
+        });
+    ASSERT_NE(expected_set, switching_sets.end());
+    ASSERT_EQ((*expected_set)->tracks.size(), multiple_groups ? 2U : 1U);
+    const std::string expected_id = (*expected_set)->tracks.front()->id.Value();
+
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(playlist.begin(), playlist.end()), true, true,
+        4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create = CreateSourceResolver(
+        resolver, runner_,
+        std::static_pointer_cast<penumbra::HttpTransport>(transport_),
+        redactor_);
+    auto routed = create("fake://example.test/master.m3u8", nullptr,
+                         DefaultTextOptions(), {}, false, {});
+    ASSERT_NE(routed, nullptr);
+
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    std::string selected_id;
+    for (size_t attempt = 0; attempt < 20 && selected_id.empty(); ++attempt) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+      ASSERT_TRUE(runner_->PostTask(
+          [&] { selected_id = routed->SelectedAudioTrackId(); }));
+      environment_.RunUntilIdle();
+    }
+    EXPECT_EQ(selected_id, expected_id);
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
 TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
   const std::string mpd =
       "<MPD type=\"static\" mediaPresentationDuration=\"PT6S\">"
