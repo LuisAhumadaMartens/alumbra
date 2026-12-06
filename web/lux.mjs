@@ -619,6 +619,57 @@ export class LuxTextTrack {
   get label() { return this.readString("_lux_text_track_get_label"); }
   get language() { return this.readString("_lux_text_track_get_language"); }
 
+  get activeCues() { return this.getActiveCues(); }
+
+  getActiveCues() {
+    this.ensureLive();
+    const countPointer = allocate(this.module, 4);
+    let cuePointer = 0;
+    let sizePointer = 0;
+    let textPointer = 0;
+    try {
+      check(this.module, this.module._lux_text_track_active_cue_count(this.handle, countPointer), "active cue count");
+      const count = this.module.HEAPU32[countPointer >>> 2];
+      const cues = [];
+      if (count === 0) {
+        return cues;
+      }
+      cuePointer = allocate(this.module, 32);
+      sizePointer = allocate(this.module, 4);
+      for (let index = 0; index < count; index += 1) {
+        this.module.HEAPU32[cuePointer >>> 2] = 32;
+        this.module.HEAPU32[sizePointer >>> 2] = 0;
+        const status = this.module._lux_text_track_active_cue_at(this.handle, index, cuePointer, 0, sizePointer);
+        if (status !== 0 && status !== 4) {
+          check(this.module, status, "active cue lookup");
+        }
+        const size = this.module.HEAPU32[sizePointer >>> 2];
+        textPointer = allocate(this.module, size);
+        this.module.HEAPU32[sizePointer >>> 2] = size;
+        check(this.module, this.module._lux_text_track_active_cue_at(
+          this.handle, index, cuePointer, textPointer, sizePointer
+        ), "active cue lookup");
+        const textSize = this.module.HEAPU32[sizePointer >>> 2];
+        cues.push({
+          id: this.module.HEAPU64[(cuePointer + 8) >>> 3],
+          startTime: this.module.HEAPF64[(cuePointer + 16) >>> 3],
+          endTime: this.module.HEAPF64[(cuePointer + 24) >>> 3],
+          text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+            this.module.HEAPU8.subarray(textPointer, textPointer + textSize)
+          ),
+        });
+        this.module._free(textPointer);
+        textPointer = 0;
+      }
+      return cues;
+    } finally {
+      if (textPointer !== 0) this.module._free(textPointer);
+      if (sizePointer !== 0) this.module._free(sizePointer);
+      if (cuePointer !== 0) this.module._free(cuePointer);
+      this.module._free(countPointer);
+    }
+  }
+
   readNumber(name, operation) {
     this.ensureLive();
     const pointer = allocate(this.module, 4);

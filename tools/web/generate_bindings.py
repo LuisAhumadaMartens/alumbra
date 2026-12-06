@@ -12,6 +12,13 @@ export type LuxTextTrackKind = 0 | 1 | 2 | 3 | 4;
 export type LuxTextTrackMode = 0 | 1 | 2;
 export type LuxPreload = 0 | 1 | 2;
 
+export interface LuxTextCue {
+  readonly id: bigint;
+  readonly startTime: number;
+  readonly endTime: number;
+  readonly text: string;
+}
+
 export interface LuxTimeRange {
   readonly start: number;
   readonly end: number;
@@ -100,6 +107,8 @@ export interface LuxModule {
   readonly _lux_text_track_get_id: (track: bigint, id: number, size: number) => number;
   readonly _lux_text_track_get_label: (track: bigint, label: number, size: number) => number;
   readonly _lux_text_track_get_language: (track: bigint, language: number, size: number) => number;
+  readonly _lux_text_track_active_cue_count: (track: bigint, count: number) => number;
+  readonly _lux_text_track_active_cue_at: (track: bigint, index: number, cue: number, text: number, size: number) => number;
   readonly UTF8ToString: (pointer: number, maxBytesToRead?: number) => string;
   readonly stringToUTF8: (value: string, pointer: number, maxBytesToWrite: number) => number;
   readonly lengthBytesUTF8: (value: string) => number;
@@ -134,6 +143,8 @@ export class LuxTextTrack {
   readonly id: string;
   readonly label: string;
   readonly language: string;
+  readonly activeCues: readonly LuxTextCue[];
+  getActiveCues(): readonly LuxTextCue[];
 }
 
 """
