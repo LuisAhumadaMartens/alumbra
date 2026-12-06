@@ -62,7 +62,8 @@ or at the nearest boundary when requested.
 For DASH, a seek selects tracks from the destination period, preferring the
 selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
-role is unavailable; otherwise the first available set is used. Track lookup
+role is unavailable; language tags are compared case-insensitively in both
+cases. Otherwise the first available set is used. Track lookup
 and refresh remain scoped to the owning period even when representation
 identifiers are reused. Seeking to a gap fails; a missing previously published
 stream ends for that seek. An initial position at the presentation end may
