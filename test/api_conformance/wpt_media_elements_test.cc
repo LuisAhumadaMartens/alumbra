@@ -782,8 +782,7 @@ struct ReloadOnFirstLoadstart {
   }
 };
 
-TEST_F(WptLoadRemovesQueuedErrorEvent,
-       DISABLED_LoadInLoadstartRemovesTheQueuedError) {
+TEST_F(WptLoadRemovesQueuedErrorEvent, LoadInLoadstartRemovesTheQueuedError) {
   StartElement();
   ReloadOnFirstLoadstart reload;
   reload.player = player_.get();
@@ -792,21 +791,25 @@ TEST_F(WptLoadRemovesQueuedErrorEvent,
   SetSrc("");
   Dispatch();
   Dispatch();
-  EXPECT_EQ(NamesOf(log_->Take()), (Names{"loadstart", "loadstart", "error"}));
+  EXPECT_EQ(Only(NamesOf(log_->Take()), {"loadstart", "error"}),
+            (Names{"loadstart", "loadstart", "error"}));
 }
 
-TEST_F(WptLoadRemovesQueuedErrorEvent,
-       DISABLED_ANewSrcInLoadstartLeavesNoPendingError) {
+TEST_F(WptLoadRemovesQueuedErrorEvent, ANewSrcInLoadstartLeavesNoPendingError) {
   StartElement();
   ReloadOnFirstLoadstart reload;
   reload.player = player_.get();
   reload.replace_src = true;
   const Subscription subscription =
       player_->AddEventListener<LoadStartEvent>(std::ref(reload));
-  SetSrc("");
+  SetSrc("", 600);
   Dispatch();
-  Dispatch();
-  EXPECT_EQ(NamesOf(log_->Take()), (Names{"loadstart", "loadstart"}));
+  ASSERT_TRUE(source_->opened);
+  Open();
+  Preroll();
+  FinishPlayback();
+  EXPECT_EQ(Only(Pull(), {"loadstart", "error", "suspend"}),
+            (Names{"loadstart", "loadstart", "suspend"}));
 }
 
 TEST_F(WptResourceSelectionInvoke, SettingSrcInvokesTheLoadAlgorithm) {
