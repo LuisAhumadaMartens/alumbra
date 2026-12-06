@@ -57,6 +57,7 @@ PLAYER_BINDINGS = {
     "SelectVideoTrack": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "ClearVideoTrackSelection": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "Statistics": (None, "Excluded because the C ABI has no statistics entry point."),
+    "settings": ("LuxPlayer.setting/setSetting", "Bound through the C ABI settings getters and setters."),
     "DispatchEvents": ("LuxPlayer.drainEvents", "Bound as main-actor event draining."),
     "AddEventListener": ("LuxPlayer.events", "Bound as a main-actor AsyncStream."),
 }
@@ -109,7 +110,9 @@ def declarations(header):
     content = header.read_text(encoding="utf-8")
     if header == PLAYER_HEADER:
         content = content.split(" public:", 1)[-1].split(" private:", 1)[0]
-    return set(re.findall(r"\b(?:void|bool|double|size_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)\s+(\w+)\s*\(", content))
+    return set(re.findall(
+        r"\b(?:void|bool|double|size_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)"
+        r"(?:\s*[*&]\s*|\s+)(\w+)\s*\(", content))
 
 
 def report():
@@ -117,6 +120,10 @@ def report():
     missing = sorted(player_declarations - set(PLAYER_BINDINGS) - {"Create", "Player"})
     if missing:
         raise RuntimeError("Unclassified Player declarations: " + ", ".join(missing))
+    unparsed = {"~Player", "Player(const Player&)", "operator=(const Player&)"}
+    stale = sorted(set(PLAYER_BINDINGS) - player_declarations - unparsed)
+    if stale:
+        raise RuntimeError("Stale Player classifications: " + ", ".join(stale))
     event_declarations = set(re.findall(r"struct (\w+Event)\s*\{", EVENTS_HEADER.read_text(encoding="utf-8")))
     if event_declarations != set(EVENT_TYPES) | set(EXCLUDED_EVENT_TYPES):
         raise RuntimeError("Event type inventory differs from events.h")

@@ -1,5 +1,6 @@
 #include "umbra/ads/provider.h"
 
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -192,6 +193,63 @@ TEST(AdProviderEventTest, SkipAndFailureEmitAdSpecificTerminationEvents) {
           AdProviderEvent::Type::kAdSkippableStateChange,
           AdProviderEvent::Type::kAdSkip, AdProviderEvent::Type::kAdBreakEnd,
           AdProviderEvent::Type::kAdError}));
+}
+
+TEST(AdProviderEventTest, ProgressStopsWhenCallbackReplacesAd) {
+  BuiltInAdProvider provider(
+      [](const AdRequest&, std::vector<AdBreak>&) { return ProviderResult{}; });
+  std::vector<AdProviderEvent::Type> events;
+  EXPECT_TRUE(provider.StartAd(MakeAd("first")).ok);
+  provider.SetEventCallback([&](const AdProviderEvent& event) {
+    events.push_back(event.type);
+    if (event.type == AdProviderEvent::Type::kAdProgress) {
+      provider.CompleteAd();
+      EXPECT_TRUE(provider.StartAd(MakeAd("second")).ok);
+    }
+  });
+  provider.ReportProgress(penumbra::TimeDelta::FromSeconds(10));
+  EXPECT_EQ(events, (std::vector<AdProviderEvent::Type>{
+                        AdProviderEvent::Type::kAdProgress,
+                        AdProviderEvent::Type::kAdComplete,
+                        AdProviderEvent::Type::kAdBreakStart,
+                        AdProviderEvent::Type::kAdStart,
+                        AdProviderEvent::Type::kAdSkippableStateChange}));
+}
+
+TEST(AdProviderEventTest, ProgressStopsWhenQuartileCallbackDestroysProvider) {
+  BuiltInAdProvider provider(
+      [](const AdRequest&, std::vector<AdBreak>&) { return ProviderResult{}; });
+  std::vector<AdProviderEvent::Type> events;
+  EXPECT_TRUE(provider.StartAd(MakeAd("ad")).ok);
+  provider.SetEventCallback([&](const AdProviderEvent& event) {
+    events.push_back(event.type);
+    if (event.type == AdProviderEvent::Type::kAdQuartile) {
+      provider.Destroy();
+    }
+  });
+  provider.ReportProgress(penumbra::TimeDelta::FromSeconds(10));
+  EXPECT_EQ(events, (std::vector<AdProviderEvent::Type>{
+                        AdProviderEvent::Type::kAdProgress,
+                        AdProviderEvent::Type::kAdQuartile}));
+}
+
+TEST(AdProviderEventTest, ReentrantProgressDoesNotRepeatQuartiles) {
+  BuiltInAdProvider provider(
+      [](const AdRequest&, std::vector<AdBreak>&) { return ProviderResult{}; });
+  std::vector<std::uint8_t> quartiles;
+  bool reentered = false;
+  EXPECT_TRUE(provider.StartAd(MakeAd("ad")).ok);
+  provider.SetEventCallback([&](const AdProviderEvent& event) {
+    if (event.type == AdProviderEvent::Type::kAdQuartile) {
+      quartiles.push_back(event.quartile);
+      if (!reentered) {
+        reentered = true;
+        provider.ReportProgress(penumbra::TimeDelta::FromSeconds(10));
+      }
+    }
+  });
+  provider.ReportProgress(penumbra::TimeDelta::FromSeconds(10));
+  EXPECT_EQ(quartiles, (std::vector<std::uint8_t>{1, 2, 3}));
 }
 
 }
