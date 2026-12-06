@@ -191,7 +191,9 @@ there is no range); a non-exact range must contain complete top-level boxes and 
 must contain only that box. Media byte offsets are relative to the actual end of the `sidx`. Period start and
 SegmentBase presentation-time offset are retained by the MPD parser and applied using their respective timescales.
 Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond segments are rejected. Initialisation
-metadata is preserved when specified; absent initialisation metadata is not inferred. When unencrypted
+metadata is preserved when specified. When it is absent and the index response begins at offset zero with adjacent,
+complete `ftyp` and `moov` boxes before the `sidx`, the resolver infers their combined byte range as initialisation.
+The fetcher reuses those bytes from the index response. Other layouts are not inferred. When unencrypted
 initialisation and index ranges overlap or are adjacent in the same resource, the fetcher requests their union and
 passes only the index bytes to the resolver. Other cases use separate requests. A SegmentBase without an index range
 fetches the complete resource.
