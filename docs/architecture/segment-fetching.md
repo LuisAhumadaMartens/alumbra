@@ -63,8 +63,9 @@ something changes (a completion, `Seek`, `SelectTrack`, `UpdateTrack`, `OnBuffer
    when the URI is reused. Media and init requests wait until their key is available.
 5. At most `max_queued_segments_per_stream` media items wait in a queue.
 
-Segment, init and index URLs are resolved against `StreamSelection::base_url`, which the caller sets to the final
-URL of the manifest after redirects (RFC 3986 section 5). A byte range becomes a `Range` request and must be
+Index URLs and URLs from an already resolved track use `StreamSelection::base_url`, which the caller sets to the final
+URL of the manifest after redirects (RFC 3986 section 5). Deferred HLS playlists instead supply the base for their
+own segment, init and key URLs. A byte range becomes a `Range` request and must be
 answered with 206 and exactly that many bytes. A body of the wrong size is `DataLoss`. Other statuses map to
 `PermissionDenied`, `NotFound`, `DeadlineExceeded`, `Unavailable` or `InvalidArgument`.
 
