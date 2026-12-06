@@ -25,6 +25,13 @@ pen fields are not yet represented there. Foreground 2-bit RGB components expand
 maps to opaque, half-transparent or transparent. Flashing is approximated as opaque; this approximation is
 provisional and reversible pending a rendering decision.
 
+For 708 snapshots, `row` and `column` retain the raw vertical and horizontal window anchors.
+`relative_positioning` distinguishes relative coordinates (0–99) from absolute coordinates
+(vertical 0–74, horizontal 0–209); `anchor_point` retains the DefineWindow anchor-point nibble
+(0–8 for the top/middle/bottom by left/center/right positions). Window dimensions are cell counts.
+The source router currently copies the raw anchors into text cues without applying their coordinate
+system or anchor point, so correct 708 window placement is not yet implemented.
+
 The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
 and other cell styling are not preserved.
 

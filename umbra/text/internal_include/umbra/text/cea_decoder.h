@@ -30,6 +30,8 @@ struct CaptionSnapshot {
   uint8_t window = 0;
   uint8_t row = 0;
   uint8_t column = 0;
+  bool relative_positioning = false;
+  uint8_t anchor_point = 0;
   uint8_t rows = 15;
   uint8_t columns = 32;
   double time = 0.0;

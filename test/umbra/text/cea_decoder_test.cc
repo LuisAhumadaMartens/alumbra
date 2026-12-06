@@ -676,6 +676,75 @@ TEST(CeaDecoderTest, Isolates708ActiveWindowsAcrossServices) {
   EXPECT_EQ(output[5].text, "CF");
 }
 
+TEST(CeaDecoderTest, Preserves708WindowAnchorCoordinates) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x28, 0x98, 0x20, 70, 209, 0x82, 0x03, 0x00, 'A'}), 2.0);
+  ASSERT_EQ(output.size(), 2U);
+  EXPECT_EQ(output.back().row, 70);
+  EXPECT_EQ(output.back().column, 209);
+  EXPECT_FALSE(output.back().relative_positioning);
+  EXPECT_EQ(output.back().anchor_point, 8);
+  EXPECT_EQ(output.back().rows, 3);
+  EXPECT_EQ(output.back().columns, 4);
+}
+
+TEST(CeaDecoderTest, PreservesRelative708WindowAnchorOnRedefinition) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x30, 0x98, 0x20, 70, 209, 0x82, 0x03, 0x00, 'A', 0x98,
+                     0x20, 0xE3, 99, 0x40, 0x00, 0x00, 'B'}),
+      2.0);
+  ASSERT_EQ(output.size(), 4U);
+  EXPECT_FALSE(output[1].relative_positioning);
+  EXPECT_EQ(output[1].anchor_point, 8);
+  EXPECT_TRUE(output.back().relative_positioning);
+  EXPECT_EQ(output.back().row, 99);
+  EXPECT_EQ(output.back().column, 99);
+  EXPECT_EQ(output.back().anchor_point, 4);
+  EXPECT_EQ(output.back().text, "B");
+}
+
+TEST(CeaDecoderTest, Defining708WindowSelectsItForSubsequentText) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x28, 0x99, 0x20, 0x01, 0x02, 0x00, 0x00, 0x00, 'A'}),
+      2.0);
+  ASSERT_EQ(output.size(), 2U);
+  EXPECT_EQ(output.back().row, 1);
+  EXPECT_EQ(output.back().column, 2);
+  EXPECT_EQ(output.back().text, "A");
+}
+
+TEST(CeaDecoderTest, Truncated708DefinitionDoesNotChangeCurrentWindow) {
+  CeaDecoder decoder;
+  const auto initial = decoder.Push(
+      Make708Packet({0x28, 0x99, 0x20, 0x01, 0x02, 0x00, 0x00, 0x00, 'A'}),
+      1.0);
+  ASSERT_EQ(initial.size(), 2U);
+  const auto truncated =
+      decoder.Push(Make708Packet({0x24, 0x9A, 0x20, 0x03, 0x04}), 2.0);
+  EXPECT_TRUE(truncated.empty());
+  const auto after = decoder.Push(Make708Packet({0x21, 'B'}), 3.0);
+  ASSERT_EQ(after.size(), 1U);
+  EXPECT_EQ(after.front().text, "AB");
+  EXPECT_EQ(after.front().row, 1);
+}
+
+TEST(CeaDecoderTest, Defining708WindowKeepsOtherServiceSelection) {
+  CeaDecoder decoder;
+  const auto output = decoder.Push(
+      Make708Packet({0x28, 0x99, 0x20, 0x01, 0x02, 0x00, 0x00, 0x00,
+                     'A',  0x48, 0x9A, 0x20, 0x03, 0x04, 0x00, 0x00,
+                     0x00, 'B',  0x21, 'C',  0x41, 'D'}),
+      2.0);
+  ASSERT_EQ(output.size(), 6U);
+  EXPECT_EQ(output[4].service, 1);
+  EXPECT_EQ(output[4].text, "AC");
+  EXPECT_EQ(output[5].service, 2);
+  EXPECT_EQ(output[5].text, "BD");
+}
+
 TEST(CeaDecoderTest, Isolates708WindowDefinitionsAndMasks) {
   CeaDecoder decoder;
   const auto output = decoder.Push(

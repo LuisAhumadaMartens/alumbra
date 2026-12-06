@@ -202,6 +202,8 @@ struct Window {
   bool visible = false;
   uint8_t row = 0;
   uint8_t column = 0;
+  bool relative_positioning = false;
+  uint8_t anchor_point = 0;
   uint8_t rows = 1;
   uint8_t columns = 32;
   CaptionPenStyle pen;
@@ -612,8 +614,10 @@ class CeaDecoder::Impl {
     }
     window.defined = true;
     window.visible = (data[offset] & 0x20) != 0;
-    window.row = data[offset + 1] & 0x0F;
-    window.column = data[offset + 2] & 0x3F;
+    window.relative_positioning = (data[offset + 1] & 0x80) != 0;
+    window.row = data[offset + 1] & 0x7F;
+    window.column = data[offset + 2];
+    window.anchor_point = data[offset + 3] >> 4;
     window.rows = static_cast<uint8_t>((data[offset + 3] & 0x0F) + 1);
     window.columns = static_cast<uint8_t>((data[offset + 4] & 0x3F) + 1);
     window.cells.clear();
@@ -736,6 +740,8 @@ class CeaDecoder::Impl {
       cue.window = static_cast<uint8_t>(index);
       cue.row = window.row;
       cue.column = window.column;
+      cue.relative_positioning = window.relative_positioning;
+      cue.anchor_point = window.anchor_point;
       cue.rows = window.rows;
       cue.columns = window.columns;
       cue.time = time;
