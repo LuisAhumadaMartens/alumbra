@@ -78,13 +78,14 @@ board, the roadmap by milestone, the definitions queue, and work by platform.
 ## Continuous integration
 
 Pull requests against any branch run change classification, workflow lint, settings, compatibility and
-conformance manifest checks, CodeQL workflow analysis and `ci-ok`. The changed paths select C++ formatting, the
+conformance manifest checks and `ci-ok`. The changed paths select C++ formatting, the
 three design token checks, documentation prose and the site build. Apply `full-ci` to run both native licence
 inventories and the remote conformance probe, and to enable the builds, clang-tidy, sanitizers, libFuzzer,
-A/V smoke, C++ API reference and C++ analysis for the affected paths.
+A/V smoke and the C++ API reference for the affected paths.
 
-Opening, reopening, labelling or pushing commits to a pull request starts CI and CodeQL. Editing its description
-does not restart them. Each workflow cancels superseded runs for the same pull request. Pushes to `main` always
+Opening, reopening, labelling or pushing commits to a pull request starts CI and CodeQL change classification.
+CodeQL analysis runs only on trusted `main` revisions. Editing a pull request description does not restart
+either workflow. Each workflow cancels superseded runs for the same pull request. Pushes to `main` always
 select the full suite. Each workflow lets its active `main` run finish and keeps only the newest push pending.
 Weekly and manual runs select the full suite and have separate groups for each run. The CI schedule runs on
 Thursdays at 02:13 UTC. See the [CI workflow](../.github/workflows/ci.yml).
@@ -112,7 +113,7 @@ calibrated thresholds or real-device/output results remain explicit evidence gap
 | **Windows x64 clang-cl 21 MSVC STL** | Installs the manifest's desktop and test dependencies for the `x64-windows-clang` overlay triplet, then configures, builds and tests the engine (Umbra and the Penumbra interface, no port) with the `windows-debug` and `windows-release` presets, including the layering, C++ feature probe, installed-consumer and vcpkg manifest tests. Target dependencies and `tools/cxx-probe` use clang-cl with the MSVC STL. The job publishes the probe matrix and JUnit reports as `reports-windows-clang-cl`. Sanitizers are not run on Windows yet. |
 
 | **Check documentation prose** | Runs `typos` (`en-gb`) over every Markdown file and Vale with the Google style over changed Markdown; Vale's error-level rules block. See [CONTRIBUTING.md](../CONTRIBUTING.md#documentation-site). |
-| **Documentation site** | Calls [`.github/workflows/pages.yml`](../.github/workflows/pages.yml): builds the Starlight site with warnings as errors, assembles the Pages artefact, checks internal links and anchors with lychee and, on `main` only, deploys to GitHub Pages. |
+| **Documentation site** | Calls [`.github/workflows/pages.yml`](../.github/workflows/pages.yml): builds the Starlight site with warnings as errors, assembles the Pages artefact and checks internal links and anchors with lychee. A separate job deploys on `main`. |
 | **WebAssembly** | On Linux only, changes to CMake, presets, settings schemas or web loader inputs configure, build and run the `wasm-debug`, `wasm-release` and `wasm-threaded` presets with pinned Emscripten and Node.js, then run the Chromium isolation-aware loader smoke test. |
 | **ci-ok** | Checks the result of every job in `ci.yml` against the event, label and changed paths. |
 
@@ -162,19 +163,19 @@ compiler, CMake, Ninja and runner image versions and publishes its C++ feature p
 in the `reports-<leg>` artefact, together with the JUnit reports. The matrix describes that runner's toolchain only;
 [`docs/cpp-features.md`](cpp-features.md) decides what is allowed.
 
-**vcpkg.** Each job checks out `microsoft/vcpkg` at the manifest's `builtin-baseline` (read from `vcpkg.json`, so
-the pin lives in one place), bootstraps it, and uses the `files` binary cache stored with `actions/cache`. The cache
-key combines the leg, triplet, a hash of the compiler version (and Xcode version), the baseline and a hash of
+**vcpkg.** Each job checks out `microsoft/vcpkg` at a fixed commit verified against the manifest's
+`builtin-baseline`, bootstraps it, and uses the `files` binary cache stored with `actions/cache`. The cache
+key combines the leg, triplet, the fixed baseline and a hash of
 `vcpkg.json` and the overlay triplets. Sanitizer triplets are distinct from the ordinary build triplets and from
 each other; their cache keys cannot reuse unsanitized or differently instrumented binaries. Partial matches
 remain scoped to the same sanitizer leg, and vcpkg reuses or rebuilds packages by ABI hash. The fuzz smoke
-uses the `x64-linux-asan` triplet without the desktop port, under its own `vcpkg-fuzz-` cache key. The cache is saved
+uses the `x64-linux-asan` triplet without the desktop port, under its own `vcpkg-v2-fuzz-` cache key. The cache is saved
 right after the first configure, so a later test failure does not discard a cold build.
 
 **Other rules.** Default token permissions are `contents: read`, checkouts do not persist credentials, superseded
-pull request runs are cancelled, and every job has a timeout. Only the Pages workflow's deploy job requests
-`pages: write` and `id-token: write`; `ci.yml` grants them to the reusable workflow call because a called
-workflow can only narrow its caller's token.
+pull request runs are cancelled, and every job has a timeout. Only the main-only deploy jobs in CI and the
+manual Pages deployment workflow request `pages: write` and `id-token: write`; the reusable site build has
+only read permissions.
 
 **Pinned actions.** Every action is pinned to a full commit SHA. Workflow files carry no comments and this page
 does not repeat the pins, so neither can go stale: the release behind a pin is recorded in the pull request that
@@ -234,8 +235,8 @@ actionlint
 ### Code scanning
 
 [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) runs CodeQL's advanced setup with the
-`security-extended` query suite on every pull request, on every push to `main`, weekly on Monday at 03:41 UTC
-and on demand. Results appear under the repository's code scanning alerts and on pull requests. Default token
+`security-extended` query suite on every push to `main`, weekly on Monday at 03:41 UTC
+and on demand from `main`. Pull requests do not run the privileged analysis jobs. Results appear under the repository's code scanning alerts. Default token
 permissions are `contents: read`; only the two analysis jobs add `security-events: write` to upload results.
 
 | Job | What it analyses |
@@ -256,9 +257,8 @@ probe. The sanitizer canaries, which contain deliberate defects, and the Clang-o
 either.
 
 The job restores, but never saves, the **Linux x64 GCC 15** leg's vcpkg binary cache, computing the same key from
-the same compiler, triplet, baseline and manifest. A cold cache only makes the job slower. On pull requests C++ analysis requires both the
-`full-ci` label and a change that the CI classifier marks as C++ input. Pushes to `main`, scheduled runs and
-manual runs always analyse C++.
+the same triplet, baseline and manifest. A cold cache only makes the job slower. Pushes to `main`, scheduled runs and
+manual runs from `main` analyse C++.
 
 #### Cache and checkout hardening
 
@@ -266,7 +266,10 @@ CodeQL's `actions/cache-poisoning` and `actions/untrusted-checkout` queries run 
 vcpkg binary cache is restored with `actions/cache/restore`. Only a push to `main` saves one, through
 `actions/cache/save` guarded by `github.event_name == 'push' && github.ref == 'refs/heads/main'`, so a pull
 request run can never create or overwrite an entry that `main` restores. Workflows use `pull_request`, never
-`pull_request_target`, so a pull request runs with a read-only token and no secrets.
+`pull_request_target`, so a pull request runs with a read-only token and no secrets. Fixed checkout refs
+cannot be redirected through a pull request's manifest, and cache keys use only static values, matrix values
+and file hashes. The setup-node automatic package-manager cache is disabled.
+CodeQL's TRAP and dependency caches are disabled as well.
 
 ### Dependency updates
 
@@ -277,7 +280,8 @@ ecosystem's updates are grouped into one pull request, labelled `type:chore` wit
 - **vcpkg** moves `builtin-baseline` to the full commit SHA of the newest vcpkg release tag. Dependabot cannot
   order an untagged baseline commit against release tags, so the configuration ignores tags dated on or before
   the current baseline commit (see [CONTRIBUTING](../CONTRIBUTING.md#dependencies-vcpkg) for raising that
-  bound). Apply `full-ci` to run the matrix and review the licence of every changed port before merging.
+  bound). Update the fixed workflow pins and cache key prefixes to match, apply `full-ci` to run the matrix
+  and review the licence of every changed port before merging.
 - **GitHub Actions** replaces each full-SHA pin with the full commit SHA of the action's newest release, so
   pins stay immutable and pass the pin check. The pull request's title and description name the releases, which
   is the record of each pin (see **Pinned actions** above).
