@@ -92,6 +92,33 @@ def play(executable, urls, options=()):
     return 0
 
 
+def conformance_play(executable, media, mode):
+    media = pathlib.Path(media).resolve()
+    if mode == "conformance-file":
+        return play(executable, (media.as_uri(),))
+    if mode == "conformance-http":
+        handler = functools.partial(RangeHandler, directory=str(media.parent))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            address, port = server.server_address
+            result = play(executable, (f"http://{address}:{port}/{media.name}",))
+            if result == 0 and f"/{media.name}" not in server.request_paths:
+                sys.stderr.write(f"Conformance media was not requested: {server.request_paths}\n")
+                return 1
+            return result
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+    if mode == "conformance-https":
+        return https_test(executable, media.parent, media)
+    raise SystemExit(f"Unknown conformance mode: {mode}")
+
+
 def reject(executable, url, options):
     result = subprocess.run(
         [executable, "--headless", *options, url],
@@ -108,7 +135,7 @@ def reject(executable, url, options):
     return True
 
 
-def https_test(executable, fixtures):
+def https_test(executable, fixtures, conformance_media=None):
     with tempfile.TemporaryDirectory(prefix="cli-https-", dir=".") as directory:
         root = pathlib.Path(directory).resolve()
         config = root / "openssl.cnf"
@@ -157,8 +184,17 @@ def https_test(executable, fixtures):
             if server.requests != 0:
                 sys.stderr.write("Rejected TLS connections reached the HTTP server\n")
                 return 1
-            urls = (f"https://localhost:{port}/{name}" for name in MEDIA_FILES)
-            return play(executable, urls, ("--ca-bundle", str(certificate)))
+            names = (conformance_media.name,) if conformance_media else MEDIA_FILES
+            urls = (f"https://localhost:{port}/{name}" for name in names)
+            result = play(executable, urls, ("--ca-bundle", str(certificate)))
+            if (
+                conformance_media
+                and result == 0
+                and f"/{conformance_media.name}" not in server.request_paths
+            ):
+                sys.stderr.write(f"Conformance media was not requested: {server.request_paths}\n")
+                return 1
+            return result
         finally:
             server.shutdown()
             server.server_close()
@@ -293,6 +329,10 @@ def main():
     executable = sys.argv[1]
     fixtures = pathlib.Path(sys.argv[2])
     mode = sys.argv[3] if len(sys.argv) > 3 else "http"
+    if mode.startswith("conformance-"):
+        if len(sys.argv) < 5:
+            raise SystemExit("Conformance mode requires a media path")
+        return conformance_play(executable, sys.argv[4], mode)
     if mode == "file":
         urls = ((fixtures / name).resolve().as_uri() for name in MEDIA_FILES)
         return play(executable, urls)
