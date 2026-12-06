@@ -13,11 +13,20 @@ It downloads a version-pinned OSV-Scanner binary and verifies its checksum befor
 use. The workflow retains its CycloneDX inventory and raw scan results as an
 artefact. Scan errors and high, critical, or unscored findings fail the job.
 
-The current automated lockfile scan covers the design npm lockfile, the site
-pnpm lockfile, and the CI Python requirements. It does not yet cover the
-resolved vcpkg graph, Swift, action commits, or downloaded toolchains; review
-those separately. The generated lockfile inventory does not yet contain
-licences, so it is not a complete project SBOM.
+The lockfile scan covers the design npm lockfile, the site pnpm lockfile, and
+the CI Python requirements. A separate coverage job inventories action pins,
+selected tool versions, and the Swift manifest, and attempts an OSV scan of
+action commits and three tools. It reports incomplete coverage as a failure:
+the resolved vcpkg graph, action advisory matching, tool provenance, and
+lockfile licences still need work. Review these separately. The lockfile
+inventory is not a complete project SBOM.
+
+To inspect an existing native build, run
+`python3 tools/ci/dependency_inventory.py --swift <swift-dump.json> --installed build/debug/vcpkg_installed --output <inventory.json>`.
+Generate the Swift dump using
+`swift package --package-path tools/apple/swiftpm-consumer dump-package`.
+The inventory reports native versions and licences from the installed vcpkg
+status and SPDX files; one build does not cover every triplet.
 
 ## Review
 
