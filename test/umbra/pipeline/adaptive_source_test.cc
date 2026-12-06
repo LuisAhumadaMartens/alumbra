@@ -592,6 +592,48 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   EXPECT_FALSE(sink->error.has_value());
 }
 
+TEST(AdaptiveSourceTest, InitialRequestEstablishesNonDefaultTicket) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  penumbra::test::HttpScript script;
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(ReadFixture("fragmented_sidx.mp4"));
+  ASSERT_FALSE(chunk.data.empty());
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  runner->PostTask([&] { source->RequestSamples(0, 1, 1); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(sink->samples.empty());
+
+  runner->PostTask([&] { source->RequestSamples(7, 1, 1); });
+  environment.RunUntilIdle();
+  ASSERT_EQ(sink->samples.size(), 1U);
+  EXPECT_EQ(sink->sample_tickets, std::vector<penumbra::SeekTicket>{7});
+
+  runner->PostTask([&] { source->RequestSamples(8, 1, 1); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(sink->samples.size(), 1U);
+  EXPECT_FALSE(sink->ended);
+
+  runner->PostTask([&] { source->RequestSamples(7, 1, 1); });
+  environment.RunUntilIdle();
+  EXPECT_EQ(sink->samples.size(), 2U);
+  EXPECT_EQ(sink->sample_tickets, (std::vector<penumbra::SeekTicket>{7, 7}));
+}
+
 TEST(AdaptiveSourceTest, DashWithoutBaseUrlResolvesAgainstManifest) {
   constexpr auto kMpd =
       "<MPD type='static' mediaPresentationDuration='PT4S'>"
@@ -2623,6 +2665,8 @@ TEST(AdaptiveSourceTest, DashMissingStreamAndEndCompleteSampleRequests) {
   ASSERT_EQ(sink->description.streams.size(), 2U);
   runner->PostTask([&] {
     source->Seek(2, penumbra::MediaTime::FromSeconds(4));
+    source->RequestSamples(1, 2, 1);
+    EXPECT_TRUE(sink->ended_tracks.empty());
     source->RequestSamples(2, 2, 1);
   });
   environment.RunUntilIdle();
