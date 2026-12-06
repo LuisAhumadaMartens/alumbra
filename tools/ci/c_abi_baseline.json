@@ -56,7 +56,6 @@
   },
   "typedefs": {
     "lux_handle": "uint64_t",
-    "lux_status": "int32_t",
     "lux_track_handle": "uint64_t"
   }
 }
