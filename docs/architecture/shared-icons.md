@@ -5,9 +5,11 @@ the names already emitted by the headless UI. Unknown desktop tokens fall back t
 icons are not yet supported by the desktop renderer.
 
 Run `python3 tools/icons/generate.py` after changing the source, and commit its outputs. The generator accepts closed
-absolute `M` and `L` polygon paths on a 24-unit grid. Subpaths must have the same winding and their filled regions
-are combined. This restricted format lets each output use the same silhouettes without a platform-specific path
-parser. It emits:
+absolute `M` and `L` polygon paths on a 24-unit grid. Each polygon must be simple, with no self-intersections,
+touching non-adjacent edges, repeated vertices, or overlapping adjacent edges. The generator also rejects polygons
+that become invalid at raster precision. Subpaths must have the same winding and their filled regions are combined.
+These restrictions keep the desktop even-odd rasterisation consistent with the vector assets' non-zero fill. It
+emits:
 
 - an embedded desktop signed-distance-field atlas and token table;
 - SVG files and a token map under `web/generated/icons/`;
