@@ -75,15 +75,21 @@ function allocate(module, size) {
 function writeString(module, value) {
   const size = module.lengthBytesUTF8(value);
   const pointer = allocate(module, size + 1);
-  module.stringToUTF8(value, pointer, size + 1);
+  try {
+    module.stringToUTF8(value, pointer, size + 1);
+  } catch (error) {
+    module._free(pointer);
+    throw error;
+  }
   return { pointer, size };
 }
 
 function readString(module, handle, functionName, value) {
   const sizePointer = allocate(module, 4);
-  const input = value === undefined ? null : writeString(module, value);
+  let input = null;
   let output = 0;
   try {
+    input = value === undefined ? null : writeString(module, value);
     module.HEAPU32[sizePointer >>> 2] = 0;
     const firstStatus = input === null
       ? module[functionName](handle, 0, sizePointer)
@@ -136,10 +142,12 @@ export class LuxPlayer extends EventTarget {
   static nextToken = 1;
   static create(module) {
     const version = allocate(module, 12);
-    const config = allocate(module, 12);
-    const handlePointer = allocate(module, 8);
+    let config = 0;
+    let handlePointer = 0;
     let notifyPointer = 0;
     try {
+      config = allocate(module, 12);
+      handlePointer = allocate(module, 8);
       if (module._lux_c_api_version() !== 1) {
         throw new LuxBindingError(3, "version negotiation");
       }
@@ -256,8 +264,9 @@ export class LuxPlayer extends EventTarget {
   canPlayType(type) {
     this.ensureLive();
     const bytes = writeString(this.module, type);
-    const output = allocate(this.module, 4);
+    let output = 0;
     try {
+      output = allocate(this.module, 4);
       check(this.module, this.module._lux_player_can_play_type(this.handle, bytes.pointer, bytes.size, output), "can play type");
       return ["", "maybe", "probably"][this.module.HEAPU32[output >>> 2]] ?? "";
     } finally {
@@ -303,21 +312,25 @@ export class LuxPlayer extends EventTarget {
   getSetting(key) { return readString(this.module, this.handle, "_lux_settings_get", key); }
   setSetting(key, value) {
     const keyBytes = writeString(this.module, key);
-    const valueBytes = writeString(this.module, value);
+    let valueBytes = null;
     try {
+      valueBytes = writeString(this.module, value);
       check(this.module, this.module._lux_settings_set(this.handle, keyBytes.pointer, keyBytes.size, valueBytes.pointer, valueBytes.size), "setting update");
     } finally {
       this.module._free(keyBytes.pointer);
-      this.module._free(valueBytes.pointer);
+      if (valueBytes !== null) {
+        this.module._free(valueBytes.pointer);
+      }
     }
   }
 
   getError() {
     this.ensureLive();
     const info = allocate(this.module, 12);
-    const sizePointer = allocate(this.module, 4);
+    let sizePointer = 0;
     let message = 0;
     try {
+      sizePointer = allocate(this.module, 4);
       this.module.HEAPU32[info >>> 2] = 12;
       this.module.HEAPU32[sizePointer >>> 2] = 0;
       const status = this.module._lux_player_get_error(this.handle, info, 0, sizePointer);
@@ -377,9 +390,10 @@ export class LuxPlayer extends EventTarget {
   getTextTracks() {
     this.ensureLive();
     const countPointer = allocate(this.module, 4);
-    const trackPointer = allocate(this.module, 8);
+    let trackPointer = 0;
     const tracks = [];
     try {
+      trackPointer = allocate(this.module, 8);
       check(this.module, this.module._lux_player_text_track_count(this.handle, countPointer), "text track count");
       const count = this.module.HEAPU32[countPointer >>> 2];
       for (let index = 0; index < count; index += 1) {
@@ -396,16 +410,20 @@ export class LuxPlayer extends EventTarget {
   addTextTrack(kind, label, language) {
     this.ensureLive();
     const labelBytes = writeString(this.module, label);
-    const languageBytes = writeString(this.module, language);
-    const trackPointer = allocate(this.module, 8);
+    let languageBytes = null;
+    let trackPointer = 0;
     try {
+      languageBytes = writeString(this.module, language);
+      trackPointer = allocate(this.module, 8);
       check(this.module, this.module._lux_player_add_text_track(
         this.handle, kind, labelBytes.pointer, labelBytes.size,
         languageBytes.pointer, languageBytes.size, trackPointer), "add text track");
       return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3]);
     } finally {
       this.module._free(labelBytes.pointer);
-      this.module._free(languageBytes.pointer);
+      if (languageBytes !== null) {
+        this.module._free(languageBytes.pointer);
+      }
       this.module._free(trackPointer);
     }
   }
@@ -451,9 +469,11 @@ export class LuxPlayer extends EventTarget {
   readTimeRanges(kind) {
     this.ensureLive();
     const countPointer = allocate(this.module, 4);
-    const startPointer = allocate(this.module, 8);
-    const endPointer = allocate(this.module, 8);
+    let startPointer = 0;
+    let endPointer = 0;
     try {
+      startPointer = allocate(this.module, 8);
+      endPointer = allocate(this.module, 8);
       check(this.module, this.module._lux_player_get_time_ranges(this.handle, kind, countPointer), "time range count");
       const count = this.module.HEAPU32[countPointer >>> 2];
       const result = [];
@@ -501,8 +521,9 @@ export class LuxPlayer extends EventTarget {
 
   drainEvents() {
     const eventPointer = allocate(this.module, 40);
-    const availablePointer = allocate(this.module, 4);
+    let availablePointer = 0;
     try {
+      availablePointer = allocate(this.module, 4);
       for (;;) {
         this.module.HEAPU32[eventPointer >>> 2] = 40;
         check(this.module, this.module._lux_player_poll_event(this.handle, eventPointer, availablePointer), "event polling");
