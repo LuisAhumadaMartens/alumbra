@@ -30,7 +30,7 @@ namespace {
 struct Node {
   std::string name;
   std::map<std::string, std::string, std::less<>> attributes;
-  std::string text;
+  std::vector<std::string> text_segments{1};
   std::vector<Node> children;
 };
 
@@ -157,6 +157,7 @@ class XmlReader {
       }
     } else {
       stack.back()->children.push_back(std::move(node));
+      stack.back()->text_segments.emplace_back();
       if (!self_closing) {
         stack.push_back(&stack.back()->children.back());
       }
@@ -194,7 +195,7 @@ class XmlReader {
       return text.status();
     }
     if (!stack.empty()) {
-      stack.back()->text.append(*text);
+      stack.back()->text_segments.back().append(*text);
     } else if (!text->empty() && !OnlySpace(*text)) {
       return Invalid("text outside the XML root element");
     }
@@ -569,11 +570,15 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
 
 void CollectText(const Node& node, player::TextCue* cue,
                  player::StyledTextRun style, std::size_t* next_id) {
-  if (!node.text.empty()) {
-    style.text = node.text;
-    cue->runs.push_back(style);
-  }
-  for (const Node& child : node.children) {
+  for (std::size_t index = 0; index < node.text_segments.size(); ++index) {
+    if (!node.text_segments[index].empty()) {
+      style.text = node.text_segments[index];
+      cue->runs.push_back(style);
+    }
+    if (index == node.children.size()) {
+      break;
+    }
+    const Node& child = node.children[index];
     if (LocalName(child.name) == "br") {
       player::StyledTextRun newline = style;
       newline.text = "\n";
@@ -592,7 +597,9 @@ void CollectText(const Node& node, player::TextCue* cue,
             std::string::npos;
     const std::string ruby = Attribute(child, "ruby");
     if (ruby == "text") {
-      cue->ruby_annotation += child.text;
+      for (const std::string& text : child.text_segments) {
+        cue->ruby_annotation += text;
+      }
     }
     if (const auto language = child.attributes.find("lang");
         language != child.attributes.end()) {

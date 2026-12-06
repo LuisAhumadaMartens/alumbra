@@ -152,6 +152,7 @@ TEST(TextTrackRoutingTest, RoutesStppDocumentsWithUniqueCueIds) {
   const std::vector<uint8_t> bytes(payload.begin(), payload.end());
   auto first = TextSample(bytes);
   auto second = TextSample(bytes);
+  first.duration = {};
   second.pts.value = 4000;
   ASSERT_TRUE(LoadTextTrackSample(track, stream, first, 10.0));
   ASSERT_TRUE(LoadTextTrackSample(track, stream, second, 12.0));
@@ -159,10 +160,10 @@ TEST(TextTrackRoutingTest, RoutesStppDocumentsWithUniqueCueIds) {
   EXPECT_NE(track.cues()[0].id, 1U);
   EXPECT_NE(track.cues()[1].id, 1U);
   EXPECT_NE(track.cues()[0].id, track.cues()[1].id);
-  EXPECT_DOUBLE_EQ(track.cues()[0].start_time, 10.25);
-  EXPECT_DOUBLE_EQ(track.cues()[0].end_time, 10.75);
-  EXPECT_DOUBLE_EQ(track.cues()[1].start_time, 12.25);
-  EXPECT_DOUBLE_EQ(track.cues()[1].end_time, 12.75);
+  EXPECT_DOUBLE_EQ(track.cues()[0].start_time, 12.25);
+  EXPECT_DOUBLE_EQ(track.cues()[0].end_time, 12.75);
+  EXPECT_DOUBLE_EQ(track.cues()[1].start_time, 16.25);
+  EXPECT_DOUBLE_EQ(track.cues()[1].end_time, 16.75);
   const uint64_t first_id = track.cues()[0].id;
   const uint64_t second_id = track.cues()[1].id;
   track.RemoveCue(first_id);
@@ -171,6 +172,28 @@ TEST(TextTrackRoutingTest, RoutesStppDocumentsWithUniqueCueIds) {
   ASSERT_EQ(track.cues().size(), 1U);
   EXPECT_NE(track.cues()[0].id, first_id);
   EXPECT_NE(track.cues()[0].id, second_id);
+  EXPECT_DOUBLE_EQ(track.cues()[0].start_time, 22.25);
+  TextTrack inband(TextTrackKind::kSubtitles, "stpp", "en", 4096);
+  ASSERT_TRUE(LoadTextTrackSample(inband, stream, first));
+  ASSERT_EQ(inband.cues().size(), 1U);
+  EXPECT_DOUBLE_EQ(inband.cues()[0].start_time, 2.25);
+}
+
+TEST(TextTrackRoutingTest, RejectsStppSampleWithoutPresentationTime) {
+  TextTrack track(TextTrackKind::kSubtitles, "stpp", "en", 4096);
+  penumbra::StreamInfo stream;
+  stream.codec_string = "stpp";
+  const std::string payload =
+      "<tt><body><p begin='0s' end='1s'>caption</p></body></tt>";
+  auto sample =
+      TextSample(std::vector<uint8_t>(payload.begin(), payload.end()));
+  sample.pts = {};
+  EXPECT_FALSE(LoadTextTrackSample(track, stream, sample));
+  EXPECT_TRUE(track.cues().empty());
+  sample.pts.value = -1000;
+  sample.pts.time_base = penumbra::Rational::Of(1, 1000);
+  EXPECT_FALSE(LoadTextTrackSample(track, stream, sample));
+  EXPECT_TRUE(track.cues().empty());
 }
 
 }
