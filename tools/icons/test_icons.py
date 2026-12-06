@@ -310,6 +310,40 @@ class LiteralLintTest(unittest.TestCase):
             (source / 'controls.tsx').write_text('const path = "m.5-.5h2v3z";')
             self.assertEqual(check_literals.check(root), ['web/controls.tsx:1: literal icon path'])
 
+    def test_scans_canvas_geometry_in_renderer_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('context.arc(12, 12, 8, 0, Math.PI * 2);')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:1: literal icon path'])
+
+    def test_detects_canvas_geometry_literals(self):
+        for value in ('context.arc(12, 12, 8, 0, Math.PI * 2)',
+                      'context.arcTo(1, 2, 3, 4, 5)',
+                      'context.arcTo(1, 2, 3, 4, 5,)',
+                      'context.ellipse(12, 12, 8, 5, 0, 0, Math.PI * 2)',
+                      'context.rect(-1.5, 2, 20, 18)',
+                      'context.rect(2, 3, 20, 18,)',
+                      'context.roundRect(2, 3, 20, 18, radius)',
+                      'context.roundRect(2, 3, 20, 18)'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui.ts'))
+        for value in ('context.arc(x, y, radius, 0, Math.PI * 2)',
+                      'context.arcTo(1, 2, 3, 4, radius)',
+                      'context.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2)',
+                      'context.rect(x, y, width, height)',
+                      'context.roundRect(x, y, width, height, 2)',
+                      'context.rect(2 + offset, 3, 20, 18)',
+                      'context.arc(12, 12, radius, 0, Math.PI * 2)',
+                      'context.ellipse(12, 12, 8, radius, 0, 0, Math.PI * 2)',
+                      'context.fillRect(2, 3, 20, 18)',
+                      'context.strokeRect(2, 3, 20, 18)',
+                      'rect(2, 3, 20, 18)'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.ts'))
+        self.assertFalse(check_literals.violations('bounds.rect(2, 3, 20, 18)', 'ui.cc'))
+
     def test_detects_canvas_and_swift_path_literals(self):
         for value in ('context.moveTo(.5, .5)', 'context.lineTo(+1, 2)',
                       'path.move(to: CGPoint(x: -0.5, y: 1))',
