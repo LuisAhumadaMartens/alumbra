@@ -22,6 +22,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
 #include "umbra/fetch/fetch_types.h"
+#include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 
@@ -297,6 +298,86 @@ TEST(SegmentFetcherTest, GapSegmentsAreSkippedWithoutRequests) {
   for (const std::string& request : fixture.Log()) {
     EXPECT_EQ(request.find("seg1.m4s"), std::string::npos);
   }
+}
+
+TEST(SegmentFetcherTest, HlsTrailingGapsReachEndWithoutRequests) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/first.ts\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/gap1.ts\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/gap2.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, index.SharedIndex()));
+  fixture.Settle();
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/first.ts"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo), ElementsAre(0));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, AllGapHlsPlaylistReachesEndWithoutRequests) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/gap.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  Fixture fixture;
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, index.SharedIndex()));
+  EXPECT_TRUE(fixture.Log().empty());
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = 0;
+  for (std::int64_t sequence = 0; sequence < 2; ++sequence) {
+    manifest::Segment segment;
+    segment.sequence_number = sequence;
+    segment.start = Seconds(sequence * 4);
+    segment.duration = penumbra::TimeDelta::FromSeconds(4);
+    segment.uri = absl::StrCat("https://cdn.test/seg", sequence, ".m4s");
+    segment.gap = sequence == 1;
+    parameters.segments.push_back(std::move(segment));
+  }
+  const auto initial = manifest::ExplicitSegmentIndex::Create(parameters);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, *initial),
+                 SwitchMode::kAfterInFlight, true);
+  fixture.Settle();
+  parameters.segments[1].gap = false;
+  const auto updated = manifest::ExplicitSegmentIndex::Create(parameters);
+  ASSERT_TRUE(updated.ok()) << updated.status();
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo,
+                                  MakeTrack("v1", StreamKind::kVideo, *updated),
+                                  true)
+                    .ok());
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.fetcher->OnBufferChanged();
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/seg0.m4s",
+                                         "media https://cdn.test/seg1.m4s"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
 }
 
 TEST(SegmentFetcherTest, SharedKeyUriIsFetchedOnceAcrossStreams) {
