@@ -248,7 +248,7 @@ absl::StatusOr<std::string> ResolveUrl(const std::string& base,
 }
 
 absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
-                     StreamKind kind, bool initialization,
+                     StreamKind kind, ItemKind item_kind,
                      std::optional<std::int64_t> bandwidth, bool dynamic) {
   source::CmcdData data;
   data.session_id = config.session_id;
@@ -257,7 +257,9 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                               : source::CmcdStreamingFormat::kHls;
   data.stream_type =
       dynamic ? source::CmcdStreamType::kLive : source::CmcdStreamType::kVod;
-  if (initialization) {
+  if (item_kind == ItemKind::kKey) {
+    data.object_type = source::CmcdObjectType::kKey;
+  } else if (item_kind == ItemKind::kInit) {
     data.object_type = source::CmcdObjectType::kInitialization;
   } else {
     if (kind == StreamKind::kAudio) {
@@ -293,11 +295,11 @@ absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
                           StreamKind kind, ItemKind item_kind,
                           std::optional<std::int64_t> bandwidth, bool dynamic) {
   if (!config.has_value() ||
-      (item_kind != ItemKind::kInit && item_kind != ItemKind::kMedia)) {
+      (item_kind != ItemKind::kKey && item_kind != ItemKind::kInit &&
+       item_kind != ItemKind::kMedia)) {
     return absl::OkStatus();
   }
-  return AddCmcd(request, *config, kind, item_kind == ItemKind::kInit,
-                 bandwidth, dynamic);
+  return AddCmcd(request, *config, kind, item_kind, bandwidth, dynamic);
 }
 
 absl::Status HttpStatusError(int status) {

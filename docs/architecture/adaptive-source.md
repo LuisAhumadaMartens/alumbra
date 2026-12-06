@@ -7,8 +7,9 @@ manifest URL, the port's HTTP transport and the task runner.
 
 The source selects the first video switching set in the first available
 period. For audio it applies the player's configured preferred-language list
-using RFC 4647 basic filtering and truncation, then prefers the manifest's
-default, autoselect or main role, and otherwise takes the first playable set.
+using RFC 4647 basic filtering and truncation. For a single HLS audio group,
+it then prefers the default over an autoselect rendition. Otherwise it takes
+the first default, autoselect or main role, or the first playable set.
 An enabled audio-description preference selects a description role in the
 selected language, including when the manifest default is used. It passes the
 selected tracks to `SegmentFetcher`, which resolves
@@ -86,6 +87,8 @@ Automatic period-boundary transitions, decoder reconfiguration across
 periods, and updating the player's published track list after a seek are not
 yet implemented. Streams absent when the source first opens cannot be added
 to the existing player merely by seeking to a later period.
+Untimed early-available DASH periods at the end of a dynamic MPD are omitted
+until their timing becomes known; their initialisation data is not prefetched.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.

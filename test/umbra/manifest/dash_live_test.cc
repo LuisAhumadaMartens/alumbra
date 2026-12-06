@@ -455,6 +455,73 @@ TEST(DashAvailabilityTest, FuturePeriodTemplatesRespectPublishHorizon) {
   }
 }
 
+TEST(DashAvailabilityTest, KnownPeriodDurationAndPublishHorizonAreIndependent) {
+  for (const std::string_view addressing :
+       {"duration='2'/>",
+        "><SegmentTimeline><S t='10' d='2' r='-1'/>"
+        "</SegmentTimeline></SegmentTemplate>"}) {
+    for (const auto& [publish, offset, expected] : std::vector<
+             std::tuple<std::string_view, std::string_view, std::size_t>>{
+             {"00:00:08", "0", 0},
+             {"00:00:11", "0", 0},
+             {"00:00:12", "0", 1},
+             {"00:00:14", "0", 2},
+             {"00:00:15.5", "0", 2},
+             {"00:00:16", "0", 3},
+             {"00:00:12", "20", 3}}) {
+      const std::string xml =
+          "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+          "publishTime='1970-01-01T" +
+          std::string(publish) +
+          "Z'><Period start='PT10S' duration='PT5.5S'>"
+          "<AdaptationSet id='v' mimeType='video/mp4'>"
+          "<Representation id='r' bandwidth='100'><SegmentTemplate "
+          "timescale='1' presentationTimeOffset='10' startNumber='7' "
+          "media='s-$Number$-$Time$.m4s' availabilityTimeOffset='" +
+          std::string(offset) + "' " + std::string(addressing) +
+          "</Representation></AdaptationSet></Period>"
+          "<Period start='PT15.5S' duration='PT2S'>"
+          "<AdaptationSet id='v2' mimeType='video/mp4'>"
+          "<Representation id='r2' bandwidth='100'>"
+          "<SegmentTemplate duration='2' media='next-$Number$.m4s'/>"
+          "</Representation></AdaptationSet></Period></MPD>";
+      SCOPED_TRACE(xml);
+      auto parsed = ParseDashMpd(xml);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      const auto* index = parsed->periods.front()
+                              ->switching_sets.front()
+                              ->tracks.front()
+                              ->segments.Index();
+      ASSERT_NE(index, nullptr);
+      EXPECT_EQ(index->size(), expected);
+      EXPECT_EQ(parsed->periods.front()->duration.InMicroseconds(), 5'500'000);
+      const auto* next_index = parsed->periods.back()
+                                   ->switching_sets.front()
+                                   ->tracks.front()
+                                   ->segments.Index();
+      ASSERT_NE(next_index, nullptr);
+      EXPECT_EQ(next_index->size(), 0);
+    }
+  }
+}
+
+TEST(DashAvailabilityTest, KnownPeriodWithoutPublishTimeRetainsFinalSegment) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z'>"
+      "<Period duration='PT5.5S'><AdaptationSet id='v' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'><SegmentTemplate "
+      "duration='2' media='s-$Number$.m4s'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* index = parsed->periods.front()
+                          ->switching_sets.front()
+                          ->tracks.front()
+                          ->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->size(), 3);
+}
+
 TEST(DashAvailabilityTest, InfiniteAvailabilityOffsetKeepsUnboundedFallback) {
   constexpr std::string_view xml =
       "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "

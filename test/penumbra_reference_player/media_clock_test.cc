@@ -42,6 +42,21 @@ TEST(MediaClockTest, SaturatesAtFiniteMaximumWhenPositionAndElapsedOverflow) {
   EXPECT_EQ(clock.Now(201), MediaTime::FromMicroseconds(kMax));
 }
 
+TEST(MediaClockTest, LargeAdvanceFromNegativePositionDoesNotSaturateEarly) {
+  constexpr int64_t kQuarterRange = int64_t{1} << 62;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(-kQuarterRange), 0);
+  clock.SetRate(2.0, 0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(kQuarterRange),
+            MediaTime::FromMicroseconds(kQuarterRange));
+  EXPECT_EQ(clock.Now(kQuarterRange + (int64_t{1} << 50)),
+            MediaTime::FromMicroseconds(kQuarterRange + (int64_t{1} << 51)));
+  EXPECT_EQ(
+      clock.Now(std::numeric_limits<int64_t>::max() - 1),
+      MediaTime::FromMicroseconds(std::numeric_limits<int64_t>::max() - 1));
+}
+
 TEST(MediaClockTest, OverflowingRateProductKeepsAnchorAndSaturates) {
   MediaClock clock;
   clock.Reset(MediaTime::FromSeconds(1), 0);

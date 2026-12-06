@@ -9,8 +9,8 @@ metadata by presentation time, so B-frame streams can produce incorrect captions
 CEA-608 uses a 32-column by 15-row screen. The decoder handles pop-on, roll-up, paint-on, erase, carriage
 return, PAC positioning, tab offsets, special characters and repeated controls. CEA-708 assembles bounded
 DTVCC packets, dispatches service blocks, tracks the eight windows and decodes basic characters and window
-anchors. Extended C2 commands are skipped with their parameters, bounded by the service block.
-Extended C3 commands and G2/G3 characters are not yet decoded; C3 parameters may be misinterpreted as commands.
+anchors. Unsupported extended C2 and C3 commands and their parameters are skipped within the service block.
+G2/G3 characters and the effects of C2/C3 commands are not yet decoded.
 
 The decoder returns snapshots rather than modifying a player track. The source router exposes each channel or
 service as a separate caption track and translates each snapshot into the text cue model. The current cue

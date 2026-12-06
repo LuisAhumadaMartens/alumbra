@@ -22,6 +22,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
 #include "umbra/base/url_redactor.h"
+#include "umbra/base/xml_character_reference.h"
 #include "umbra/player/text_track.h"
 
 namespace umbra::text {
@@ -286,6 +287,13 @@ class XmlReader {
         result.push_back('"');
       } else if (entity == "apos") {
         result.push_back('\'');
+      } else if (entity.starts_with('#')) {
+        const auto code_point = base::ParseXmlCharacterReference(
+            value.substr(index, end - index + 1));
+        if (!code_point.has_value()) {
+          return Invalid("invalid XML character reference");
+        }
+        base::AppendXmlCharacterUtf8(*code_point, result);
       } else {
         return Invalid("unsupported XML entity reference");
       }

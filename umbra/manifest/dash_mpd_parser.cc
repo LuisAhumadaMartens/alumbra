@@ -28,6 +28,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/base/xml_character_reference.h"
 #include "umbra/codec/codec_string.h"
 #include "umbra/codec/pssh.h"
 #include "umbra/manifest/ids.h"
@@ -55,63 +56,6 @@ std::string_view LocalName(std::string_view name) {
   return colon == std::string_view::npos ? name : name.substr(colon + 1);
 }
 
-absl::StatusOr<std::uint32_t> ParseXmlCharacterReference(
-    std::string_view reference) {
-  std::string_view digits = reference.substr(2, reference.size() - 3);
-  const bool hexadecimal = digits.starts_with('x');
-  if (hexadecimal) {
-    digits.remove_prefix(1);
-  }
-  if (digits.empty()) {
-    return InvalidManifest("invalid numeric XML entity reference");
-  }
-  const std::uint32_t base = hexadecimal ? 16 : 10;
-  std::uint32_t code_point = 0;
-  for (const char digit : digits) {
-    std::uint32_t value = 0;
-    if (digit >= '0' && digit <= '9') {
-      value = static_cast<std::uint32_t>(digit - '0');
-    } else if (hexadecimal && digit >= 'a' && digit <= 'f') {
-      value = static_cast<std::uint32_t>(digit - 'a') + 10;
-    } else if (hexadecimal && digit >= 'A' && digit <= 'F') {
-      value = static_cast<std::uint32_t>(digit - 'A') + 10;
-    } else {
-      return InvalidManifest("invalid numeric XML entity reference");
-    }
-    if (code_point > (0x10ffff - value) / base) {
-      return InvalidManifest("invalid numeric XML entity reference");
-    }
-    code_point = (code_point * base) + value;
-  }
-  const bool valid = code_point == 0x09 || code_point == 0x0a ||
-                     code_point == 0x0d ||
-                     (code_point >= 0x20 && code_point <= 0xd7ff) ||
-                     (code_point >= 0xe000 && code_point <= 0xfffd) ||
-                     (code_point >= 0x10000 && code_point <= 0x10ffff);
-  if (!valid) {
-    return InvalidManifest("invalid numeric XML entity reference");
-  }
-  return code_point;
-}
-
-void AppendUtf8(std::uint32_t code_point, std::string& output) {
-  if (code_point <= 0x7f) {
-    output.push_back(static_cast<char>(code_point));
-  } else if (code_point <= 0x7ff) {
-    output.push_back(static_cast<char>(0xc0 | (code_point >> 6)));
-    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
-  } else if (code_point <= 0xffff) {
-    output.push_back(static_cast<char>(0xe0 | (code_point >> 12)));
-    output.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3f)));
-    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
-  } else {
-    output.push_back(static_cast<char>(0xf0 | (code_point >> 18)));
-    output.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3f)));
-    output.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3f)));
-    output.push_back(static_cast<char>(0x80 | (code_point & 0x3f)));
-  }
-}
-
 absl::StatusOr<std::string> DecodeXmlText(std::string_view text) {
   constexpr std::array<std::pair<std::string_view, char>, 5> entities = {{
       {"&amp;", '&'},
@@ -133,11 +77,11 @@ absl::StatusOr<std::string> DecodeXmlText(std::string_view text) {
     }
     const std::string_view reference = text.substr(i, end - i + 1);
     if (reference.starts_with("&#")) {
-      auto code_point = ParseXmlCharacterReference(reference);
-      if (!code_point.ok()) {
-        return code_point.status();
+      const auto code_point = base::ParseXmlCharacterReference(reference);
+      if (!code_point.has_value()) {
+        return InvalidManifest("invalid numeric XML entity reference");
       }
-      AppendUtf8(*code_point, result);
+      base::AppendXmlCharacterUtf8(*code_point, result);
       i = end + 1;
       continue;
     }
@@ -1623,16 +1567,20 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       !status.ok()) {
     return status;
   }
-  std::optional<penumbra::TimeDelta> run_duration = period_duration;
+  std::optional<penumbra::TimeDelta> availability_duration = period_duration;
   const std::string* availability_offset =
       Attribute(*segment_template, "availabilityTimeOffset");
-  if (absl::Status status =
-          ApplyTemplateAvailabilityOffset(availability_offset, run_duration);
+  if (absl::Status status = ApplyTemplateAvailabilityOffset(
+          availability_offset, availability_duration);
       !status.ok()) {
     return status;
   }
   const std::string* mpd_type = Attribute(mpd, "type");
   const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
+  std::optional<penumbra::TimeDelta> run_duration =
+      is_dynamic && model_period.duration.is_finite()
+          ? std::optional<penumbra::TimeDelta>(model_period.duration)
+          : availability_duration;
   if (is_dynamic && availability_offset != nullptr &&
       *availability_offset == "INF" && !model_period.duration.is_finite() &&
       run_duration.has_value() && run_duration->is_finite() &&
@@ -1657,7 +1605,7 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   }
   if (absl::Status status =
           BoundDynamicTemplateRuns(is_dynamic, availability_offset, timescale,
-                                   offset, run_duration, parameters);
+                                   offset, availability_duration, parameters);
       !status.ok()) {
     return status;
   }
@@ -2452,8 +2400,7 @@ absl::StatusOr<Period> ParsePeriod(
     std::optional<penumbra::TimeDelta> period_duration,
     const std::vector<std::string>& root_bases, std::string_view manifest_url,
     const std::optional<absl::Time>& anchor,
-    const std::optional<absl::Time>& publish_time, bool is_last_period,
-    Presentation& presentation) {
+    const std::optional<absl::Time>& publish_time, Presentation& presentation) {
   Period period;
   const std::string* id = Attribute(period_node, "id");
   period.id =
@@ -2462,13 +2409,15 @@ absl::StatusOr<Period> ParsePeriod(
       penumbra::MediaTime::FromMicroseconds(period_start.InMicroseconds());
   const std::optional<penumbra::TimeDelta> model_duration = period_duration;
   std::optional<penumbra::TimeDelta> index_duration = model_duration;
-  if (!index_duration.has_value() && is_last_period &&
-      presentation.type == PresentationType::kDynamic && anchor.has_value() &&
+  if (presentation.type == PresentationType::kDynamic && anchor.has_value() &&
       publish_time.has_value()) {
     const std::int64_t elapsed = absl::ToInt64Microseconds(
         *publish_time - *anchor -
         absl::Microseconds(period_start.InMicroseconds()));
     index_duration = penumbra::TimeDelta::FromMicroseconds(elapsed);
+  } else if (presentation.type == PresentationType::kDynamic &&
+             model_duration.has_value()) {
+    index_duration.reset();
   }
   period.duration = model_duration.value_or(penumbra::TimeDelta::Unknown());
   auto bases = ResolveBaseUrls(period_node, root_bases, manifest_url);
@@ -2514,6 +2463,59 @@ absl::StatusOr<std::optional<penumbra::TimeDelta>> ReadPeriodEnd(
   return end;
 }
 
+absl::StatusOr<std::optional<penumbra::TimeDelta>> ResolvePeriodStart(
+    const std::vector<std::optional<penumbra::TimeDelta>>& explicit_starts,
+    std::size_t index, std::optional<penumbra::TimeDelta> next_start,
+    PresentationType type) {
+  if (explicit_starts[index].has_value()) {
+    return explicit_starts[index];
+  }
+  if (next_start.has_value()) {
+    return next_start;
+  }
+  if (type != PresentationType::kDynamic) {
+    return InvalidManifest("Period start cannot be determined");
+  }
+  for (std::size_t j = index + 1; j < explicit_starts.size(); ++j) {
+    if (explicit_starts[j].has_value()) {
+      return InvalidManifest("early available Period precedes a timed Period");
+    }
+  }
+  return std::nullopt;
+}
+
+absl::StatusOr<std::optional<penumbra::TimeDelta>> ResolvePeriodDuration(
+    const Node& period, penumbra::TimeDelta period_start,
+    const RootMetadata& metadata,
+    std::optional<penumbra::TimeDelta> next_explicit_start, bool is_last) {
+  const absl::Time base_anchor = metadata.anchor.value_or(absl::UnixEpoch());
+  const absl::Time period_anchor =
+      base_anchor + absl::Microseconds(period_start.InMicroseconds());
+  auto duration = DurationAttribute(period, "duration", period_anchor);
+  if (!duration.ok()) {
+    return duration.status();
+  }
+  if (duration->has_value()) {
+    return *duration;
+  }
+  if (next_explicit_start.has_value()) {
+    const penumbra::TimeDelta inferred = *next_explicit_start - period_start;
+    if (inferred <= penumbra::TimeDelta::Zero()) {
+      return InvalidManifest("Period starts must be increasing");
+    }
+    return std::optional(inferred);
+  }
+  if (is_last && metadata.duration.has_value()) {
+    const std::int64_t remaining =
+        metadata.duration->InMicroseconds() - period_start.InMicroseconds();
+    if (remaining < 0) {
+      return InvalidManifest("last Period starts beyond presentation duration");
+    }
+    return std::optional(penumbra::TimeDelta::FromMicroseconds(remaining));
+  }
+  return std::nullopt;
+}
+
 absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
                          Presentation& presentation) {
   const auto periods = Children(root, "Period");
@@ -2527,49 +2529,38 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
     explicit_starts.push_back(*start);
   }
 
-  auto next_start = penumbra::TimeDelta::Zero();
+  std::optional<penumbra::TimeDelta> next_start = penumbra::TimeDelta::Zero();
   for (std::size_t i = 0; i < periods.size(); ++i) {
-    const penumbra::TimeDelta period_start =
-        explicit_starts[i].value_or(next_start);
-    const absl::Time base_anchor = metadata.anchor.value_or(absl::UnixEpoch());
-    const absl::Time period_anchor =
-        base_anchor + absl::Microseconds(period_start.InMicroseconds());
-    auto duration = DurationAttribute(*periods[i], "duration", period_anchor);
+    auto start =
+        ResolvePeriodStart(explicit_starts, i, next_start, presentation.type);
+    if (!start.ok()) {
+      return start.status();
+    }
+    if (!start->has_value()) {
+      break;
+    }
+    const penumbra::TimeDelta period_start = start->value();
+    const std::optional<penumbra::TimeDelta> next_explicit_start =
+        i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
+    auto duration =
+        ResolvePeriodDuration(*periods[i], period_start, metadata,
+                              next_explicit_start, i + 1 == periods.size());
     if (!duration.ok()) {
       return duration.status();
     }
-    std::optional<penumbra::TimeDelta> period_duration = *duration;
-    const std::optional<penumbra::TimeDelta> next_explicit_start =
-        i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
-    if (!period_duration.has_value() && next_explicit_start.has_value()) {
-      const penumbra::TimeDelta inferred = *next_explicit_start - period_start;
-      if (inferred <= penumbra::TimeDelta::Zero()) {
-        return InvalidManifest("Period starts must be increasing");
-      }
-      period_duration = inferred;
-    }
-    if (!period_duration.has_value() && i + 1 == periods.size() &&
-        metadata.duration.has_value()) {
-      const std::int64_t remaining =
-          metadata.duration->InMicroseconds() - period_start.InMicroseconds();
-      if (remaining < 0) {
-        return InvalidManifest(
-            "last Period starts beyond presentation duration");
-      }
-      period_duration = penumbra::TimeDelta::FromMicroseconds(remaining);
-    }
+    const auto period_duration = *duration;
     const auto period_end = ReadPeriodEnd(period_start, period_duration);
     if (!period_end.ok()) {
       return period_end.status();
     }
-    auto period = ParsePeriod(
-        root, *periods[i], i, period_start, period_duration, metadata.base_urls,
-        metadata.manifest_url, metadata.anchor, metadata.publish_time,
-        i + 1 == periods.size(), presentation);
+    auto period =
+        ParsePeriod(root, *periods[i], i, period_start, period_duration,
+                    metadata.base_urls, metadata.manifest_url, metadata.anchor,
+                    metadata.publish_time, presentation);
     if (!period.ok()) {
       return period.status();
     }
-    next_start = period_end->value_or(next_start);
+    next_start = *period_end;
     presentation.periods.push_back(Freeze(std::move(*period)));
   }
   return absl::OkStatus();
