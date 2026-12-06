@@ -127,6 +127,13 @@ class DesktopHarness final : public conformance::PortHarness {
                                           .seekable = false};
   }
 
+  absl::StatusOr<std::string> LoadByteStreamErrorFixture() override {
+    conformance::HttpFixture response;
+    response.status = 404;
+    response.chunks = {"not found"};
+    return ServeHttp(response);
+  }
+
  private:
   std::vector<std::unique_ptr<HttpTestServer>> servers_;
   std::unique_ptr<Port> port_;
@@ -143,7 +150,8 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kComponents,
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
-                        conformance::Capability::kByteStreamFixture},
+                        conformance::Capability::kByteStreamFixture,
+                        conformance::Capability::kByteStreamErrorFixture},
        .capability_query_budget = absl::Milliseconds(1)}};
   return cases;
 }

@@ -119,6 +119,13 @@ class FakeHarness final : public PortHarness {
     return port_.ByteStreams().Pump(max_events);
   }
 
+  absl::StatusOr<std::string> LoadByteStreamErrorFixture() override {
+    ByteStreamScript script;
+    script.failure = absl::NotFoundError("fixture not found");
+    port_.ByteStreams().SetScript(std::move(script));
+    return std::string("fake://conformance/missing");
+  }
+
  private:
   static absl::Status NotFake() {
     return absl::InternalError("object was not created by the fake port");
@@ -141,7 +148,8 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
                        Capability::kVsyncDrive, Capability::kAudioRenderDrive,
                        Capability::kHttpFixture, Capability::kTransportStep,
                        Capability::kByteStreamFixture,
-                       Capability::kByteStreamStep},
+                       Capability::kByteStreamStep,
+                       Capability::kByteStreamErrorFixture},
       .capability_query_budget = absl::Milliseconds(1)};
 }
 
