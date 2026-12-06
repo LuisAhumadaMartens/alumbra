@@ -296,6 +296,73 @@ TEST(DashMpdParserTest, RejectsInvalidInitializationTemplates) {
   }
 }
 
+TEST(DashMpdParserTest, RetainsInheritedInitializationRangesForIndexes) {
+  for (const std::string_view kind : {"SegmentTemplate", "SegmentList"}) {
+    for (const bool with_source : {false, true}) {
+      SCOPED_TRACE(kind);
+      SCOPED_TRACE(with_source);
+      const std::string segment =
+          kind == "SegmentTemplate"
+              ? "<SegmentTemplate media='media-$Number$.m4s' duration='1'>"
+              : "<SegmentList duration='1'><SegmentURL media='media.m4s'/>";
+      const std::string xml =
+          "<MPD type='static' mediaPresentationDuration='PT1S'>"
+          "<BaseURL>https://cdn.example/path/video.mp4</BaseURL><Period>"
+          "<AdaptationSet id='a' mimeType='video/mp4'>" +
+          segment +
+          (with_source ? "<Initialization sourceURL='init.mp4' range='5-9'/>"
+                       : "<Initialization range='5-9'/>") +
+          "</" + std::string(kind) +
+          "><Representation id='r' bandwidth='100'/></AdaptationSet>"
+          "</Period></MPD>";
+      const auto parsed = ParseDashMpd(xml);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      const SegmentIndex* index =
+          parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+      ASSERT_NE(index, nullptr);
+      ASSERT_EQ(index->InitSections().size(), 1U);
+      const auto& init = index->InitSections()[0];
+      EXPECT_EQ(init.uri, with_source ? "https://cdn.example/path/init.mp4"
+                                      : "https://cdn.example/path/video.mp4");
+      ASSERT_TRUE(init.byte_range.has_value());
+      EXPECT_EQ(init.byte_range->offset, 5);
+      EXPECT_EQ(init.byte_range->length, 5);
+      ASSERT_EQ(index->size(), 1U);
+      ASSERT_TRUE(index->At(0).init_index.has_value());
+      EXPECT_EQ(*index->At(0).init_index, 0U);
+    }
+  }
+}
+
+TEST(DashMpdParserTest, RejectsInvalidInitializationRangesWithoutSourceUrl) {
+  for (const std::string_view kind :
+       {"SegmentTemplate", "SegmentList", "SegmentBase"}) {
+    SCOPED_TRACE(kind);
+    std::string attributes;
+    if (kind == "SegmentTemplate") {
+      attributes = " media='media-$Number$.m4s' duration='1'";
+    } else if (kind == "SegmentList") {
+      attributes = " duration='1'";
+    }
+    std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'><Period>"
+        "<AdaptationSet id='a' mimeType='video/mp4'><Representation id='r' "
+        "bandwidth='100'><";
+    xml += kind;
+    xml += attributes;
+    xml += "><Initialization range='9-5'/>";
+    if (kind == "SegmentList") {
+      xml += "<SegmentURL media='media.m4s'/>";
+    }
+    xml += "</";
+    xml += kind;
+    xml += "></Representation></AdaptationSet></Period></MPD>";
+    const auto parsed = ParseDashMpd(xml);
+    ASSERT_FALSE(parsed.ok());
+    EXPECT_EQ(parsed.status().code(), absl::StatusCode::kInvalidArgument);
+  }
+}
+
 std::string TimeText(penumbra::TimeDelta duration) {
   return duration.is_finite() ? std::to_string(duration.InMicroseconds())
                               : "unknown";
@@ -666,6 +733,22 @@ TEST(DashMpdParserTest, InfersPeriodDurationsFromTheNextExplicitStart) {
   EXPECT_EQ(parsed->periods[1]->duration.InMicroseconds(), 6'000'000);
   EXPECT_EQ(parsed->periods[2]->start.InMicroseconds(), 10'000'000);
   EXPECT_EQ(parsed->periods[2]->duration.InMicroseconds(), 2'000'000);
+}
+
+TEST(DashMpdParserTest, RejectsNonIncreasingPeriodStartsWithExplicitDurations) {
+  for (const std::string_view type : {"static", "dynamic"}) {
+    for (const std::string_view second_start : {"PT0S", "PT1S"}) {
+      SCOPED_TRACE(type);
+      SCOPED_TRACE(second_start);
+      const std::string xml = "<MPD type='" + std::string(type) +
+                              "'><Period start='PT1S' duration='PT1S'/>"
+                              "<Period start='" +
+                              std::string(second_start) +
+                              "' duration='PT1S'/></MPD>";
+      EXPECT_EQ(ParseDashMpd(xml).status().code(),
+                absl::StatusCode::kInvalidArgument);
+    }
+  }
 }
 
 TEST(DashMpdParserTest, LeavesFinalPeriodWithImplicitStartOpenEnded) {

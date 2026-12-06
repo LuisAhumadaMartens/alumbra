@@ -95,14 +95,22 @@ set_tests_properties(lux_cli_headless_hls_gap PROPERTIES
   LABELS "cli_integration")
 
 foreach(_format IN ITEMS hls dash)
-  add_test(NAME lux_cli_headless_plain_${_format}
+  add_test(NAME lux_cli_headless_${_format}_plain
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
       "$<TARGET_FILE:lux-cli>"
-      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "plain-${_format}")
-  set_tests_properties(lux_cli_headless_plain_${_format} PROPERTIES
+      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "${_format}-plain")
+  set_tests_properties(lux_cli_headless_${_format}_plain PROPERTIES
     LABELS "cli_integration")
 endforeach()
+
+add_test(NAME lux_cli_headless_plain_dash_segment_base
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "plain-dash")
+set_tests_properties(lux_cli_headless_plain_dash_segment_base PROPERTIES
+  LABELS "cli_integration")
 
 add_test(NAME lux_cli_headless_https
   COMMAND "${Python3_EXECUTABLE}"
