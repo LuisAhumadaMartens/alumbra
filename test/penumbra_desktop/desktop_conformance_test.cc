@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -8,12 +9,14 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
@@ -144,6 +147,69 @@ class DesktopHarness final : public conformance::PortHarness {
                                           .seekable = true};
   }
 
+  absl::StatusOr<conformance::ByteStreamFixture>
+  LoadByteStreamHttpRangeFixture() override {
+    auto clip = LoadFallbackClip();
+    if (!clip.ok()) {
+      return clip.status();
+    }
+    const auto content_ptr = std::make_shared<const std::string>(
+        clip->bytes.begin(), clip->bytes.end());
+    auto server = HttpTestServer::Start(
+        false, [content_ptr](ServerConnection& connection,
+                             const ServerRequest& request) {
+          const std::string& content = *content_ptr;
+          std::vector<ServerHeader> headers = {
+              {.name = "Accept-Ranges", .value = "bytes"},
+              {.name = "Content-Type", .value = "application/octet-stream"}};
+          const auto range_header = request.headers.find("range");
+          if (range_header == request.headers.end() ||
+              !std::string_view(range_header->second).starts_with("bytes=")) {
+            headers.push_back({.name = "Content-Length",
+                               .value = absl::StrCat(content.size())});
+            test::SendHead(connection, 200, headers);
+            connection.Write(content);
+            return;
+          }
+          const std::string_view range(range_header->second);
+          const std::string_view spec = range.substr(6);
+          const size_t dash = spec.find('-');
+          uint64_t first = 0;
+          uint64_t last =
+              content.empty() ? 0 : static_cast<uint64_t>(content.size() - 1);
+          if (dash == std::string_view::npos ||
+              !absl::SimpleAtoi(spec.substr(0, dash), &first) ||
+              (dash + 1 < spec.size() &&
+               !absl::SimpleAtoi(spec.substr(dash + 1), &last)) ||
+              content.empty() || first >= content.size() || last < first) {
+            test::SendResponse(
+                connection, 416,
+                {{.name = "Content-Range",
+                  .value = absl::StrCat("bytes */", content.size())}},
+                "");
+            return;
+          }
+          last = std::min<uint64_t>(last, content.size() - 1);
+          headers.push_back({.name = "Content-Range",
+                             .value = absl::StrCat("bytes ", first, "-", last,
+                                                   "/", content.size())});
+          headers.push_back({.name = "Content-Length",
+                             .value = absl::StrCat(last - first + 1)});
+          test::SendHead(connection, 206, headers);
+          connection.Write(std::string_view(content).substr(
+              static_cast<size_t>(first),
+              static_cast<size_t>(last - first + 1)));
+        });
+    if (!server.ok()) {
+      return server.status();
+    }
+    std::string url = absl::StrCat((*server)->BaseUrl(), "/range");
+    servers_.push_back(std::move(*server));
+    return conformance::ByteStreamFixture{.url = std::move(url),
+                                          .bytes = std::move(clip->bytes),
+                                          .seekable = true};
+  }
+
   absl::StatusOr<std::string> LoadByteStreamErrorFixture() override {
     conformance::HttpFixture response;
     response.status = 404;
@@ -169,6 +235,7 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,
                         conformance::Capability::kByteStreamRangeFixture,
+                        conformance::Capability::kByteStreamHttpRangeFixture,
                         conformance::Capability::kByteStreamErrorFixture},
        .capability_query_budget = absl::Milliseconds(1)}};
   return cases;
@@ -365,10 +432,11 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   bool released = false;
   const std::string first_chunk(4096, 'a');
   const std::string second_chunk(4096, 'b');
+  const std::vector<ServerHeader> head_headers = {
+      {.name = "Content-Length", .value = "8192"}};
   auto server = HttpTestServer::Start(
       false, [&](ServerConnection& connection, const ServerRequest&) {
-        if (!SendHead(connection, 200,
-                      {{.name = "Content-Length", .value = "8192"}}) ||
+        if (!SendHead(connection, 200, head_headers) ||
             !connection.Write(first_chunk)) {
           return;
         }
