@@ -122,6 +122,8 @@ class DependencyInventoryTest(unittest.TestCase):
         ports = dependency_inventory.installed_inventory(installed)
         self.assertEqual({p["triplet"] for p in ports}, {"x64-linux", "arm64-ios-lux"})
         self.assertTrue(all(p["license"] == "MIT" for p in ports))
+        self.assertEqual(next(p for p in ports if p["name"] == "example")["features"],
+                         ["core", "feature"])
         path.unlink()
         with self.assertRaises((ValueError, dependency_inventory.third_party.InventoryError)):
             dependency_inventory.installed_inventory(installed)

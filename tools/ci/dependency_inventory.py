@@ -95,7 +95,7 @@ def workflow_inventory(root):
 
 def installed_inventory(root):
     packages = {}
-    features = set()
+    features = {}
     status_path = root / "vcpkg" / "status"
     for stanza in status_path.read_text(encoding="utf-8").split("\n\n"):
         fields = third_party.fields_from_stanza(stanza)
@@ -110,7 +110,10 @@ def installed_inventory(root):
             raise ValueError("invalid installed vcpkg package")
         key = (triplet, name)
         if fields.get("Feature"):
-            features.add(key)
+            feature = fields["Feature"]
+            if not TRIPLET.fullmatch(feature) or feature in features.setdefault(key, set()):
+                raise ValueError(f"invalid or duplicate feature for {name}:{triplet}")
+            features[key].add(feature)
             continue
         if not version:
             raise ValueError(f"installed port lacks a version: {name}:{triplet}")
@@ -139,8 +142,10 @@ def installed_inventory(root):
         (path.parent.parent.parent.name, path.parent.name)
         for path in root.glob("*/share/*/vcpkg.spdx.json")
     }
-    if spdx_packages != set(packages) or not features.issubset(packages):
+    if spdx_packages != set(packages) or not features.keys() <= packages.keys():
         raise ValueError("installed vcpkg status and SPDX documents disagree")
+    for key, package in packages.items():
+        package["features"] = sorted({"core"} | features.get(key, set()))
     return list(packages.values())
 
 
