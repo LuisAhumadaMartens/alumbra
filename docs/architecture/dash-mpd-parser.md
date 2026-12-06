@@ -12,8 +12,11 @@ durations, AdaptationSet ids and media types, Representation ids, bandwidth,
 and RFC 6381 codec lists. BaseURL alternatives are resolved through each
 hierarchy level in declaration order and retained on the track. SegmentTemplate
 and SegmentList become resolved indexes; SegmentBase and SIDX locations remain
-deferred. SegmentTimeline runs remain compact, including bounded negative
-repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
+deferred. Relative base paths retain unresolved parent segments. The adaptive
+playback path does not yet resolve nonempty relative base URLs against the
+manifest URL. Base URL inheritance preserves authorities in absolute and
+network-path references. SegmentTimeline runs remain compact, including
+bounded negative repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 An open negative repeat uses that horizon when the final period has no known
