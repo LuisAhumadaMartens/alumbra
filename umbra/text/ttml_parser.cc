@@ -460,6 +460,57 @@ struct Timing {
   double tick_rate = 1.0;
 };
 
+absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
+  Timing timing;
+  double frame_rate = 30.0;
+  const std::string frame_rate_value = Attribute(root, "frameRate");
+  if (!frame_rate_value.empty()) {
+    const auto parsed = Number(frame_rate_value);
+    if (!parsed.has_value() || *parsed <= 0.0) {
+      return Invalid("invalid TTML frame rate");
+    }
+    frame_rate = *parsed;
+  }
+  const std::string multiplier = Attribute(root, "frameRateMultiplier");
+  if (!multiplier.empty()) {
+    const auto parsed = ParseFrameRateMultiplier(multiplier);
+    if (!parsed.has_value()) {
+      return Invalid("invalid TTML frame rate multiplier");
+    }
+    frame_rate *=
+        static_cast<double>((*parsed)[0]) / static_cast<double>((*parsed)[1]);
+    if (!std::isfinite(frame_rate) || frame_rate <= 0.0) {
+      return Invalid("invalid TTML frame rate multiplier");
+    }
+  }
+  timing.frame_rate = frame_rate;
+  const std::string tick_rate_value = Attribute(root, "tickRate");
+  if (!tick_rate_value.empty()) {
+    const auto parsed = Number(tick_rate_value);
+    if (!parsed.has_value() || *parsed <= 0.0) {
+      return Invalid("invalid TTML tick rate");
+    }
+    timing.tick_rate = *parsed;
+  } else {
+    timing.tick_rate = frame_rate_value.empty() ? 1.0 : frame_rate;
+    const std::string sub_frame_rate = Attribute(root, "subFrameRate");
+    if (!frame_rate_value.empty() && !sub_frame_rate.empty()) {
+      std::uint64_t parsed_rate = 0;
+      const char* const first = std::to_address(sub_frame_rate.begin());
+      const char* const last = std::to_address(sub_frame_rate.end());
+      const auto parsed = std::from_chars(first, last, parsed_rate);
+      if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
+        return Invalid("invalid TTML sub-frame rate");
+      }
+      timing.tick_rate *= static_cast<double>(parsed_rate);
+      if (!std::isfinite(timing.tick_rate)) {
+        return Invalid("invalid TTML tick rate");
+      }
+    }
+  }
+  return timing;
+}
+
 bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   *result = parent;
   const std::string begin = Attribute(node, "begin");
@@ -628,54 +679,9 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
   if (LocalName(root->name) != "tt") {
     return Invalid("root element is not TTML");
   }
-  Timing timing;
-  double frame_rate = 30.0;
-  const std::string frame_rate_value = Attribute(*root, "frameRate");
-  if (!frame_rate_value.empty()) {
-    const auto parsed = Number(frame_rate_value);
-    if (!parsed.has_value() || *parsed <= 0.0) {
-      return Invalid("invalid TTML frame rate");
-    }
-    frame_rate = *parsed;
-  }
-  const std::string multiplier = Attribute(*root, "frameRateMultiplier");
-  if (!multiplier.empty()) {
-    const auto parsed = ParseFrameRateMultiplier(multiplier);
-    if (!parsed.has_value()) {
-      return Invalid("invalid TTML frame rate multiplier");
-    }
-    frame_rate *=
-        static_cast<double>((*parsed)[0]) / static_cast<double>((*parsed)[1]);
-    if (!std::isfinite(frame_rate) || frame_rate <= 0.0) {
-      return Invalid("invalid TTML frame rate multiplier");
-    }
-  }
-  timing.frame_rate = frame_rate;
-  const std::string tick_rate_value = Attribute(*root, "tickRate");
-  if (!tick_rate_value.empty()) {
-    const auto parsed = Number(tick_rate_value);
-    if (!parsed.has_value() || *parsed <= 0.0) {
-      return Invalid("invalid TTML tick rate");
-    }
-    timing.tick_rate = *parsed;
-  } else {
-    timing.tick_rate = frame_rate_value.empty() ? 1.0 : frame_rate;
-    const std::string sub_frame_rate = Attribute(*root, "subFrameRate");
-    if (!frame_rate_value.empty() && !sub_frame_rate.empty()) {
-      std::uint64_t parsed_rate = 0;
-      const auto parsed = std::from_chars(
-          sub_frame_rate.data(), sub_frame_rate.data() + sub_frame_rate.size(),
-          parsed_rate);
-      if (parsed.ec != std::errc() ||
-          parsed.ptr != sub_frame_rate.data() + sub_frame_rate.size() ||
-          parsed_rate == 0) {
-        return Invalid("invalid TTML sub-frame rate");
-      }
-      timing.tick_rate *= static_cast<double>(parsed_rate);
-      if (!std::isfinite(timing.tick_rate)) {
-        return Invalid("invalid TTML tick rate");
-      }
-    }
+  const auto timing = ParseTimingParameters(*root);
+  if (!timing.ok()) {
+    return timing.status();
   }
   const std::string time_base = Attribute(*root, "timeBase");
   if (!time_base.empty() && time_base != "media" && time_base != "clock") {
@@ -683,7 +689,8 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
   }
   TtmlDocument result;
   std::size_t next_id = 0;
-  absl::Status status = Walk(*root, timing, &result, options, &next_id, {}, {});
+  absl::Status status =
+      Walk(*root, *timing, &result, options, &next_id, {}, {});
   if (!status.ok()) {
     return status;
   }
