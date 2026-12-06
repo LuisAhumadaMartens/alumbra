@@ -1462,6 +1462,51 @@ TEST(DashMpdParserTest, SegmentListReferencesItsInitialisation) {
   }
 }
 
+TEST(DashMpdParserTest, SegmentListUsesBaseUrlForRangeOnlySegments) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT3S'>"
+      "<BaseURL>https://cdn.example/video.mp4?token=1</BaseURL>"
+      "<Period><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<SegmentList duration='1'><Initialization range='0-9'/>"
+      "<SegmentURL mediaRange='10-19'/><SegmentURL media='' "
+      "mediaRange='20-29'/><SegmentURL media='other.mp4' "
+      "mediaRange='30-39'/></SegmentList>"
+      "<Representation id='r' bandwidth='100'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index = parsed->periods.at(0)
+                                  ->switching_sets.at(0)
+                                  ->tracks.at(0)
+                                  ->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 3U);
+  ASSERT_EQ(index->InitSections().size(), 1U);
+  EXPECT_EQ(index->InitSections().front().uri,
+            "https://cdn.example/video.mp4?token=1");
+  for (std::size_t i = 0; i < index->size(); ++i) {
+    const auto segment = index->At(i);
+    EXPECT_EQ(segment.uri, i == 2 ? "https://cdn.example/other.mp4"
+                                  : "https://cdn.example/video.mp4?token=1");
+    ASSERT_TRUE(segment.byte_range.has_value());
+    EXPECT_EQ(segment.byte_range->offset, 10 * (i + 1));
+    EXPECT_EQ(segment.byte_range->length, 10);
+    ASSERT_TRUE(segment.init_index.has_value());
+    EXPECT_EQ(*segment.init_index, 0U);
+  }
+}
+
+TEST(DashMpdParserTest, RejectsInvalidRangeOnlySegmentListRange) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT1S'>"
+      "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+      "<Period><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentList duration='1'><SegmentURL mediaRange='10-9'/>"
+      "</SegmentList></Representation></AdaptationSet></Period></MPD>";
+  EXPECT_FALSE(ParseDashMpd(xml).ok());
+}
+
 TEST(DashMpdParserTest, MatchesLiveEventsAndProtectionExpectedModelGolden) {
   ExpectGolden("live-events");
 }

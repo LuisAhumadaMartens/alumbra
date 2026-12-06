@@ -1898,8 +1898,8 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
   }
   const std::string* media = Attribute(segment_url, "media");
   const std::string* range = Attribute(segment_url, "mediaRange");
-  if (media == nullptr || position->second <= 0 || base_urls.empty()) {
-    return InvalidManifest("SegmentList URL or duration is missing");
+  if (position->second <= 0 || base_urls.empty()) {
+    return InvalidManifest("SegmentList base URL or duration is missing");
   }
   std::int64_t relative_tick = 0;
   if (__builtin_sub_overflow(position->first, offset, &relative_tick)) {
@@ -1921,7 +1921,7 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
   if (__builtin_add_overflow(sequence, std::int64_t{1}, &next_sequence)) {
     return InvalidManifest("SegmentList sequence number overflows");
   }
-  auto uri = ResolveUri(base_urls.front(), *media);
+  auto uri = ResolveUri(base_urls.front(), media == nullptr ? "" : *media);
   if (!uri.ok()) {
     return uri.status();
   }
