@@ -1518,9 +1518,9 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       !status.ok()) {
     return status;
   }
-  if (absl::Status status = BoundDynamicTemplateRuns(
-          is_dynamic, availability_offset, timescale, offset, run_duration,
-          parameters);
+  if (absl::Status status =
+          BoundDynamicTemplateRuns(is_dynamic, availability_offset, timescale,
+                                   offset, run_duration, parameters);
       !status.ok()) {
     return status;
   }
