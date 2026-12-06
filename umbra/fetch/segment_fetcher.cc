@@ -919,12 +919,14 @@ bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
     if (segment.End() <= stream.frontier) {
       break;
     }
+    if (segment.start >= window.prefetch_until &&
+        (!segment.gap || stream.selection.dynamic)) {
+      break;
+    }
     if (segment.gap) {
       stream.frontier = segment.End();
+      changed = true;
       continue;
-    }
-    if (segment.start >= window.prefetch_until) {
-      break;
     }
     const uint64_t estimate = EstimateBytes(*stream.selection.track, segment);
     if (totals.bytes > 0 && totals.bytes + estimate > window.byte_budget) {
