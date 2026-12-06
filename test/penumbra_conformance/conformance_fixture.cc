@@ -70,6 +70,12 @@ std::string CapabilityName(Capability capability) {
       return "byte-stream-range-fixture";
     case Capability::kByteStreamHttpRangeFixture:
       return "byte-stream-http-range-fixture";
+    case Capability::kElementaryStreamFixture:
+      return "elementary-stream-fixture";
+    case Capability::kElementaryStreamStep:
+      return "elementary-stream-step";
+    case Capability::kElementaryStreamErrorFixture:
+      return "elementary-stream-error-fixture";
   }
   return "unknown";
 }
@@ -145,6 +151,20 @@ absl::StatusOr<std::string> PortHarness::LoadByteStreamErrorFixture() {
 }
 
 size_t PortHarness::StepByteStream([[maybe_unused]] size_t max_events) {
+  return 0;
+}
+
+absl::StatusOr<ElementaryStreamFixture>
+PortHarness::LoadElementaryStreamFixture() {
+  return absl::UnimplementedError("port has no elementary stream fixture");
+}
+
+absl::StatusOr<std::string> PortHarness::LoadElementaryStreamErrorFixture() {
+  return absl::UnimplementedError(
+      "port has no elementary stream error fixture");
+}
+
+size_t PortHarness::StepElementaryStream([[maybe_unused]] size_t max_events) {
   return 0;
 }
 
