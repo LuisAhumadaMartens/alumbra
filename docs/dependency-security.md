@@ -17,8 +17,11 @@ The lockfile scan covers the design npm lockfile, the site pnpm lockfile, and
 the CI Python requirements. A separate coverage job inventories action pins,
 selected tool versions, and the Swift manifest, and attempts an OSV scan of
 action commits and three tools. It reports incomplete coverage as a failure:
-the resolved vcpkg graph, action advisory matching, tool provenance, and
-lockfile licences still need work. Review these separately. The lockfile
+action advisory matching, tool provenance, and lockfile licences still need
+work. The native job installs the macOS arm64 desktop and test dependencies,
+checks source archives against the vcpkg SPDX checksums, and scans verified
+upstream commits. It fails on unresolved provenance as well as findings.
+Other triplets still need coverage. Review the gaps separately. The lockfile
 inventory is not a complete project SBOM.
 
 To inspect an existing native build, run
@@ -50,3 +53,5 @@ ecosystem, package name, exact version, advisory ID, reason, and expiry date.
 The reason must describe the evidence for the decision. Expired, duplicate, or
 malformed entries fail the scan. Use the ID reported by the scanner and review
 exceptions in the same way as other security-sensitive changes.
+The native commit scan does not accept Git exemptions because the same source
+commit can be used by different ports and triplets with different features.
