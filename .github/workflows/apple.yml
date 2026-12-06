@@ -8,15 +8,16 @@ on:
       - CMakePresets.json
       - antumbra/generated/apple/LuxIcons.xcassets/**
       - antumbra/generated/apple/icon_tokens.json
-      - cmake/triplets/arm64-*-lux.cmake
+      - antumbra/generated/*.swift
+      - cmake/**
       - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py
       - tools/apple/**
-      - umbra/c_api/**
-      - umbra/player/include/umbra/player/events.h
-      - umbra/player/include/umbra/player/player.h
+      - penumbra/apple/**
+      - penumbra/interface/**
+      - umbra/**
       - vcpkg.json
   push:
     branches: [main]
@@ -26,15 +27,16 @@ on:
       - CMakePresets.json
       - antumbra/generated/apple/LuxIcons.xcassets/**
       - antumbra/generated/apple/icon_tokens.json
-      - cmake/triplets/arm64-*-lux.cmake
+      - antumbra/generated/*.swift
+      - cmake/**
       - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py
       - tools/apple/**
-      - umbra/c_api/**
-      - umbra/player/include/umbra/player/events.h
-      - umbra/player/include/umbra/player/player.h
+      - penumbra/apple/**
+      - penumbra/interface/**
+      - umbra/**
       - vcpkg.json
   schedule:
     - cron: "17 9 * * *"

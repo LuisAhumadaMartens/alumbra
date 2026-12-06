@@ -583,9 +583,9 @@ class AppleWorkflowTest(unittest.TestCase):
 
     def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
         paths = self.workflow["on"]["pull_request"]["paths"]
-        for path in ("CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
-                     "umbra/player/include/umbra/player/player.h",
-                     "umbra/player/include/umbra/player/events.h"):
+        for path in ("CMakeLists.txt", "CMakePresets.json", "cmake/**", "vcpkg.json",
+                     "umbra/**", "penumbra/interface/**", "penumbra/apple/**",
+                     "antumbra/generated/*.swift", "tools/apple/**"):
             self.assertIn(path, paths)
 
     def test_main_pushes_can_save_cache_without_pull_request_writes(self):
