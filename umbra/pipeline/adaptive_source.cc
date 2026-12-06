@@ -471,13 +471,14 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
     }
   }
 
-  [[nodiscard]] static std::vector<fetch::RedundantSource> DashSources(
+  [[nodiscard]] std::vector<fetch::RedundantSource> DashSources(
       const std::shared_ptr<const manifest::Track>& track,
-      const manifest::DashTrackExtension& dash) {
+      const manifest::DashTrackExtension& dash) const {
     std::vector<fetch::RedundantSource> sources;
     sources.reserve(dash.base_urls.size());
     for (const std::string& url : dash.base_urls) {
-      sources.push_back({.pathway_id = url, .track = track, .base_url = url});
+      const std::string& base = url.empty() ? base_url_ : url;
+      sources.push_back({.pathway_id = base, .track = track, .base_url = base});
     }
     return sources;
   }
@@ -1307,7 +1308,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         config_.presentation->type == manifest::PresentationType::kDynamic;
     if (const auto* dash =
             std::get_if<manifest::DashTrackExtension>(&track->extension);
-        dash != nullptr && !dash->base_urls.empty()) {
+        dash != nullptr && !dash->base_urls.empty() &&
+        !dash->base_urls.front().empty()) {
       selection.base_url = dash->base_urls.front();
     }
     return recovery_ == nullptr
