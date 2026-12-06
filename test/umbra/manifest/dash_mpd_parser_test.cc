@@ -53,6 +53,75 @@ TEST(DashMpdParserTest, ParsesFfmpegStaticManifest) {
   EXPECT_EQ(audio->InitSections()[0].uri, "init-stream1.m4s");
 }
 
+TEST(DashMpdParserTest, RetainsUnresolvedParentsInRelativeBaseUrls) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>../../assets/</BaseURL><Period id='p'>"
+      "<BaseURL>video/../high/</BaseURL>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1' "
+      "initialization='init.mp4'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& track = result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  const auto* extension = std::get_if<DashTrackExtension>(&track->extension);
+  ASSERT_NE(extension, nullptr);
+  ASSERT_EQ(extension->base_urls.size(), 1U);
+  EXPECT_EQ(extension->base_urls[0], "../../assets/high/");
+  const SegmentIndex* index = track->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->InitSections().size(), 1U);
+  EXPECT_EQ(index->InitSections()[0].uri, "../../assets/high/init.mp4");
+  EXPECT_EQ(index->At(0).uri, "../../assets/high/1.m4s");
+}
+
+TEST(DashMpdParserTest, RelativeBaseCanCollapseToCurrentDirectory) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>directory/</BaseURL><Period id='p'><BaseURL>../</BaseURL>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1' "
+      "initialization='init.mp4'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& track = result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+  const SegmentIndex* index = track->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->InitSections().size(), 1U);
+  EXPECT_EQ(index->InitSections()[0].uri, "init.mp4");
+  EXPECT_EQ(index->At(0).uri, "1.m4s");
+}
+
+TEST(DashMpdParserTest, PreservesAuthorityInNestedBaseUrls) {
+  for (const auto& [root, expected] :
+       {std::pair{"https://cdn.example", "https://cdn.example/video/1.m4s"},
+        std::pair{"//cdn.example/root/", "//cdn.example/root/video/1.m4s"},
+        std::pair{"//cdn.example", "//cdn.example/video/1.m4s"}}) {
+    SCOPED_TRACE(root);
+    const std::string xml =
+        std::string(
+            "<MPD type='static' mediaPresentationDuration='PT2S'>"
+            "<BaseURL>") +
+        root +
+        "</BaseURL><Period id='p'><BaseURL>video/</BaseURL>"
+        "<AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'>"
+        "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+        "</Representation></AdaptationSet></Period></MPD>";
+    const auto result = ParseDashMpd(xml);
+    ASSERT_TRUE(result.ok()) << result.status();
+    const auto& track =
+        result->periods.at(0)->switching_sets.at(0)->tracks.at(0);
+    const SegmentIndex* index = track->segments.Index();
+    ASSERT_NE(index, nullptr);
+    EXPECT_EQ(index->At(0).uri, expected);
+  }
+}
+
 TEST(DashMpdParserTest, ExpandsInheritedInitializationPerRepresentation) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT2S'>"

@@ -355,8 +355,10 @@ std::string NormalizeUriPath(std::string_view prefix, std::size_t path_start,
     const std::size_t end = slash == std::string::npos ? prefix.size() : slash;
     const std::string part(prefix.substr(cursor, end - cursor));
     if (part == "..") {
-      if (!parts.empty()) {
+      if (!parts.empty() && parts.back() != "..") {
         parts.pop_back();
+      } else if (!leading_slash) {
+        parts.push_back(part);
       }
     } else if (!part.empty() && part != ".") {
       parts.push_back(part);
@@ -376,16 +378,20 @@ std::string NormalizeUriPath(std::string_view prefix, std::size_t path_start,
     }
     normalized.append(parts[i]);
   }
-  if (trailing_slash && normalized.back() != '/') {
-    normalized.push_back('/');
+  if (trailing_slash) {
+    if (normalized.empty()) {
+      normalized = "./";
+    } else if (normalized.back() != '/') {
+      normalized.push_back('/');
+    }
   }
   return normalized;
 }
 
 void AddReferenceToPrefix(std::string& prefix, std::string_view reference,
-                          std::size_t scheme, std::size_t authority_start) {
+                          bool has_authority, std::size_t authority_start) {
   if (reference.front() == '/') {
-    if (scheme == std::string::npos) {
+    if (!has_authority) {
       prefix.clear();
       return;
     }
@@ -395,6 +401,10 @@ void AddReferenceToPrefix(std::string& prefix, std::string_view reference,
     return;
   }
   if (prefix.back() == '/') {
+    return;
+  }
+  if (has_authority && prefix.find('/', authority_start) == std::string::npos) {
+    prefix.push_back('/');
     return;
   }
   const std::size_t slash = prefix.find_last_of('/');
@@ -411,17 +421,19 @@ std::string ResolveUri(std::string_view base, std::string_view reference) {
   }
   std::string prefix(base);
   const std::size_t scheme = prefix.find("://");
+  const bool has_authority =
+      scheme != std::string::npos || prefix.starts_with("//");
   const std::size_t authority_start =
-      scheme == std::string::npos ? 0 : scheme + 3;
-  AddReferenceToPrefix(prefix, reference, scheme, authority_start);
+      scheme != std::string::npos ? scheme + 3 : (has_authority ? 2 : 0);
+  AddReferenceToPrefix(prefix, reference, has_authority, authority_start);
   prefix.append(reference);
   const std::size_t path_start =
-      scheme == std::string::npos ? 0 : prefix.find('/', authority_start);
+      has_authority ? prefix.find('/', authority_start) : 0;
   if (path_start == std::string::npos) {
     return prefix;
   }
   return NormalizeUriPath(prefix, path_start,
-                          scheme != std::string::npos || prefix.front() == '/',
+                          has_authority || prefix.front() == '/',
                           prefix.back() == '/');
 }
 
