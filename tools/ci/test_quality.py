@@ -102,6 +102,16 @@ class FeaturePolicyTest(unittest.TestCase):
                      "// #if __cplusplus > 202002L"]:
             self.assertFalse(check_cpp_policy.source_violations(code), code)
 
+    def test_pending_to_underlying_is_rejected_even_in_hidden_branches(self):
+        for code in ["std::to_underlying(value);",
+                     "#if 0\nstd :: to_underlying(value);\n#endif"]:
+            self.assertIn("std::to_underlying",
+                          check_cpp_policy.source_violations(code))
+        for code in ['const char* s = "std::to_underlying";',
+                     "// std::to_underlying(value);",
+                     "std::to_underlying_extra(value);"]:
+            self.assertNotIn("std::to_underlying",
+                             check_cpp_policy.source_violations(code))
 
     def test_jobs_follow_the_build_parallel_level(self):
         with mock.patch.dict("os.environ", {"CMAKE_BUILD_PARALLEL_LEVEL": "3"}):
