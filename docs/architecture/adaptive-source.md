@@ -7,8 +7,9 @@ manifest URL, the port's HTTP transport and the task runner.
 
 The source selects the first video switching set in the first available
 period. For audio it applies the player's configured preferred-language list
-using RFC 4647 basic filtering and truncation, then prefers the manifest's
-default, autoselect or main role, and otherwise takes the first playable set.
+using RFC 4647 basic filtering and truncation. For a single HLS audio group,
+it then prefers the default over an autoselect rendition. Otherwise it takes
+the first default, autoselect or main role, or the first playable set.
 An enabled audio-description preference selects a description role in the
 selected language, including when the manifest default is used. It passes the
 selected tracks to `SegmentFetcher`, which resolves
