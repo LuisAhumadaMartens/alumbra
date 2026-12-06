@@ -34,9 +34,11 @@ the first affected sample.
 HLS audio recovery retains the selected track identity, including for
 content-steering clones when a pathway ID and resolved index are available.
 Manual audio selection rejects switching sets outside the selected HLS video
-track's nonempty allowed-audio list. This does not distinguish renditions from
-different groups within the same switching set, nor reconcile audio when the
-video selection changes. Empty lists are not restricted by this check.
+track's nonempty allowed-audio list. Manual video selection likewise rejects
+tracks whose nonempty allowed-audio list excludes the current audio switching
+set. These checks do not distinguish renditions from different groups within
+the same switching set, nor reconcile audio when video changes automatically.
+Empty lists are not restricted by these checks.
 Audio recovery uses the first track with the selected ID and does not add other
 same-ID period tracks as alternatives; lookup itself is not period-scoped. It
 does not switch to a corresponding rendition in another audio group because
