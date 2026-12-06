@@ -549,6 +549,96 @@ TEST(TtmlParserTest, InheritsLanguageAndRegionFromAncestors) {
   EXPECT_EQ(parsed->text_cues[2].region, "body");
 }
 
+TEST(TtmlParserTest, ResolvesRegionLayoutAndContentOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
+      "<style xml:id='chain' style='base later'/>"
+      "<style xml:id='later' tts:origin='30% 40%'/>"
+      "<style xml:id='base' tts:origin='10% 20%' "
+      "tts:writingMode='tbrl'/>"
+      "<style xml:id='horizontal' tts:writingMode='lrtb'/>"
+      "<style xml:id='place' tts:origin='60% 70%'/>"
+      "</styling><layout>"
+      "<region xml:id='a' style='chain' tts:origin=' 15%&#xA;25% '/>"
+      "<region xml:id='b' style='base'/>"
+      "<region xml:id='c' style='chain'/>"
+      "</layout></head><body region='a'><div>"
+      "<p dur='1s'>region</p>"
+      "<p dur='1s' style='horizontal place'>content</p>"
+      "<p dur='1s' region='b' writingMode='tblr'>other</p>"
+      "<p dur='1s' region='missing'>unknown</p>"
+      "<p dur='1s' region='c'>chained</p>"
+      "<p dur='1s' style='place' origin='5% 6%' "
+      "writingMode='lrtb'>inline</p>"
+      "</div><div style='horizontal'><p dur='1s'>inherited</p></div>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 7U);
+  const auto& vertical = parsed->text_cues[0];
+  EXPECT_EQ(vertical.region, "a");
+  EXPECT_TRUE(vertical.vertical);
+  EXPECT_DOUBLE_EQ(vertical.position, 25);
+  EXPECT_DOUBLE_EQ(vertical.line, 15);
+  EXPECT_FALSE(vertical.snap_to_lines);
+  EXPECT_EQ(vertical.position_alignment, "line-left");
+  EXPECT_EQ(vertical.line_alignment, "start");
+  EXPECT_FALSE(parsed->text_cues[1].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[1].position, 60);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[1].line, 70);
+  EXPECT_TRUE(parsed->text_cues[2].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[2].position, 20);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[2].line, 10);
+  EXPECT_EQ(parsed->text_cues[3].region, "missing");
+  EXPECT_DOUBLE_EQ(parsed->text_cues[3].position, 50);
+  EXPECT_TRUE(parsed->text_cues[3].snap_to_lines);
+  EXPECT_TRUE(parsed->text_cues[4].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[4].position, 40);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[4].line, 30);
+  EXPECT_FALSE(parsed->text_cues[5].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[5].position, 5);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[5].line, 6);
+  EXPECT_FALSE(parsed->text_cues[6].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[6].position, 15);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[6].line, 25);
+}
+
+TEST(TtmlParserTest, ValidatesSupportedRegionOriginsAndWritingModes) {
+  for (const std::string_view origin :
+       {"", "10px 20px", "10% 20px", "10% 20% 30%", "nan% 20%", "1e2% 20%",
+        "10%20%", "10.% 20%"}) {
+    const auto parsed = ParseTtml(
+        "<tt><head><layout><region xml:id='r' origin='" + std::string(origin) +
+        "' writingMode='tbrl-invalid'/></layout></head>"
+        "<body region='r'><p dur='1s'>x</p></body></tt>");
+    ASSERT_TRUE(parsed.ok()) << origin << ": " << parsed.status();
+    ASSERT_EQ(parsed->text_cues.size(), 1U);
+    EXPECT_DOUBLE_EQ(parsed->text_cues[0].position, 50) << origin;
+    EXPECT_TRUE(parsed->text_cues[0].snap_to_lines) << origin;
+    EXPECT_FALSE(parsed->text_cues[0].vertical);
+  }
+  const auto parsed = ParseTtml(
+      "<tt><head><layout><region xml:id='r' origin='-.5% +120.5%' "
+      "writingMode='tb-lr'/></layout></head><body region='r'>"
+      "<p dur='1s'>x</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_TRUE(parsed->text_cues[0].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[0].position, 100);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[0].line, 0);
+}
+
+TEST(TtmlParserTest, RejectsInvalidRegionStyleReferencesAndDuplicateIds) {
+  for (const std::string_view input :
+       {"<tt><head><layout><region xml:id='r' style='missing'/></layout>"
+        "</head><body><p dur='1s'>x</p></body></tt>",
+        "<tt><head><layout><region xml:id='r'/><region xml:id='r'/>"
+        "</layout></head><body><p dur='1s'>x</p></body></tt>"}) {
+    const auto parsed = ParseTtml(input);
+    ASSERT_FALSE(parsed.ok());
+    EXPECT_EQ(parsed.status().code(), absl::StatusCode::kDataLoss);
+  }
+}
+
 TEST(TtmlParserTest, AppliesFrameRateMultiplierToClockTime) {
   constexpr std::string_view input =
       "<tt ttp:frameRate='30' ttp:frameRateMultiplier=' \t1000 \r\n1001\t '>"
