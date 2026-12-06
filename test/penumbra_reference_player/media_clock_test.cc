@@ -57,6 +57,36 @@ TEST(MediaClockTest, LargeAdvanceFromNegativePositionDoesNotSaturateEarly) {
       MediaTime::FromMicroseconds(std::numeric_limits<int64_t>::max() - 1));
 }
 
+TEST(MediaClockTest, ElapsedTimeAcrossSignedRangePreservesHalfRate) {
+  constexpr int64_t kStart = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kHalfRange = int64_t{1} << 62;
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), kStart);
+  clock.SetRate(0.5, kStart);
+  clock.SetPaused(false, kStart);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(kHalfRange));
+  EXPECT_EQ(
+      clock.Now(std::numeric_limits<int64_t>::max()),
+      MediaTime::FromMicroseconds(std::numeric_limits<int64_t>::max() - 1));
+}
+
+TEST(MediaClockTest, ReanchoringAudioAcrossSignedRangePreservesElapsedTime) {
+  constexpr int64_t kStart = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kHalfRange = int64_t{1} << 62;
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), kStart);
+  clock.SetRate(0.5, kStart);
+  clock.SetPaused(false, kStart);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = kStart},
+                    0);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(kHalfRange));
+  clock.SetRate(1.0, 0);
+  EXPECT_EQ(clock.Now(1024), MediaTime::FromMicroseconds(kHalfRange + 1024));
+}
+
 TEST(MediaClockTest, OverflowingRateProductKeepsAnchorAndSaturates) {
   MediaClock clock;
   clock.Reset(MediaTime::FromSeconds(1), 0);
@@ -66,6 +96,72 @@ TEST(MediaClockTest, OverflowingRateProductKeepsAnchorAndSaturates) {
   EXPECT_EQ(clock.Now(0), MediaTime::FromSeconds(1));
   EXPECT_EQ(clock.Now(1), MediaTime::FromMicroseconds(
                               std::numeric_limits<int64_t>::max() - 1));
+}
+
+TEST(MediaClockTest, ExtremeForwardAudioDifferenceResynchronises) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kMin), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(kMax),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    0);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(kMax));
+}
+
+TEST(MediaClockTest, ExtremeBackwardAudioDifferenceHoldsTheClock) {
+  constexpr int64_t kPosition = int64_t{1} << 62;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kPosition), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(kMin),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    0);
+  EXPECT_EQ(clock.Now(1000), MediaTime::FromMicroseconds(kPosition));
+}
+
+TEST(MediaClockTest, ExtremeInterpolatedAudioDifferenceDoesNotWrapCorrection) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kMax - 1000), 0);
+  clock.SetRate(1.0, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(kMin),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(1000), MediaTime::FromMicroseconds(kMax - 2));
+}
+
+TEST(MediaClockTest, ExtremeRateKeepsAudioCorrectionFinite) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    0);
+  clock.SetRate(std::numeric_limits<double>::max(), 0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(0), MediaTime::Zero());
+  EXPECT_EQ(clock.Now(1), MediaTime::FromMicroseconds(kMax));
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(kMax),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 1},
+                    1);
+  EXPECT_EQ(clock.Now(1), MediaTime::FromMicroseconds(kMax));
 }
 
 TEST(MediaClockTest, AppliesLatencyAndAudioOffsetToTheAudiblePosition) {

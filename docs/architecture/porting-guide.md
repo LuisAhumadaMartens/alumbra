@@ -50,6 +50,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadFallbackClip` | Return the bytes and name hint of a small clip that the port's fallback demuxer plays, with at least one audio or video stream and a few samples in each. | `kFallbackDemuxer` |
    | `LoadByteStreamFixture` | Make a nonempty, sized byte stream available through a registered provider and return its URL, exact contents and seekability. | `kByteStreamFixture` |
    | `LoadByteStreamRangeFixture` | Make a seekable, sized byte stream of at least four bytes available through a registered provider and return its URL, exact contents, and seekability. | `kByteStreamRangeFixture` |
+   | `LoadByteStreamHttpRangeFixture` | Make the same range fixture available through an HTTP provider. | `kByteStreamHttpRangeFixture` |
    | `LoadByteStreamErrorFixture` | Provide a URL through a registered byte stream provider that reports `kNotFound` asynchronously. | `kByteStreamErrorFixture` |
    | `StepByteStream` | Deliver at most the given number of pending byte stream callbacks. Only for a provider that delivers nothing on its own. | `kByteStreamStep` |
 
@@ -188,12 +189,13 @@ Each of these is tracked on #71:
   query: the desktop port reports the rate through its own presenter interface, which the kit cannot reach. A
   conformance case needs a contract addition first.
 - **Further stream provider data paths.** The kit exercises successful and missing-resource byte streams and ranges
-  on seekable fixtures, but does not cover cancellation, pause, other errors, or elementary streams. The desktop range
-  fixture exercises the `file` provider; HTTP range behaviour is not covered by the kit. The desktop `file` and HTTP
-  providers are also covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
+  on seekable fixtures, including desktop `file` and HTTP providers, but does not cover cancellation, pause, other
+  errors, or elementary streams. The desktop `file` and HTTP providers are also covered by
+  `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
 - **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
   fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
 - **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
-  is verified with the stepped fake transport. A desktop-specific loopback test holds a callback in flight and
-  checks that `Stop` cannot succeed until it finishes. It does not independently prove that later callbacks
-  cannot begin, or exercise cancellation or pause on desktop.
+  is verified with the stepped fake transport. Desktop-specific loopback tests hold a callback in flight and
+  check that `Stop` cannot succeed until it finishes and that cancellation suppresses later events while another
+  request completes. They do not prove the absence of later callbacks after `Stop` independently of transport
+  destruction, or exercise a real pause barrier.
