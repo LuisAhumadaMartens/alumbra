@@ -1,21 +1,33 @@
 #include "lux/cli/args.h"
 
+#ifdef __APPLE__
+#include <_locale_posix2008.h>
+#include <_types/_locale_t.h>
+#include <xlocale/_stdlib.h>
+#else
+#include <clocale>
+#endif
+
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
-#include "absl/strings/charconv.h"
 #include "settings_index.h"
 
 namespace lux::cli {
@@ -92,16 +104,53 @@ bool IsInteger(std::string_view value) {
   return !value.empty() && result.ec == std::errc{} && result.ptr == end;
 }
 
-bool IsNumber(std::string_view value) {
-  if (value.empty()) {
-    return false;
+std::optional<double> ParseNumber(std::string_view value) {
+  std::size_t position = 0;
+  if (value.starts_with('-')) {
+    ++position;
   }
-  double parsed = 0.0;
-  const char* const begin = value.data();
-  const char* const end =
-      std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
-  const absl::from_chars_result result = absl::from_chars(begin, end, parsed);
-  return result.ec == std::errc{} && result.ptr == end && std::isfinite(parsed);
+  const auto digits = [&] {
+    const std::size_t start = position;
+    while (position < value.size() && value[position] >= '0' &&
+           value[position] <= '9') {
+      ++position;
+    }
+    return position != start;
+  };
+  bool has_digits = digits();
+  if (position < value.size() && value[position] == '.') {
+    ++position;
+    has_digits = digits() || has_digits;
+  }
+  if (!has_digits) {
+    return std::nullopt;
+  }
+  if (position < value.size() &&
+      (value[position] == 'e' || value[position] == 'E')) {
+    ++position;
+    if (position < value.size() &&
+        (value[position] == '+' || value[position] == '-')) {
+      ++position;
+    }
+    if (!digits()) {
+      return std::nullopt;
+    }
+  }
+  if (position != value.size()) {
+    return std::nullopt;
+  }
+  const std::unique_ptr<std::remove_pointer_t<locale_t>, decltype(&freelocale)>
+      locale(newlocale(LC_NUMERIC_MASK, "C", nullptr), &freelocale);
+  if (!locale) {
+    throw std::runtime_error("could not create numeric locale");
+  }
+  const std::string text(value);
+  errno = 0;
+  const double parsed = strtod_l(text.c_str(), nullptr, locale.get());
+  if (!std::isfinite(parsed) || (errno == ERANGE && parsed == 0.0)) {
+    return std::nullopt;
+  }
+  return parsed;
 }
 
 bool IsValid(std::string_view type, std::string_view value) {
@@ -110,9 +159,6 @@ bool IsValid(std::string_view type, std::string_view value) {
   }
   if (type == "integer" || type == "duration" || type == "byte_size") {
     return IsInteger(value);
-  }
-  if (type == "double") {
-    return IsNumber(value);
   }
   return true;
 }
@@ -134,12 +180,11 @@ std::optional<SettingValue> ParseSettingValue(std::string_view type,
     return SettingValue(parsed);
   }
   if (type == "double") {
-    double parsed = 0.0;
-    const char* const begin = value.data();
-    const char* const end =
-        std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
-    static_cast<void>(absl::from_chars(begin, end, parsed));
-    return SettingValue(parsed);
+    const auto parsed = ParseNumber(value);
+    if (!parsed.has_value()) {
+      return std::nullopt;
+    }
+    return SettingValue(*parsed);
   }
   if (type == "string_list") {
     std::vector<std::string> parsed;
@@ -242,15 +287,8 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
       options->assignments.push_back(std::move(value));
       break;
     case OptionKind::kStart: {
-      double seconds = 0.0;
-      const std::string_view value_view(value);
-      const char* const begin = value_view.data();
-      const char* const end =
-          std::next(begin, static_cast<std::ptrdiff_t>(value_view.size()));
-      const absl::from_chars_result parsed =
-          absl::from_chars(begin, end, seconds);
-      if (parsed.ec != std::errc{} || parsed.ptr != end ||
-          !std::isfinite(seconds) || seconds < 0.0) {
+      const auto seconds = ParseNumber(value);
+      if (!seconds.has_value() || *seconds < 0.0) {
         *error = "--start requires a non-negative time in seconds";
         return false;
       }
