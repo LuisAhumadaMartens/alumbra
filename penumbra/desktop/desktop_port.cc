@@ -571,7 +571,10 @@ class DesktopPort final : public Port,
       return false;
     }
     binding_ = std::make_shared<WindowBinding>(
-        WindowBinding{window, std::move(lifetime), std::move(on_presenter)});
+        WindowBinding{.window = window,
+                      .lifetime = std::move(lifetime),
+                      .on_presenter = std::move(on_presenter),
+                      .presenter = nullptr});
     return true;
   }
 

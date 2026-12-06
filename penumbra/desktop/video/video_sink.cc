@@ -1,5 +1,7 @@
 #include "penumbra/desktop/video/video_sink.h"
 
+#include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -19,7 +21,13 @@ DesktopVideoSink::DesktopVideoSink(std::shared_ptr<Presenter> presenter,
                                    std::function<void()> on_release)
     : presenter_(std::move(presenter)), on_release_(std::move(on_release)) {}
 
-DesktopVideoSink::~DesktopVideoSink() { static_cast<void>(Stop()); }
+DesktopVideoSink::~DesktopVideoSink() {
+  try {
+    static_cast<void>(Stop());
+  } catch (...) {
+    std::terminate();
+  }
+}
 
 absl::Status DesktopVideoSink::Start(std::shared_ptr<VideoFrameSource> frames) {
   if (presenter_ == nullptr) {

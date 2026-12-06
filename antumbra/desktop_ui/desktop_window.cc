@@ -54,9 +54,12 @@ class DesktopWindow::Impl {
        std::unique_ptr<penumbra::desktop::SdlVideoSession> session,
        std::unique_ptr<penumbra::desktop::SdlWindow> window)
       : player_(player),
-        window_(std::make_shared<WindowLifetime>(
-            WindowLifetime{std::move(session), std::move(window)})),
+        window_(std::make_shared<WindowLifetime>(WindowLifetime{
+            .session = std::move(session), .window = std::move(window)})),
         machine_(umbra::base::GetDefaultTickClock(), {}) {}
+
+  Impl(const Impl&) = delete;
+  Impl& operator=(const Impl&) = delete;
 
   ~Impl() {
     if (control_ != nullptr) {

@@ -28,7 +28,8 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     auto port = penumbra::desktop::CreatePort();
     ASSERT_TRUE(port.ok()) << port.status();
     umbra::player::PlayerOptions options;
-    options.post_task = [](std::function<void()>, std::chrono::microseconds) {};
+    options.post_task = [](const std::function<void()>&,
+                           std::chrono::microseconds) {};
     player_ = umbra::player::internal::PlayerAccess::CreateWithPort(
         std::move(options), std::move(*port));
     ASSERT_NE(player_, nullptr);
@@ -111,8 +112,8 @@ TEST_F(DesktopWindowLifetimeTest, SinkReleaseNotifiesAndDetachRetainsWindow) {
       **session, "Test", {.width = 320, .height = 180});
   ASSERT_TRUE(window.ok()) << window.status();
   auto lifetime = std::make_shared<Lifetime>(
-      Lifetime{std::move(*session), std::move(*window)});
-  std::weak_ptr<Lifetime> weak = lifetime;
+      Lifetime{.session = std::move(*session), .window = std::move(*window)});
+  const std::weak_ptr<Lifetime> weak = lifetime;
   auto* control = penumbra::desktop::GetDesktopWindowControl(*port_);
   ASSERT_NE(control, nullptr);
   int attachments = 0;

@@ -25,6 +25,8 @@ class DesktopVideoSink final : public VideoSink {
  public:
   explicit DesktopVideoSink(std::shared_ptr<Presenter> presenter,
                             std::function<void()> on_release = {});
+  DesktopVideoSink(const DesktopVideoSink&) = delete;
+  DesktopVideoSink& operator=(const DesktopVideoSink&) = delete;
   ~DesktopVideoSink() override;
 
   absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override;
