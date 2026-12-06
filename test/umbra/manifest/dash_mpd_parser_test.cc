@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/media_time.h"
@@ -695,6 +696,19 @@ TEST(DashMpdParserTest, ResolvesCalendarDurationAgainstTheAvailabilityAnchor) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   EXPECT_EQ(parsed->duration.InMicroseconds(), 2'505'600'000'000LL);
   EXPECT_EQ(parsed->periods[0]->duration.InMicroseconds(), 2'505'600'000'000LL);
+}
+
+TEST(DashMpdParserTest, RejectsCalendarDurationsThatOverflowTheMonthCount) {
+  for (const std::string_view duration :
+       {"P9223372036854775807M", "P768614336404564650Y",
+        "P9223372036854775807Y1M"}) {
+    const std::string xml = absl::StrCat(
+        "<MPD type='static' mediaPresentationDuration='", duration,
+        "'><Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentBase/>"
+        "</Representation></AdaptationSet></Period></MPD>");
+    EXPECT_FALSE(ParseDashMpd(xml).ok()) << duration;
+  }
 }
 
 TEST(DashMpdParserTest, UsesTheRemainingPresentationDurationForTheLastPeriod) {

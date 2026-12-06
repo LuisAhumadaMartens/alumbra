@@ -139,8 +139,10 @@ including HLS playlist refreshes, are not connected. For DASH refreshes, query
 mode removes the injected value from the final URL before resolving segments or scheduling
 another refresh, including after redirects; other
 server parameters are preserved. Buffer and startup state, integrator-supplied
-content IDs and CMSD response hints are not yet connected. Redirected CMCD
-values that cannot be identified as the injected value, or multiple identical
+content IDs and CMSD response hints are not yet connected. When supplied, buffer
+length is serialised only for audio, video or muxed audio/video objects, as
+recommended by CMCD v1. Redirected CMCD values that cannot be identified as
+the injected value, or multiple identical
 values, fail the refresh rather than being silently removed. CMCD errors are
 reported and stop the refresher; ordinary refresh failures retain their retry
 behaviour. The web player uses query mode as its port default, while an explicit
@@ -191,7 +193,9 @@ there is no range); a non-exact range must contain complete top-level boxes and 
 must contain only that box. Media byte offsets are relative to the actual end of the `sidx`. Period start and
 SegmentBase presentation-time offset are retained by the MPD parser and applied using their respective timescales.
 Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond segments are rejected. Initialisation
-metadata is preserved when specified; absent initialisation metadata is not inferred. When unencrypted
+metadata is preserved when specified. When it is absent and the index response begins at offset zero with adjacent,
+complete `ftyp` and `moov` boxes before the `sidx`, the resolver infers their combined byte range as initialisation.
+The fetcher reuses those bytes from the index response. Other layouts are not inferred. When unencrypted
 initialisation and index ranges overlap or are adjacent in the same resource, the fetcher requests their union and
 passes only the index bytes to the resolver. Other cases use separate requests. A SegmentBase without an index range
 fetches the complete resource.

@@ -707,6 +707,7 @@ struct RunStyle {
   std::optional<bool> bold;
   std::optional<bool> italic;
   std::optional<bool> underline;
+  std::optional<bool> right_to_left;
 };
 
 void MergeStyle(const RunStyle& source, RunStyle* target) {
@@ -719,9 +720,16 @@ void MergeStyle(const RunStyle& source, RunStyle* target) {
   if (source.underline.has_value()) {
     target->underline = source.underline;
   }
+  if (source.right_to_left.has_value()) {
+    target->right_to_left = source.right_to_left;
+  }
 }
 
 void ApplyInlineStyle(const Node& node, RunStyle* style) {
+  const std::string direction = Attribute(node, "direction");
+  if (!direction.empty()) {
+    style->right_to_left = direction == "rtl";
+  }
   const std::string weight = Attribute(node, "fontWeight");
   if (weight == "bold" || weight == "normal") {
     style->bold = weight == "bold";
@@ -785,7 +793,8 @@ class StyleResolver {
     return ResolveDefinitions();
   }
 
-  absl::Status Apply(const Node& node, player::StyledTextRun* style) const {
+  absl::Status Apply(const Node& node, player::StyledTextRun* style,
+                     bool* right_to_left = nullptr) const {
     const std::string_view name = LocalName(node.name);
     style->bold = style->bold || name == "b";
     style->italic = style->italic || name == "i";
@@ -807,6 +816,9 @@ class StyleResolver {
     }
     if (resolved.underline.has_value()) {
       style->underline = *resolved.underline;
+    }
+    if (right_to_left != nullptr && resolved.right_to_left.has_value()) {
+      *right_to_left = *resolved.right_to_left;
     }
     return absl::OkStatus();
   }
@@ -984,7 +996,7 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
                            const StyleResolver& styles, std::size_t* next_id,
                            const std::string& region,
                            const std::string& language, bool preserve,
-                           player::StyledTextRun style) {
+                           player::StyledTextRun style, bool right_to_left) {
   if (!timing.end.has_value()) {
     return Invalid("TTML paragraph has no resolved end time");
   }
@@ -1002,7 +1014,7 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
     return Invalid("invalid TTML timing expression");
   }
   cue.region = region;
-  cue.right_to_left = Attribute(node, "direction") == "rtl";
+  cue.right_to_left = right_to_left;
   const std::string writing_mode = Attribute(node, "writingMode");
   cue.vertical =
       writing_mode.starts_with("tbr") || writing_mode.starts_with("tbl");
@@ -1032,7 +1044,7 @@ absl::Status Walk(const Node& node, const Timing& parent,
                   TtmlDocument* document, const TtmlParserOptions& options,
                   const StyleResolver& styles, std::size_t* next_id,
                   std::string region, std::string language, bool preserve,
-                  player::StyledTextRun style) {
+                  player::StyledTextRun style, bool right_to_left) {
   Timing timing;
   if (!ResolveTiming(node, parent, &timing)) {
     return Invalid("invalid TTML timing expression");
@@ -1048,17 +1060,19 @@ absl::Status Walk(const Node& node, const Timing& parent,
     language = language_attr->second;
   }
   preserve = PreserveSpace(node, preserve);
-  absl::Status style_status = styles.Apply(node, &style);
+  absl::Status style_status = styles.Apply(node, &style, &right_to_left);
   if (!style_status.ok()) {
     return style_status;
   }
   if (LocalName(node.name) == "p") {
     return EmitParagraph(node, timing, document, options, styles, next_id,
-                         region, language, preserve, std::move(style));
+                         region, language, preserve, std::move(style),
+                         right_to_left);
   }
   for (const Node& child : node.children) {
-    absl::Status status = Walk(child, timing, document, options, styles,
-                               next_id, region, language, preserve, style);
+    absl::Status status =
+        Walk(child, timing, document, options, styles, next_id, region,
+             language, preserve, style, right_to_left);
     if (!status.ok()) {
       return status;
     }
@@ -1102,7 +1116,7 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
   }
   std::size_t next_id = 0;
   status = Walk(*root, *timing, &result, options, styles, &next_id, {}, {},
-                false, {});
+                false, {}, false);
   if (!status.ok()) {
     return status;
   }

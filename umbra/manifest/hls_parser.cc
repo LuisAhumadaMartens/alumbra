@@ -1474,14 +1474,15 @@ class HlsParser {
     segment.key_index = active_key_index_;
     segment.hls_parts = std::move(pending_parts_);
     pending_parts_.clear();
-    const std::int64_t duration_us = segment.duration.InMicroseconds();
+    const std::int64_t segment_start_us = segment.start.InMicroseconds();
     segments_.push_back(std::move(segment));
     cursor_seconds_ += *pending_duration_;
     pending_duration_.reset();
     pending_range_.reset();
     pending_gap_ = false;
     if (pending_program_date_time_) {
-      *pending_program_date_time_ += absl::Microseconds(duration_us);
+      *pending_program_date_time_ += absl::Microseconds(
+          MicrosecondsFromSeconds(cursor_seconds_) - segment_start_us);
     }
     return absl::OkStatus();
   }
