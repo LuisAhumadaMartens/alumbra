@@ -1,3 +1,5 @@
+#include "umbra/c_api/c_api.h"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +19,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
@@ -27,6 +30,7 @@
 
 extern "C" int RunCConsumerBegin(void);
 extern "C" int RunCConsumerFinish(void);
+extern "C" int RunCLegacyConfig(void);
 
 namespace {
 
@@ -103,6 +107,65 @@ std::shared_ptr<penumbra::CapabilityProvider> BorrowCapabilities(
     penumbra::test::FakePort& port) {
   return {std::shared_ptr<void>(),
           static_cast<penumbra::CapabilityProvider*>(&port)};
+}
+
+TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
+  std::shared_ptr<penumbra::test::FakePort> port;
+  std::vector<bool> headless_values;
+  struct ResetCreator {
+    ResetCreator() = default;
+    ResetCreator(const ResetCreator&) = delete;
+    ResetCreator& operator=(const ResetCreator&) = delete;
+    ResetCreator(ResetCreator&&) = delete;
+    ResetCreator& operator=(ResetCreator&&) = delete;
+    ~ResetCreator() { umbra::c_api::testing::SetPlayerCreator({}); }
+  };
+  const ResetCreator reset_creator;
+  umbra::c_api::testing::SetPlayerCreator(
+      [&port, &headless_values](umbra::player::PlayerOptions options) {
+        headless_values.push_back(options.headless);
+        auto control = std::make_shared<OptionsRunner>(options);
+        port = std::make_shared<penumbra::test::FakePort>(control);
+        umbra::player::internal::PlayerDependencies dependencies;
+        dependencies.factory = BorrowFactory(*port);
+        dependencies.capabilities = BorrowCapabilities(*port);
+        return umbra::player::internal::PlayerAccess::Create(
+            std::move(options), control, std::move(dependencies));
+      });
+
+  EXPECT_EQ(RunCLegacyConfig(), 0);
+  ASSERT_EQ(headless_values.size(), 1U);
+  EXPECT_FALSE(headless_values.back());
+
+  lux_player_config config{};
+  config.headless = 2;
+  for (std::size_t size = offsetof(lux_player_config, headless);
+       size < offsetof(lux_player_config, headless) + sizeof(config.headless);
+       ++size) {
+    config.struct_size = static_cast<uint32_t>(size);
+    lux_handle player = 0;
+    ASSERT_EQ(lux_player_create(&config, &player), LUX_STATUS_OK);
+    ASSERT_NE(player, 0U);
+    EXPECT_FALSE(headless_values.back());
+    EXPECT_EQ(lux_player_destroy(player), LUX_STATUS_OK);
+  }
+
+  config.struct_size = static_cast<uint32_t>(
+      offsetof(lux_player_config, headless) + sizeof(config.headless));
+  lux_handle player = 123;
+  const auto count = headless_values.size();
+  EXPECT_EQ(lux_player_create(&config, &player), LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(player, 0U);
+  EXPECT_EQ(headless_values.size(), count);
+
+  for (const uint32_t value : {0U, 1U}) {
+    config.headless = value;
+    player = 0;
+    ASSERT_EQ(lux_player_create(&config, &player), LUX_STATUS_OK);
+    ASSERT_NE(player, 0U);
+    EXPECT_EQ(headless_values.back(), value == 1U);
+    EXPECT_EQ(lux_player_destroy(player), LUX_STATUS_OK);
+  }
 }
 
 TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
