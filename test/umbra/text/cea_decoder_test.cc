@@ -193,10 +193,10 @@ TEST(CeaDecoderTest, SkipsExtendedC2ParametersBeforeText) {
       {0xFF, 0x04, 0x26, 0xFE, 0x10, 0x17, 0xFE, 0x42, 0x43, 0xFE, 0x41, 0x00},
       {0xFF, 0x04, 0x26, 0xFE, 0x10, 0x1F, 0xFE, 0x42, 0x43, 0xFE, 0x44, 0x41},
   }};
-  for (size_t group = 0; group < cases.size(); ++group) {
+  for (const auto& fixture : cases) {
     for (uint8_t code = 0; code < 8; ++code) {
-      auto data = cases[group];
-      data[5] = static_cast<uint8_t>(group * 8 + code);
+      auto data = fixture;
+      data[5] = static_cast<uint8_t>((fixture[5] & 0xF8) + code);
       CeaDecoder decoder;
       const auto output = decoder.Push(data, 2.0);
       ASSERT_FALSE(output.empty()) << "C2 code " << static_cast<int>(data[5]);
