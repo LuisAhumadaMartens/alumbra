@@ -287,8 +287,8 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               umbra::pipeline::CmcdOptions)
-            -> std::unique_ptr<umbra::pipeline::SampleSource> {
+               umbra::pipeline::CmcdOptions,
+               std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };
         auto created = umbra::player::internal::PlayerAccess::Create(
