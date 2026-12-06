@@ -67,6 +67,84 @@ TEST(TtmlParserTest, AppliesFrameAndTickRates) {
   EXPECT_DOUBLE_EQ(parsed->text_cues[0].end_time, 1.5);
 }
 
+TEST(TtmlParserTest, DefaultsTickRateAccordingToExplicitFrameRate) {
+  const auto default_rate =
+      ParseTtml("<tt><body><p begin='100t' dur='1t'>x</p></body></tt>");
+  ASSERT_TRUE(default_rate.ok()) << default_rate.status();
+  ASSERT_EQ(default_rate->text_cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(default_rate->text_cues[0].start_time, 100.0);
+  EXPECT_DOUBLE_EQ(default_rate->text_cues[0].end_time, 101.0);
+  const auto frame_rate = ParseTtml(
+      "<tt frameRate='25' frameRateMultiplier='2 1'>"
+      "<body><p begin='100t' dur='50t'>x</p></body></tt>");
+  ASSERT_TRUE(frame_rate.ok()) << frame_rate.status();
+  ASSERT_EQ(frame_rate->text_cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(frame_rate->text_cues[0].start_time, 2.0);
+  EXPECT_DOUBLE_EQ(frame_rate->text_cues[0].end_time, 3.0);
+  const auto sub_frames = ParseTtml(
+      "<tt frameRate='25' subFrameRate='2'><body>"
+      "<p begin='100t' dur='50t'>x</p></body></tt>");
+  ASSERT_TRUE(sub_frames.ok()) << sub_frames.status();
+  ASSERT_EQ(sub_frames->text_cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(sub_frames->text_cues[0].start_time, 2.0);
+  EXPECT_DOUBLE_EQ(sub_frames->text_cues[0].end_time, 3.0);
+  EXPECT_FALSE(ParseTtml("<tt frameRate='25' subFrameRate='0'/>").ok());
+}
+
+TEST(TtmlParserTest, RejectsNonFiniteComputedTimes) {
+  EXPECT_FALSE(ParseTtml("<tt><body><p begin='1e308h' dur='1s'>x</p>"
+                         "</body></tt>")
+                   .ok());
+  EXPECT_FALSE(ParseTtml("<tt tickRate='1e-308'><body>"
+                         "<p begin='2t' dur='1s'>x</p></body></tt>")
+                   .ok());
+  EXPECT_FALSE(ParseTtml("<tt><body><p begin='1e308s' dur='1e308s'>x</p>"
+                         "</body></tt>")
+                   .ok());
+  EXPECT_FALSE(ParseTtml("<tt><body end='2s'><p end='1e308h'>x</p>"
+                         "</body></tt>")
+                   .ok());
+  TtmlParserOptions options;
+  options.sample_time_offset = 1e308;
+  EXPECT_FALSE(ParseTtml("<tt><body><p begin='1e308s' dur='1s'>x</p>"
+                         "</body></tt>",
+                         options)
+                   .ok());
+}
+
+TEST(TtmlParserTest, AcceptsCommentsAndLeadingPredefinedEntities) {
+  const auto parsed = ParseTtml(
+      "<!-- <!DOCTYPE tt> --><tt><body><p dur='1s'>&quot;Hi&quot;"
+      "<!-- note --></p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  ASSERT_EQ(parsed->text_cues[0].runs.size(), 1U);
+  EXPECT_EQ(parsed->text_cues[0].runs[0].text, "\"Hi\"");
+  EXPECT_FALSE(
+      ParseTtml("<tt><body><p dur='1s'>&unknown;</p></body></tt>").ok());
+  EXPECT_FALSE(ParseTtml("<tt><!ENTITY x 'x'></tt>").ok());
+}
+
+TEST(TtmlParserTest, InheritsLanguageAndRegionFromAncestors) {
+  const auto parsed = ParseTtml(
+      "<tt xml:lang='en'><body region='body'><div region='div'>"
+      "<p dur='1s'>A<span>B</span><span xml:lang='fr'>C</span>"
+      "<span xml:lang=''>D</span></p>"
+      "<p dur='1s' region='local' xml:lang='de'>E</p>"
+      "</div><p dur='1s'>F</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 3U);
+  EXPECT_EQ(parsed->text_cues[0].region, "div");
+  ASSERT_EQ(parsed->text_cues[0].runs.size(), 4U);
+  EXPECT_EQ(parsed->text_cues[0].runs[0].language, "en");
+  EXPECT_EQ(parsed->text_cues[0].runs[1].language, "en");
+  EXPECT_EQ(parsed->text_cues[0].runs[2].language, "fr");
+  EXPECT_EQ(parsed->text_cues[0].runs[3].language, "");
+  EXPECT_EQ(parsed->text_cues[1].region, "local");
+  EXPECT_EQ(parsed->text_cues[1].runs[0].language, "de");
+  EXPECT_EQ(parsed->text_cues[2].region, "body");
+}
+
 TEST(TtmlParserTest, AppliesFrameRateMultiplierToClockTime) {
   constexpr std::string_view input =
       "<tt ttp:frameRate='30' ttp:frameRateMultiplier=' \t1000 \r\n1001\t '>"

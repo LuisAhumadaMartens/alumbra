@@ -61,12 +61,11 @@ class XmlReader {
     Node root;
     std::vector<Node*> stack;
     while (position_ < input_.size()) {
-      if (StartsWith("<!") || StartsWith("&")) {
-        return Invalid("DTD, declarations and entity references are disabled");
-      }
       absl::Status status;
       if (StartsWith("<!--")) {
         status = SkipComment();
+      } else if (StartsWith("<!")) {
+        return Invalid("DTD and declarations are disabled");
       } else if (StartsWith("<?")) {
         status = SkipProcessingInstruction();
       } else if (StartsWith("</")) {
@@ -466,26 +465,35 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   const std::string begin = Attribute(node, "begin");
   if (!begin.empty()) {
     const auto offset = ParseTime(begin, parent.frame_rate, parent.tick_rate);
-    if (!offset.has_value()) {
+    if (!offset.has_value() || !std::isfinite(*offset)) {
       return false;
     }
     result->begin = parent.begin + *offset;
+    if (!std::isfinite(result->begin)) {
+      return false;
+    }
   }
   const std::string end = Attribute(node, "end");
   const std::string dur = Attribute(node, "dur");
   if (!end.empty()) {
     const auto offset = ParseTime(end, parent.frame_rate, parent.tick_rate);
-    if (!offset.has_value()) {
+    if (!offset.has_value() || !std::isfinite(*offset)) {
       return false;
     }
     result->end = parent.begin + *offset;
+    if (!std::isfinite(*result->end)) {
+      return false;
+    }
   }
   if (!dur.empty()) {
     const auto duration = ParseTime(dur, parent.frame_rate, parent.tick_rate);
-    if (!duration.has_value()) {
+    if (!duration.has_value() || !std::isfinite(*duration)) {
       return false;
     }
     const double duration_end = result->begin + *duration;
+    if (!std::isfinite(duration_end)) {
+      return false;
+    }
     if (end.empty() || !result->end.has_value() ||
         duration_end < *result->end) {
       result->end = duration_end;
@@ -525,7 +533,10 @@ void CollectText(const Node& node, player::TextCue* cue,
     if (ruby == "text") {
       cue->ruby_annotation += child.text;
     }
-    child_style.language = Attribute(child, "lang");
+    if (const auto language = child.attributes.find("lang");
+        language != child.attributes.end()) {
+      child_style.language = language->second;
+    }
     CollectText(child, cue, std::move(child_style), next_id);
   }
   static_cast<void>(next_id);
@@ -533,13 +544,21 @@ void CollectText(const Node& node, player::TextCue* cue,
 
 absl::Status Walk(const Node& node, const Timing& parent,
                   TtmlDocument* document, const TtmlParserOptions& options,
-                  std::size_t* next_id, std::string region) {
+                  std::size_t* next_id, std::string region,
+                  std::string language) {
   Timing timing;
   if (!ResolveTiming(node, parent, &timing)) {
     return Invalid("invalid TTML timing expression");
   }
   if (LocalName(node.name) == "region") {
     region = Attribute(node, "id");
+  } else if (const auto region_attr = node.attributes.find("region");
+             region_attr != node.attributes.end()) {
+    region = region_attr->second;
+  }
+  if (const auto language_attr = node.attributes.find("lang");
+      language_attr != node.attributes.end()) {
+    language = language_attr->second;
   }
   if (LocalName(node.name) == "p") {
     if (!timing.end.has_value()) {
@@ -555,10 +574,10 @@ absl::Status Walk(const Node& node, const Timing& parent,
     cue.id = ++*next_id;
     cue.start_time = timing.begin + options.sample_time_offset;
     cue.end_time = *timing.end + options.sample_time_offset;
-    cue.region = Attribute(node, "region");
-    if (cue.region.empty()) {
-      cue.region = region;
+    if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time)) {
+      return Invalid("invalid TTML timing expression");
     }
+    cue.region = region;
     cue.right_to_left = Attribute(node, "direction") == "rtl";
     const std::string writing_mode = Attribute(node, "writingMode");
     cue.vertical =
@@ -572,7 +591,7 @@ absl::Status Walk(const Node& node, const Timing& parent,
       }
     }
     player::StyledTextRun style;
-    style.language = Attribute(node, "lang");
+    style.language = language;
     CollectText(node, &cue, std::move(style), next_id);
     if (!cue.runs.empty()) {
       document->text_cues.push_back(std::move(cue));
@@ -581,7 +600,7 @@ absl::Status Walk(const Node& node, const Timing& parent,
   }
   for (const Node& child : node.children) {
     absl::Status status =
-        Walk(child, timing, document, options, next_id, region);
+        Walk(child, timing, document, options, next_id, region, language);
     if (!status.ok()) {
       return status;
     }
@@ -600,12 +619,6 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
       options.sample_time_offset < 0.0 || options.max_depth == 0 ||
       options.max_nodes == 0 || options.max_cues == 0) {
     return Invalid("invalid TTML parser limits");
-  }
-  if (document.find("<!DOCTYPE") != std::string_view::npos ||
-      document.find("<!ENTITY") != std::string_view::npos ||
-      document.find("<!doctype") != std::string_view::npos ||
-      document.find("<!entity") != std::string_view::npos) {
-    return Invalid("DTD and entity declarations are disabled");
   }
   XmlReader reader(document, options.max_depth, options.max_nodes);
   auto root = reader.Parse();
@@ -646,7 +659,23 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
     }
     timing.tick_rate = *parsed;
   } else {
-    timing.tick_rate = frame_rate;
+    timing.tick_rate = frame_rate_value.empty() ? 1.0 : frame_rate;
+    const std::string sub_frame_rate = Attribute(*root, "subFrameRate");
+    if (!frame_rate_value.empty() && !sub_frame_rate.empty()) {
+      std::uint64_t parsed_rate = 0;
+      const auto parsed = std::from_chars(
+          sub_frame_rate.data(), sub_frame_rate.data() + sub_frame_rate.size(),
+          parsed_rate);
+      if (parsed.ec != std::errc() ||
+          parsed.ptr != sub_frame_rate.data() + sub_frame_rate.size() ||
+          parsed_rate == 0) {
+        return Invalid("invalid TTML sub-frame rate");
+      }
+      timing.tick_rate *= static_cast<double>(parsed_rate);
+      if (!std::isfinite(timing.tick_rate)) {
+        return Invalid("invalid TTML tick rate");
+      }
+    }
   }
   const std::string time_base = Attribute(*root, "timeBase");
   if (!time_base.empty() && time_base != "media" && time_base != "clock") {
@@ -654,7 +683,7 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
   }
   TtmlDocument result;
   std::size_t next_id = 0;
-  absl::Status status = Walk(*root, timing, &result, options, &next_id, {});
+  absl::Status status = Walk(*root, timing, &result, options, &next_id, {}, {});
   if (!status.ok()) {
     return status;
   }
