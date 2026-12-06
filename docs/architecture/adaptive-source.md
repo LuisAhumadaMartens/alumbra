@@ -41,6 +41,28 @@ Seeking uses each selected track's segment index. Accurate mode keeps the
 requested decode position so the playback state machine can discard frames
 until the target. Fast mode starts decoding at the preceding segment boundary,
 or at the nearest boundary when requested.
+For DASH, a seek selects tracks from the destination period, preferring the
+selected audio language and role where they are available, and retaining that
+preference across periods without audio. Language alone is preferred if the
+role is unavailable; otherwise the first available set is used. Track lookup
+and refresh remain scoped to the owning period even when representation
+identifiers are reused. Seeking to a gap fails; a missing previously published
+stream ends for that seek. An initial position at the presentation end may
+fetch a segment to discover stream information.
+Seeks requested from demux callbacks are deferred until the current callback
+unwinds; a newer seek supersedes a pending one, and sample requests for the
+pending ticket are retained.
+Presentation updates superseded by a synchronous seek are retried against the
+selected tracks after that seek. Pending updates are coalesced to the newest
+snapshot rather than being treated as fatal refresh failures. Each queued
+snapshot retains its final manifest URL. Pending seeks use the committed URL;
+refresh fetches use the update's URL, and the snapshot and recovery URL are
+committed together after the selected streams have been updated.
+
+Automatic period-boundary transitions, decoder reconfiguration across
+periods, and updating the player's published track list after a seek are not
+yet implemented. Streams absent when the source first opens cannot be added
+to the existing player merely by seeking to a later period.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
