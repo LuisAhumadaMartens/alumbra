@@ -387,6 +387,32 @@ absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
                  injected_cmcd);
 }
 
+absl::StatusOr<std::string> HlsIndexBaseUrl(
+    const Request& request, const Item& item,
+    const penumbra::HttpMetrics& metrics) {
+  std::string final_url =
+      !request.response_url.empty() ? request.response_url : metrics.final_url;
+  if (final_url.empty() || final_url == request.wire_url) {
+    final_url = item.url;
+  } else if (!request.injected_cmcd.empty()) {
+    auto logical_url = source::RemoveInjectedCmcdQuery(std::move(final_url),
+                                                       request.injected_cmcd);
+    if (!logical_url.ok()) {
+      return logical_url.status();
+    }
+    final_url = std::move(*logical_url);
+  }
+  auto validated_url = ResolveUrl("", final_url);
+  if (!validated_url.ok()) {
+    return validated_url.status();
+  }
+  if (IsHttpsUrl(item.url) && IsHttpUrl(*validated_url)) {
+    return absl::PermissionDeniedError(
+        "the HLS playlist redirect downgraded HTTPS");
+  }
+  return *std::move(validated_url);
+}
+
 absl::Status HttpStatusError(int status) {
   const std::string message = absl::StrCat("HTTP status ", status);
   if (status == 401 || status == 403) {
@@ -1682,30 +1708,12 @@ void SegmentFetcher::Impl::HandleComplete(
   if (item->kind == ItemKind::kIndex &&
       item->location.source ==
           manifest::IndexLocation::Source::kHlsMediaPlaylist) {
-    std::string final_url = !request.response_url.empty() ? request.response_url
-                                                          : metrics.final_url;
-    if (final_url.empty() || final_url == request.wire_url) {
-      final_url = item->url;
-    } else if (!request.injected_cmcd.empty()) {
-      auto logical_url = source::RemoveInjectedCmcdQuery(std::move(final_url),
-                                                         request.injected_cmcd);
-      if (!logical_url.ok()) {
-        FailRequest(id, logical_url.status());
-        return;
-      }
-      final_url = std::move(*logical_url);
-    }
-    auto validated_url = ResolveUrl("", final_url);
-    if (!validated_url.ok()) {
-      FailRequest(id, validated_url.status());
+    auto index_base_url = HlsIndexBaseUrl(request, *item, metrics);
+    if (!index_base_url.ok()) {
+      FailRequest(id, index_base_url.status());
       return;
     }
-    if (IsHttpsUrl(item->url) && IsHttpUrl(*validated_url)) {
-      FailRequest(id, absl::PermissionDeniedError(
-                          "the HLS playlist redirect downgraded HTTPS"));
-      return;
-    }
-    item->index_base_url = std::move(*validated_url);
+    item->index_base_url = std::move(*index_base_url);
   }
   RecordTransferSample(kind, request, metrics);
   const absl::Status finish_status = FinishBody(kind, request, *item);
