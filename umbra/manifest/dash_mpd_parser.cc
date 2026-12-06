@@ -93,14 +93,16 @@ class XmlReader {
   }
 
  private:
-  absl::Status SkipComments() {
+  absl::Status SkipComments(bool skip_space = true) {
     while (input_.substr(position_, 4) == "<!--") {
       const std::size_t end = input_.find("-->", position_ + 4);
       if (end == std::string_view::npos) {
         return InvalidManifest("unterminated XML comment");
       }
       position_ = end + 3;
-      SkipSpace();
+      if (skip_space) {
+        SkipSpace();
+      }
     }
     return absl::OkStatus();
   }
@@ -242,15 +244,21 @@ class XmlReader {
         return complete.status();
       }
       if (*complete) {
+        const std::size_t first = node.text.find_first_not_of(" \n\r\t");
+        if (first == std::string::npos) {
+          node.text.clear();
+        } else {
+          const std::size_t last = node.text.find_last_not_of(" \n\r\t");
+          node.text = node.text.substr(first, last - first + 1);
+        }
         return absl::OkStatus();
       }
     }
   }
 
   absl::StatusOr<bool> ReadContentItem(Node& node, std::size_t depth) {
-    SkipSpace();
     if (input_.substr(position_, 4) == "<!--") {
-      absl::Status status = SkipComments();
+      absl::Status status = SkipComments(false);
       if (!status.ok()) {
         return status;
       }
@@ -292,15 +300,7 @@ class XmlReader {
     if (end == std::string_view::npos) {
       return InvalidManifest("unterminated XML text");
     }
-    const std::string_view content = input_.substr(position_, end - position_);
-    const std::size_t first = content.find_first_not_of(" \n\r\t");
-    if (first != std::string_view::npos) {
-      const std::size_t last = content.find_last_not_of(" \n\r\t");
-      if (!node.text.empty()) {
-        node.text.push_back(' ');
-      }
-      node.text.append(content.substr(first, last - first + 1));
-    }
+    node.text.append(input_.substr(position_, end - position_));
     position_ = end;
     return false;
   }
@@ -926,9 +926,21 @@ absl::Status ReadMp4ProtectionScheme(const std::string* value,
     return absl::OkStatus();
   }
   const std::string normalized = absl::AsciiStrToLower(*value);
-  if (normalized == "cbcs") {
+  const std::size_t colon = normalized.find(':');
+  const std::string_view scheme = std::string_view(normalized).substr(0, colon);
+  if (colon != std::string::npos) {
+    const std::string_view version =
+        std::string_view(normalized).substr(colon + 1);
+    if (version.empty() || version.size() > 8 ||
+        !std::ranges::all_of(version, [](char c) {
+          return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        })) {
+      return InvalidManifest("unsupported DASH encryption scheme");
+    }
+  }
+  if (scheme == "cbcs") {
     info.scheme = penumbra::EncryptionScheme::kCbcs;
-  } else if (normalized == "cenc") {
+  } else if (scheme == "cenc") {
     info.scheme = penumbra::EncryptionScheme::kCenc;
   } else {
     return InvalidManifest("unsupported DASH encryption scheme");

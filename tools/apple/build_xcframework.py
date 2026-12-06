@@ -52,10 +52,11 @@ def create_framework(source, build_root, slice_name, preset, sdk, platform, arch
     (framework / "Modules").mkdir()
     library = framework / "Lux"
     run(["xcrun", "libtool", "-static", "-o", str(library), *map(str, archives)], source)
-    shutil.copy2(
-        source / "umbra/c_api/include/umbra/c_api/c_api.h",
-        framework / "Headers" / "c_api.h",
-    )
+    for header in ("abi.h", "c_api.h", "error_codes.h"):
+        shutil.copy2(
+            source / "umbra/c_api/include/umbra/c_api" / header,
+            framework / "Headers" / header,
+        )
     shutil.copy2(source / "tools/apple/Lux.h", framework / "Headers" / "Lux.h")
     shutil.copy2(source / "tools/apple/module.modulemap", framework / "Modules/module.modulemap")
     shutil.copy2(source / "tools/apple/PrivacyInfo.xcprivacy", framework / "PrivacyInfo.xcprivacy")
