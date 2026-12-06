@@ -180,6 +180,9 @@ struct IndexLocation {
   std::optional<ByteRange> byte_range;
   std::optional<InitSection> init_section;
   bool index_range_exact = false;
+  penumbra::MediaTime period_start;
+  std::uint64_t presentation_time_offset = 0;
+  std::uint32_t timescale = 1;
 
   friend bool operator==(const IndexLocation&, const IndexLocation&) = default;
 };
