@@ -19,11 +19,7 @@ DesktopVideoSink::DesktopVideoSink(std::shared_ptr<Presenter> presenter,
                                    std::function<void()> on_release)
     : presenter_(std::move(presenter)), on_release_(std::move(on_release)) {}
 
-DesktopVideoSink::~DesktopVideoSink() {
-  if (on_release_) {
-    on_release_();
-  }
-}
+DesktopVideoSink::~DesktopVideoSink() { static_cast<void>(Stop()); }
 
 absl::Status DesktopVideoSink::Start(std::shared_ptr<VideoFrameSource> frames) {
   if (presenter_ == nullptr) {
@@ -50,9 +46,10 @@ absl::Status DesktopVideoSink::SetBounds(OutputBounds bounds) {
 
 absl::Status DesktopVideoSink::Stop() {
   frames_.reset();
-  if (on_release_) {
-    std::move(on_release_)();
-    on_release_ = {};
+  auto on_release = std::move(on_release_);
+  on_release_ = {};
+  if (on_release) {
+    on_release();
   }
   presenter_.reset();
   return absl::OkStatus();

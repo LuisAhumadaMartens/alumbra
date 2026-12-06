@@ -70,6 +70,7 @@ class DesktopWindow::Impl {
               penumbra::desktop::DesktopWindowControl& control) {
     if (!control.AttachWindow(window_->window->get(), window_,
                               [this](auto* presenter) {
+                                ++ui_generation_;
                                 ui_.reset();
                                 presenter_ = presenter;
                                 if (presenter_ != nullptr) {
@@ -95,6 +96,7 @@ class DesktopWindow::Impl {
       }
       if (ui_ != nullptr) {
         static_cast<void>(ui_->HandleEvent(event));
+        RunEffects();
       }
     }
     if (SDL_WaitEventTimeout(&event, 8)) {
@@ -107,12 +109,20 @@ class DesktopWindow::Impl {
       }
       if (ui_ != nullptr) {
         static_cast<void>(ui_->HandleEvent(event));
+        RunEffects();
       }
     }
     return true;
   }
 
-  bool RenderFrame() { return ui_ != nullptr && ui_->Frame(); }
+  bool RenderFrame() {
+    if (ui_ == nullptr) {
+      return false;
+    }
+    const bool animated = ui_->Frame();
+    RunEffects();
+    return animated;
+  }
 
  private:
   void InitialiseUi() {
@@ -127,26 +137,37 @@ class DesktopWindow::Impl {
     }
     ui_ = std::move(*created);
     ui_->SetEffectSink([this](const auto& effects) {
-      for (const auto& sequenced : effects) {
-        if (std::holds_alternative<umbra::ui::PlayerPlay>(sequenced.effect)) {
-          player_.Play([](const auto&) {});
-        } else if (std::holds_alternative<umbra::ui::PlayerPause>(
-                       sequenced.effect)) {
-          player_.Pause();
-        } else if (const auto* seek =
-                       std::get_if<umbra::ui::PlayerSeek>(&sequenced.effect)) {
-          static_cast<void>(player_.set_current_time(
-              static_cast<double>(seek->position_us) / 1'000'000.0));
-        } else if (const auto* volume = std::get_if<umbra::ui::PlayerSetVolume>(
-                       &sequenced.effect)) {
-          static_cast<void>(player_.set_volume(volume->volume));
-        } else if (const auto* muted = std::get_if<umbra::ui::PlayerSetMuted>(
-                       &sequenced.effect)) {
-          player_.set_muted(muted->muted);
-        }
-      }
+      pending_effects_.insert(pending_effects_.end(), effects.begin(),
+                              effects.end());
     });
     AddListeners();
+  }
+
+  void RunEffects() {
+    const auto generation = ui_generation_;
+    auto effects = std::move(pending_effects_);
+    pending_effects_.clear();
+    for (const auto& sequenced : effects) {
+      if (ui_generation_ != generation) {
+        break;
+      }
+      if (std::holds_alternative<umbra::ui::PlayerPlay>(sequenced.effect)) {
+        player_.Play([](const auto&) {});
+      } else if (std::holds_alternative<umbra::ui::PlayerPause>(
+                     sequenced.effect)) {
+        player_.Pause();
+      } else if (const auto* seek =
+                     std::get_if<umbra::ui::PlayerSeek>(&sequenced.effect)) {
+        static_cast<void>(player_.set_current_time(
+            static_cast<double>(seek->position_us) / 1'000'000.0));
+      } else if (const auto* volume = std::get_if<umbra::ui::PlayerSetVolume>(
+                     &sequenced.effect)) {
+        static_cast<void>(player_.set_volume(volume->volume));
+      } else if (const auto* muted = std::get_if<umbra::ui::PlayerSetMuted>(
+                     &sequenced.effect)) {
+        player_.set_muted(muted->muted);
+      }
+    }
   }
 
   void UpdateState() {
@@ -235,6 +256,8 @@ class DesktopWindow::Impl {
   penumbra::desktop::GpuPresenter* presenter_ = nullptr;
   umbra::ui::UiMachine machine_;
   std::unique_ptr<DesktopUi> ui_;
+  std::uint64_t ui_generation_ = 0;
+  std::vector<umbra::ui::SequencedEffect> pending_effects_;
   std::vector<umbra::player::Subscription> subscriptions_;
 };
 
