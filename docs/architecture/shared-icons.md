@@ -28,6 +28,7 @@ the generated set. These checks also run in CTest.
 
 To compile and link the Android resources with the Android SDK, set `LUX_ANDROID_AAPT2` to the `aapt2`
 executable and `LUX_ANDROID_JAR` to a platform `android.jar`, then run
-`python3 tools/icons/test_icons.py`. The check links against a minimal API 28 manifest and verifies that the
-compiled resource table contains every drawable and both lookup arrays. It is skipped when neither variable is set;
-setting only one is an error. This validates the resources, not integration with a future Android renderer or AAR.
+`python3 tools/icons/test_icons.py`. The check links against a minimal API 28 manifest and verifies every compiled
+drawable path and token-to-drawable mapping, including aliases, against the source. It is skipped when neither
+variable is set; setting only one is an error. This validates the resources, not integration with a future Android
+renderer or AAR.

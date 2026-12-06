@@ -318,6 +318,55 @@ TEST_F(PlayerTest, TrackSelectionQueuesOneChangeAndQualityCanBeCleared) {
   EXPECT_TRUE(player_->video_tracks()[0].selected);
 }
 
+TEST_F(PlayerTest, QualitySelectionCanBeClearedAfterSourceReplacement) {
+  Create();
+  SetSrc("https://example.test/first.mpd");
+  Open();
+  Dispatch();
+
+  SetSrc("https://example.test/second.mpd");
+  source_->description.video_tracks[0].id = "second-low";
+  source_->description.video_tracks[1].id = "second-high";
+  Open();
+  Dispatch();
+
+  size_t changes = 0;
+  Subscription subscription;
+  Do([&] {
+    subscription = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) { ++changes; });
+    EXPECT_TRUE(player_->SelectVideoTrack("second-high"));
+    EXPECT_TRUE(player_->ClearVideoTrackSelection());
+  });
+  Dispatch();
+  EXPECT_EQ(source_->video_selection_clears, 1U);
+  EXPECT_TRUE(player_->video_tracks()[0].selected);
+  EXPECT_FALSE(player_->video_tracks()[1].selected);
+  EXPECT_EQ(changes, 2U);
+}
+
+TEST_F(PlayerTest, ClearingQualityReflectsTheSourcesAutomaticChoice) {
+  Create();
+  SetSrc("https://example.test/manifest.mpd");
+  source_->description.video_tracks[0].selected = false;
+  source_->description.video_tracks[1].selected = true;
+  Open();
+  Dispatch();
+
+  size_t changes = 0;
+  Subscription subscription;
+  Do([&] {
+    subscription = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) { ++changes; });
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->ClearVideoTrackSelection());
+  });
+  Dispatch();
+  EXPECT_TRUE(player_->video_tracks()[0].selected);
+  EXPECT_FALSE(player_->video_tracks()[1].selected);
+  EXPECT_EQ(changes, 1U);
+}
+
 TEST_F(PlayerTest, AdaptiveAudioSwitchKeepsTheVideoPipelineRunning) {
   Create();
   SetSrc("https://example.test/two-language.mpd");
