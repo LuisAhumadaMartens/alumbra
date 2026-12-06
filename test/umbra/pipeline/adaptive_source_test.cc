@@ -761,8 +761,8 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   script.response_start = absl::Milliseconds(1);
   script.completion = absl::Milliseconds(2);
   script.chunks.push_back(
-      {.data = penumbra::SharedBytes::Adopt(std::vector<uint8_t>(
-           fixture.begin() + 1213, fixture.begin() + 1277)),
+      {.data = penumbra::SharedBytes::Adopt(
+           std::vector<uint8_t>(fixture.begin(), fixture.begin() + 1277)),
        .arrival_time = absl::Milliseconds(2)});
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
@@ -777,18 +777,15 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
   auto requests = transport->Requests();
   ASSERT_EQ(requests.size(), 1U);
   ASSERT_TRUE(requests[0].range.has_value());
-  EXPECT_EQ(requests[0].range->offset, 1213U);
-  EXPECT_EQ(requests[0].range->length, 64U);
+  EXPECT_EQ(requests[0].range->offset, 0U);
+  EXPECT_EQ(requests[0].range->length, 1277U);
   transport->Pump();
   environment.RunUntilIdle();
   requests = transport->Requests();
   const auto init = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kInit;
   });
-  ASSERT_NE(init, requests.end());
-  ASSERT_TRUE(init->range.has_value());
-  EXPECT_EQ(init->range->offset, 0U);
-  EXPECT_EQ(init->range->length, 1213U);
+  EXPECT_EQ(init, requests.end());
   const auto media = std::ranges::find_if(requests, [](const auto& request) {
     return request.request_class == penumbra::RequestClass::kMedia;
   });
