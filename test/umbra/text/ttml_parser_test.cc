@@ -88,6 +88,52 @@ TEST(TtmlParserTest, PreservesMixedContentOrderAndStyles) {
   EXPECT_EQ(runs[7].text, " end");
 }
 
+TEST(TtmlParserTest, InheritsInlineStylesAndAllowsNestedOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt><body fontWeight='bold'><div fontStyle='italic'>"
+      "<p dur='1s' textDecoration='underline'>one "
+      "<span fontWeight='normal' fontStyle='normal' "
+      "textDecoration='noUnderline'>two "
+      "<span fontWeight='bold' textDecoration='underline'>three</span>"
+      "</span> four</p></div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, "one ");
+  EXPECT_TRUE(runs[0].bold);
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_TRUE(runs[0].underline);
+  EXPECT_EQ(runs[1].text, "two ");
+  EXPECT_FALSE(runs[1].bold);
+  EXPECT_FALSE(runs[1].italic);
+  EXPECT_FALSE(runs[1].underline);
+  EXPECT_EQ(runs[2].text, "three");
+  EXPECT_TRUE(runs[2].bold);
+  EXPECT_FALSE(runs[2].italic);
+  EXPECT_TRUE(runs[2].underline);
+  EXPECT_EQ(runs[3].text, " four");
+  EXPECT_TRUE(runs[3].bold);
+  EXPECT_TRUE(runs[3].italic);
+  EXPECT_TRUE(runs[3].underline);
+}
+
+TEST(TtmlParserTest, ResolvesTextDecorationTokensWithoutSubstringMatches) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s' textDecoration='underline'>"
+      "<span textDecoration='lineThrough noUnderline'>one</span>"
+      "<span textDecoration='lineThrough'>two</span>"
+      "<span textDecoration='none'>three</span>"
+      "</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 3U);
+  EXPECT_FALSE(runs[0].underline);
+  EXPECT_TRUE(runs[1].underline);
+  EXPECT_FALSE(runs[2].underline);
+}
+
 TEST(TtmlParserTest, CollapsesDefaultWhitespaceAcrossInlineBoundaries) {
   const auto parsed = ParseTtml(
       "<tt><body><p dur='1s'> \t A \n <span fontStyle='italic'> \tB "
