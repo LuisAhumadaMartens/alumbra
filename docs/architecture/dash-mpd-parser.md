@@ -16,7 +16,7 @@ deferred. Relative base paths retain unresolved parent segments. The adaptive
 playback path does not yet resolve nonempty relative base URLs against the
 manifest URL. Base URL inheritance preserves authorities in absolute and
 network-path references. SegmentTimeline runs remain compact, including
-bounded negative repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
+bounded negative repeats. For a dynamic MPD, a template index is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 An open negative repeat uses that horizon when the final period has no known
@@ -28,8 +28,19 @@ multiplication overflow while rejecting results outside the representable range.
 `endNumber` limits timeline and duration-based templates before the segment
 limit is checked. Earlier timeline runs consume their share of the numbered
 range; a final open repeat still needs a finite period or publish horizon.
-Dynamic periods with a known duration are not yet bounded by the publish
-horizon.
+For dynamic MPDs, known period durations limit generated runs independently
+of the publish horizon, so an availability offset cannot extend a
+duration-based template beyond the period. Without a usable publish horizon,
+a known period duration still bounds its dynamic template.
+
+When a dynamic MPD has a timed period without a duration followed by periods
+without determinable starts, the parser omits that early-available tail from
+the presentation until a refresh supplies timing. The last timed period
+remains open-ended and uses the publish horizon for its index. An untimed
+period followed by a timed period is rejected, as is an indeterminate
+non-initial start in a static MPD. The parser still assumes a zero start for
+an initial dynamic period without `start`; it does not retain or prefetch
+initialisation data from omitted early-available periods.
 
 SegmentList tick advancement and presentation-time offset subtraction are
 checked for signed overflow, as are EventStream offsets and Period ends.

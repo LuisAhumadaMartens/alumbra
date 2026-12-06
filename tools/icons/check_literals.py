@@ -14,6 +14,16 @@ GENERATED = (
 )
 SVG_NUMBER = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
 SVG_SEPARATOR = r'(?:\s*,\s*|\s+|(?=[+\-.]))'
+CORE_GRAPHICS_PATH_CALLS = (
+    ('CGPathMoveToPoint', 2, 2),
+    ('CGPathAddLineToPoint', 2, 2),
+    ('CGPathAddQuadCurveToPoint', 2, 4),
+    ('CGPathAddCurveToPoint', 2, 6),
+    ('CGContextMoveToPoint', 1, 2),
+    ('CGContextAddLineToPoint', 1, 2),
+    ('CGContextAddQuadCurveToPoint', 1, 4),
+    ('CGContextAddCurveToPoint', 1, 6),
+)
 PATTERNS = (
     re.compile(r'<path\b[^>]*\bd\s*=\s*["\']', re.IGNORECASE | re.DOTALL),
     re.compile(r'\b(?:android:)?pathData\s*=\s*["\']', re.IGNORECASE),
@@ -29,6 +39,14 @@ PATTERNS = (
         + SVG_SEPARATOR + SVG_NUMBER + SVG_SEPARATOR + SVG_NUMBER + r')'
     ),
     re.compile(r'\b(?:moveTo|lineTo|quadTo|cubicTo|bezierCurveTo|quadraticCurveTo)\s*\(\s*' + SVG_NUMBER, re.IGNORECASE),
+    *(
+        re.compile(
+            r'\b(?:moveTo|lineTo)\s*\(\s*' + first + r'\s*=\s*' + SVG_NUMBER
+            + r'[fF]\s*,\s*' + second + r'\s*=\s*' + SVG_NUMBER
+            + r'[fF]\s*,?\s*\)'
+        )
+        for first, second in (('x', 'y'), ('y', 'x'))
+    ),
     re.compile(
         r'\b(?:move|addLine|addQuadCurve|addCurve)\s*\(\s*to\s*:\s*'
         r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER + r'\s*,\s*y\s*:\s*' + SVG_NUMBER
@@ -43,6 +61,15 @@ PATTERNS = (
         r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER
         + r'\s*,\s*y\s*:\s*' + SVG_NUMBER + r'\s*\)\s*,\s*radius\s*:\s*' + SVG_NUMBER
         + r'(?=\s*[,)])'
+    ),
+    *(
+        re.compile(
+            r'\b' + function + r'\s*\(\s*'
+            + r'[^,()]+\s*,\s*' * prefix_arguments
+            + r'\s*' + r'\s*,\s*'.join([SVG_NUMBER + r'[fF]?'] * coordinate_arguments)
+            + r'(?=\s*[,)])'
+        )
+        for function, prefix_arguments, coordinate_arguments in CORE_GRAPHICS_PATH_CALLS
     ),
     re.compile(r'\bPolygon\s*\(\s*\{\s*\{\s*-?\d'),
 )
