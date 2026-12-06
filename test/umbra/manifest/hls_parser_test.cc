@@ -9,12 +9,14 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
@@ -882,6 +884,64 @@ TEST(HlsPlaylistTest, RejectsSegmentDurationsBeyondTheMicrosecondRange) {
   EXPECT_FALSE(ParseHlsPlaylist("#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
                                 "#EXTINF:222222222222222225.0,\nsegment.ts\n")
                    .ok());
+}
+
+TEST(HlsParserTest, ChecksInterstitialOffsetConversionRange) {
+  for (const std::string_view attribute :
+       {"X-RESUME-OFFSET", "X-PLAYOUT-LIMIT"}) {
+    const auto playlist = [attribute](std::string_view value) {
+      return std::string(
+                 "#EXTM3U\n#EXT-X-TARGETDURATION:5\n"
+                 "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls."
+                 "interstitial\",") +
+             std::string(attribute) + "=" + std::string(value) +
+             "\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
+    };
+    for (const std::string_view value :
+         {"-1", "9223372036854.775", "99999999999999999999"}) {
+      const auto parsed = ParseHlsPlaylist(playlist(value));
+      EXPECT_FALSE(parsed.ok()) << attribute << "=" << value;
+      EXPECT_NE(parsed.status().message().find(attribute),
+                std::string_view::npos);
+    }
+    for (const auto& [value, expected] : std::array{
+             std::pair{"1.25", 1'250'000LL},
+             std::pair{"9000000000000", 9'000'000'000'000'000'000LL},
+             std::pair{"9223372036854.774", 9'223'372'036'854'773'760LL}}) {
+      const auto parsed = ParseHlsPlaylist(playlist(value));
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      ASSERT_EQ(parsed->ad_breaks.size(), 1U);
+      const auto& offset = attribute == "X-RESUME-OFFSET"
+                               ? parsed->ad_breaks[0].resume_offset
+                               : parsed->ad_breaks[0].playout_limit;
+      ASSERT_TRUE(offset.has_value());
+      EXPECT_EQ(offset->InMicroseconds(), expected);
+    }
+  }
+}
+
+TEST(HlsParserTest, ChecksFrameRateConversionRange) {
+  const auto playlist = [](std::string_view rate) {
+    return std::string(
+               "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,"
+               "CODECS=\"avc1.64001f\",FRAME-RATE=") +
+           std::string(rate) + "\nvideo.m3u8\n";
+  };
+  for (const std::string_view rate :
+       {"9223372036854775", "99999999999999999999"}) {
+    const auto parsed = ParseHlsPlaylist(playlist(rate));
+    EXPECT_FALSE(parsed.ok()) << rate;
+    EXPECT_NE(parsed.status().message().find("FRAME-RATE"),
+              std::string_view::npos);
+  }
+  const auto parsed = ParseHlsPlaylist(playlist("29.97"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_EQ(video->tracks.size(), 1U);
+  const auto& format = std::get<VideoTrackFormat>(video->tracks[0]->format);
+  EXPECT_EQ(format.frame_rate, penumbra::Rational::Create(2997, 100));
 }
 
 }
