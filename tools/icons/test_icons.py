@@ -256,6 +256,38 @@ class LiteralLintTest(unittest.TestCase):
         self.assertFalse(check_literals.violations(
             'Path(ellipseIn: CGRect(x: 2, y: 2, width: 20, height: 20))', 'ui.js'))
 
+    def test_detects_swift_path_rectangle_operations(self):
+        for value in (
+            'Path(roundedRect: CGRect(x: 1, y: 2, width: 20, height: 18), cornerRadius: 2)',
+            'Path(roundedRect: .init(x: -1, y: .5, width: 2e1, height: 18), cornerSize: size)',
+            'path.addRect(CGRect(x: 1, y: 2, width: 20, height: 18))',
+            'path.addEllipse(in: .init(x: 1, y: 2, width: 20, height: 18))',
+            'path.addRoundedRect(in: CGRect(x: 1, y: 2, width: 20, height: 18), cornerSize: size)',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(len(check_literals.violations(value, 'ui.swift')), 1)
+        for value in (
+            'Path(roundedRect: bounds, cornerRadius: 2)',
+            'path.addRect(bounds)',
+            'path.addEllipse(in: CGRect(x: x, y: 2, width: 20, height: 18))',
+            'path.addRoundedRect(in: CGRect(x: 1, y: 2, width: 20 * scale, height: 18), cornerSize: size)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.swift'))
+        self.assertFalse(check_literals.violations(
+            'path.addRect(CGRect(x: 1, y: 2, width: 20, height: 18))', 'ui.js'))
+
+    def test_scans_swift_rectangle_operations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text(
+                'let path = Path()\n'
+                'path.addEllipse(in: CGRect(x: 1, y: 2, width: 20, height: 18))\n'
+                'path.addRect(bounds)\n')
+            self.assertEqual(check_literals.check(root), ['antumbra/apple/Controls.swift:2: literal icon path'])
+
     def test_detects_swift_arc_literals(self):
         for value in (
             'path.addArc(center: CGPoint(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)',
