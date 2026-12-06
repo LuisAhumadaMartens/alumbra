@@ -84,8 +84,26 @@ PATTERNS = (
 )
 
 
+CANVAS_PATTERNS = tuple(
+    re.compile(
+        r'\.\s*' + method + r'\s*\(\s*'
+        + r'\s*,\s*'.join([SVG_NUMBER] * count) + ending
+    )
+    for method, count, ending in (
+        ('arc', 3, r'\s*,'),
+        ('arcTo', 5, r'\s*,?\s*\)'),
+        ('ellipse', 4, r'\s*,'),
+        ('rect', 4, r'\s*,?\s*\)'),
+        ('roundRect', 4, r'\s*[,)]'),
+    )
+)
+
+
 def violations(text, name):
-    return [f'{name}:{text.count(chr(10), 0, match.start()) + 1}: literal icon path' for pattern in PATTERNS for match in pattern.finditer(text)]
+    patterns = PATTERNS
+    if str(name).endswith(('.js', '.jsx', '.mjs', '.ts', '.tsx')):
+        patterns += CANVAS_PATTERNS
+    return [f'{name}:{text.count(chr(10), 0, match.start()) + 1}: literal icon path' for pattern in patterns for match in pattern.finditer(text)]
 
 
 def check(root):
