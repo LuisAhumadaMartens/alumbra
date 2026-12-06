@@ -186,6 +186,36 @@ TEST(CeaDecoderTest, IgnoresMalformedTripletAndResetsState) {
   EXPECT_TRUE(decoder.Push(padding, 0.0).empty());
 }
 
+TEST(CeaDecoderTest, SkipsExtendedC2ParametersBeforeText) {
+  const std::array<std::array<uint8_t, 12>, 4> cases = {{
+      {0xFF, 0x04, 0x26, 0xFE, 0x10, 0x07, 0xFE, 0x41, 0x00, 0xFE, 0x00, 0x00},
+      {0xFF, 0x04, 0x26, 0xFE, 0x10, 0x0F, 0xFE, 0x42, 0x41, 0xFE, 0x00, 0x00},
+      {0xFF, 0x04, 0x26, 0xFE, 0x10, 0x17, 0xFE, 0x42, 0x43, 0xFE, 0x41, 0x00},
+      {0xFF, 0x04, 0x26, 0xFE, 0x10, 0x1F, 0xFE, 0x42, 0x43, 0xFE, 0x44, 0x41},
+  }};
+  for (size_t group = 0; group < cases.size(); ++group) {
+    for (uint8_t code = 0; code < 8; ++code) {
+      auto data = cases[group];
+      data[5] = static_cast<uint8_t>(group * 8 + code);
+      CeaDecoder decoder;
+      const auto output = decoder.Push(data, 2.0);
+      ASSERT_FALSE(output.empty()) << "C2 code " << static_cast<int>(data[5]);
+      EXPECT_EQ(output.back().text, "A")
+          << "C2 code " << static_cast<int>(data[5]);
+    }
+  }
+}
+
+TEST(CeaDecoderTest, TruncatedExtendedC2DoesNotConsumeNextServiceBlock) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 12> data = {0xFF, 0x04, 0x24, 0xFE, 0x10, 0x18,
+                                        0xFE, 0x42, 0x43, 0xFE, 0x41, 0x5A};
+  const auto output = decoder.Push(data, 2.0);
+  ASSERT_EQ(output.size(), 1U);
+  EXPECT_EQ(output.front().service, 2);
+  EXPECT_EQ(output.front().text, "Z");
+}
+
 TEST(CeaDecoderTest, DecodesDtvccServiceTextAndWindowAnchor) {
   CeaDecoder decoder;
   const std::array<uint8_t, 6> data = {0xFF, 0x02, 0x21, 0xFE, 0x41, 0x00};
