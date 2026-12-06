@@ -261,6 +261,16 @@ TEST(SniffTest, WhitespaceOnlyInputKeepsTheBudgetGrowing) {
   EXPECT_EQ(Sniff(blanks, true).outcome, SniffOutcome::kUndecided);
 }
 
+TEST(SniffTest, PartialHlsAfterWhitespaceGrowsOrStopsAtTheLimit) {
+  const auto prefix = Bytes(std::string(kSniffBytes, ' ') + "#EXT");
+  const auto result = Sniff(prefix, false);
+  ASSERT_EQ(result.outcome, SniffOutcome::kNeedMoreBytes);
+  EXPECT_GT(result.wanted_bytes, prefix.size());
+  EXPECT_LE(result.wanted_bytes, kMaxSniffBytes);
+  const auto capped = Bytes(std::string(kMaxSniffBytes - 4, ' ') + "#EXT");
+  EXPECT_EQ(Sniff(capped, false).outcome, SniffOutcome::kUndecided);
+}
+
 TEST(SniffTest, TextThatIsNotXmlOrHlsIsLeftToTieBreakers) {
   ExpectDecided(Sniff(Bytes("#EXT-X-NOT-FIRST\n"), true, Hints("m3u8")),
                 SourceType::kHls, TypeSignal::kExtension);
