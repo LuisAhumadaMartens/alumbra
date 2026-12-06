@@ -1185,12 +1185,17 @@ absl::StatusOr<DurationParts> ParseDurationParts(std::string_view text) {
 
 absl::StatusOr<std::int64_t> CalendarDurationMicros(const DurationParts& parts,
                                                     absl::Time anchor) {
-  if (parts.years > std::numeric_limits<std::int64_t>::max() / 12) {
+  constexpr std::int64_t kMaxCalendarMonths = 12 * 100'000;
+  if (parts.years > kMaxCalendarMonths / 12 ||
+      parts.months > kMaxCalendarMonths) {
     return InvalidManifest("xs:duration calendar value overflows");
   }
   const absl::TimeZone utc = absl::UTCTimeZone();
   const absl::CivilSecond civil = absl::ToCivilSecond(anchor, utc);
   const std::int64_t total_months = (parts.years * 12) + parts.months;
+  if (total_months > kMaxCalendarMonths) {
+    return InvalidManifest("xs:duration calendar value overflows");
+  }
   const absl::CivilMonth month =
       absl::CivilMonth(civil.year(), civil.month()) + total_months;
   const absl::CivilDay month_end = absl::CivilDay(month + 1) - 1;
