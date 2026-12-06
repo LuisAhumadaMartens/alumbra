@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
@@ -833,6 +834,48 @@ TEST(HlsParserTest, KeepsSessionSteeringAndLowLatencyModelFields) {
   EXPECT_EQ(first.sequence_number, 42);
   ASSERT_EQ(first.hls_parts.size(), 1U);
   EXPECT_TRUE(first.hls_parts[0].independent);
+}
+
+TEST(HlsParserTest, ResolvesImplicitPartRangesFromPreviousPart) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-PART:DURATION=0.5,URI=\"media.mp4\",BYTERANGE=\"10@5\"\n"
+      "#EXT-X-PART:DURATION=0.5,URI=\"media.mp4\",BYTERANGE=\"20\"\n"
+      "#EXTINF:1,\nmedia.mp4\n"
+      "#EXT-X-PART:DURATION=0.5,URI=\"media.mp4\",BYTERANGE=\"5@30\"\n"
+      "#EXT-X-PART:DURATION=0.5,URI=\"media.mp4\",BYTERANGE=\"3\"\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto segment =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index()->At(0);
+  ASSERT_EQ(segment.hls_parts.size(), 2U);
+  ASSERT_TRUE(segment.hls_parts[1].byte_range.has_value());
+  EXPECT_EQ(segment.hls_parts[1].byte_range->offset, 15);
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->trailing_parts.size(), 2U);
+  ASSERT_TRUE(parsed->hls->trailing_parts[1].byte_range.has_value());
+  EXPECT_EQ(parsed->hls->trailing_parts[1].byte_range->offset, 35);
+}
+
+TEST(HlsParserTest, RejectsInvalidImplicitAndOverflowingPartRanges) {
+  for (const std::string_view parts : {
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\",BYTERANGE=\"10\"\n",
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\",BYTERANGE=\"10@0\"\n"
+           "#EXT-X-PART:DURATION=0.5,URI=\"b\",BYTERANGE=\"10\"\n",
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\",BYTERANGE=\"10@0\"\n"
+           "#EXTINF:1,\na\n"
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\",BYTERANGE=\"10\"\n",
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\",BYTERANGE=\"10@0\"\n"
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\"\n"
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\",BYTERANGE=\"10\"\n",
+           "#EXT-X-PART:DURATION=0.5,URI=\"a\","
+           "BYTERANGE=\"2@9223372036854775806\"\n",
+       }) {
+    const auto parsed =
+        ParseHlsPlaylist(std::string("#EXTM3U\n#EXT-X-TARGETDURATION:4\n") +
+                         std::string(parts) + "#EXTINF:1,\na\n");
+    EXPECT_EQ(parsed.status().code(), absl::StatusCode::kInvalidArgument)
+        << parts;
+  }
 }
 
 TEST(HlsParserTest, MasterPresentationTypeFollowsLoadedMediaPlaylists) {
