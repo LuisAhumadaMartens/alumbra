@@ -1500,7 +1500,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                             SegmentStart(fetch::StreamKind::kAudio, audio,
                                          position, snap, position));
     }
-    return {.presentation_time = position, .decode_time = decode};
+    const penumbra::MediaTime presentation = std::max(position, decode);
+    return {.presentation_time = presentation, .decode_time = decode};
   }
 
   void DoSeek(penumbra::SeekTicket ticket,
