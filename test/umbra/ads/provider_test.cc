@@ -1,6 +1,7 @@
 #include "umbra/ads/provider.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -250,6 +251,35 @@ TEST(AdProviderEventTest, ReentrantProgressDoesNotRepeatQuartiles) {
   });
   provider.ReportProgress(penumbra::TimeDelta::FromSeconds(10));
   EXPECT_EQ(quartiles, (std::vector<std::uint8_t>{1, 2, 3}));
+}
+
+TEST(AdProviderEventTest, CallbackRetainsMutableStateAcrossEvents) {
+  BuiltInAdProvider provider(
+      [](const AdRequest&, std::vector<AdBreak>&) { return ProviderResult{}; });
+  std::vector<int> counts;
+  provider.SetEventCallback(
+      [&counts, count = 0](const AdProviderEvent&) mutable {
+        counts.push_back(++count);
+      });
+  provider.ContentComplete();
+  provider.ContentComplete();
+  EXPECT_EQ(counts, (std::vector<int>{1, 2}));
+}
+
+TEST(AdProviderEventTest, CallbackCanClearItselfDuringDelivery) {
+  BuiltInAdProvider provider(
+      [](const AdRequest&, std::vector<AdBreak>&) { return ProviderResult{}; });
+  auto token = std::make_shared<int>(42);
+  std::weak_ptr<int> weak = token;
+  bool alive = false;
+  provider.SetEventCallback([&provider, &alive, token](const AdProviderEvent&) {
+    provider.SetEventCallback({});
+    alive = *token == 42;
+  });
+  token.reset();
+  provider.ContentComplete();
+  EXPECT_TRUE(alive);
+  EXPECT_TRUE(weak.expired());
 }
 
 }
