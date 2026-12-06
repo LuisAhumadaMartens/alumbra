@@ -1,5 +1,10 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+lux_add_test(NAME android_elf_alignment_unit
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${PROJECT_SOURCE_DIR}/tools/android" -p "test_*.py"
+  LABELS unit)
+
 add_test(NAME shared_icons_codegen
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/generate.py" --check)
 add_test(NAME shared_icons_golden
@@ -297,6 +302,12 @@ if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
   add_test(NAME settings_codegen_generator
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover
       -s "${PROJECT_SOURCE_DIR}/tools/settings" -p "test_generate.py")
+  add_test(NAME abi_codegen_generator
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${PROJECT_SOURCE_DIR}/tools/settings" -p "test_abi.py")
+  add_test(NAME apple_framework_headers
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${PROJECT_SOURCE_DIR}/tools/apple" -p "test_build_xcframework.py")
   add_test(NAME error_catalogue_generator
     COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/errors/generate_test.py")
