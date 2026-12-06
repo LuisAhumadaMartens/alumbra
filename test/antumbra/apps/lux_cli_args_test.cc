@@ -1,5 +1,15 @@
+#ifdef __APPLE__
+#include <_locale_posix2008.h>
+#include <_types/_locale_t.h>
+#else
+#include <clocale>
+#endif
+
 #include <cstdint>
+#include <cstdlib>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -31,6 +41,40 @@ TEST(ArgumentsTest, RejectsMissingSource) {
 TEST(ArgumentsTest, RejectsInvalidStartTime) {
   const ParseResult result = ParseArguments({"--start", "-1", "movie.mkv"});
   EXPECT_EQ(result.error, "--start requires a non-negative time in seconds");
+}
+
+TEST(ArgumentsTest, ParsesDecimalStartTimesIndependentlyOfLocale) {
+  const std::unique_ptr<std::remove_pointer_t<locale_t>, decltype(&freelocale)>
+      locale(newlocale(LC_NUMERIC_MASK, "de_DE.UTF-8", nullptr), &freelocale);
+  if (!locale) {
+    GTEST_SKIP() << "German UTF-8 locale is unavailable";
+  }
+  auto* const previous = uselocale(locale.get());
+  ASSERT_NE(previous, nullptr);
+  const double native_decimal = std::strtod("1,25", nullptr);
+  const ParseResult result = ParseArguments({"--start", "1.25e1", "movie.mkv"});
+  const ParseResult comma = ParseArguments({"--start", "1,25", "movie.mkv"});
+  EXPECT_NE(uselocale(previous), nullptr);
+  EXPECT_DOUBLE_EQ(native_decimal, 1.25);
+  EXPECT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.start_seconds.has_value());
+  EXPECT_DOUBLE_EQ(*result.options.start_seconds, 12.5);
+  EXPECT_FALSE(comma.error.empty());
+}
+
+TEST(ArgumentsTest, RejectsInvalidFloatingPointStartTimes) {
+  for (const std::string value :
+       {"", "+1", " 1", "1 ", "1x", "nan", "inf", "1e9999", "1e-9999"}) {
+    EXPECT_FALSE(ParseArguments({"--start", value, "movie.mkv"}).error.empty())
+        << value;
+  }
+}
+
+TEST(ArgumentsTest, AcceptsRepresentableSubnormalStartTime) {
+  const auto result = ParseArguments({"--start", "5e-324", "movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.start_seconds.has_value());
+  EXPECT_GT(*result.options.start_seconds, 0.0);
 }
 
 TEST(SettingsTest, ListsGeneratedSettingsAndDefaults) {
@@ -65,6 +109,20 @@ TEST(SettingsTest, ParsesAssignmentsIntoTypedValues) {
   EXPECT_EQ(std::get<std::int64_t>(result.assignments[1].value), 250);
   EXPECT_EQ(std::get<std::vector<std::string>>(result.assignments[2].value),
             (std::vector<std::string>{"player", "buffer"}));
+}
+
+TEST(SettingsTest, ParsesFiniteFloatingPointAssignments) {
+  Options options;
+  options.assignments = {"playback.rate.min=.5", "playback.rate.max=2e0"};
+  const AssignmentParseResult result = ParseAssignments(options);
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_EQ(result.assignments.size(), 2U);
+  EXPECT_DOUBLE_EQ(std::get<double>(result.assignments[0].value), 0.5);
+  EXPECT_DOUBLE_EQ(std::get<double>(result.assignments[1].value), 2.0);
+  for (const std::string value : {"+1", "1 ", "nan", "1e9999", "1e-9999"}) {
+    options.assignments = {"playback.rate.min=" + value};
+    EXPECT_FALSE(ParseAssignments(options).error.empty()) << value;
+  }
 }
 
 }
