@@ -487,6 +487,19 @@ TEST(HlsParserTest, MapsSessionKeyFormatsAndWarnsForUnknownFormats) {
   EXPECT_NE(warnings.front().find("unknown key system"), std::string::npos);
 }
 
+TEST(HlsParserTest, RejectsEmptyKeyFormatVersions) {
+  for (const std::string_view tag : {"EXT-X-KEY", "EXT-X-SESSION-KEY"}) {
+    const std::string input =
+        "#EXTM3U\n#" + std::string(tag) +
+        ":METHOD=AES-128,URI=\"key\",KEYFORMATVERSIONS=\"\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000\nmedia.m3u8\n";
+    const auto parsed = ParseHlsPlaylist(input);
+    ASSERT_FALSE(parsed.ok()) << tag;
+    EXPECT_NE(parsed.status().message().find("KEYFORMATVERSIONS"),
+              std::string_view::npos);
+  }
+}
+
 TEST(HlsParserTest, RetainsUnknownKeyFormatAsEncryptedWithoutWarningSink) {
   const auto parsed = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
