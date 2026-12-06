@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLAYER_HEADER = ROOT / "umbra/player/include/umbra/player/player.h"
 EVENTS_HEADER = ROOT / "umbra/player/include/umbra/player/events.h"
-ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/c_api.h"
+ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/abi.h"
 SWIFT_HEADER = ROOT / "tools/apple/swiftpm-consumer/Sources/LuxConsumer/LuxPlayer.swift"
 PLAYER_BINDINGS = {
     "Create": ("LuxPlayer.init", "Bound through lux_player_create."),

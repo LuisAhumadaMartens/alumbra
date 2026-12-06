@@ -30,6 +30,7 @@
 #include "umbra/observability/metrics.h"
 #include "umbra/observability/statistics_model.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/event_queue.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
@@ -530,8 +531,13 @@ class Player::Impl {
         descriptions.has_value() && std::holds_alternative<bool>(*descriptions)
             ? std::get<bool>(*descriptions)
             : false;
+    const auto snapshot = settings_.impl_->Store().TakeSnapshot();
+    const pipeline::CmcdOptions cmcd{
+        .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),
+        .query = snapshot.Get(settings::kNetworkCmcdMode) ==
+                 settings::NetworkCmcdMode::kQuery};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
-                           preferred_languages, prefer_descriptions);
+                           preferred_languages, prefer_descriptions, cmcd);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {
