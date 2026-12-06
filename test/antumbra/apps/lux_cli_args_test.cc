@@ -49,7 +49,7 @@ TEST(ArgumentsTest, ParsesDecimalStartTimesIndependentlyOfLocale) {
   if (!locale) {
     GTEST_SKIP() << "German UTF-8 locale is unavailable";
   }
-  const auto previous = uselocale(locale.get());
+  auto* const previous = uselocale(locale.get());
   ASSERT_NE(previous, nullptr);
   const double native_decimal = std::strtod("1,25", nullptr);
   const ParseResult result = ParseArguments({"--start", "1.25e1", "movie.mkv"});
