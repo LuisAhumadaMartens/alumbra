@@ -216,6 +216,67 @@ TEST(CeaDecoderTest, TruncatedExtendedC2DoesNotConsumeNextServiceBlock) {
   EXPECT_EQ(output.front().text, "Z");
 }
 
+std::vector<uint8_t> Make708Packet(std::vector<uint8_t> packet) {
+  if (packet.size() % 2 == 0) {
+    packet.push_back(0);
+  }
+  std::vector<uint8_t> data = {
+      0xFF, static_cast<uint8_t>((packet.size() + 1) / 2), packet.front()};
+  for (size_t i = 1; i < packet.size(); i += 2) {
+    data.insert(data.end(), {0xFE, packet[i], packet[i + 1]});
+  }
+  return data;
+}
+
+TEST(CeaDecoderTest, SkipsFixedLengthExtendedC3ParametersBeforeText) {
+  for (uint8_t code = 0x80; code <= 0x8F; ++code) {
+    const size_t count = code < 0x88 ? 4 : 5;
+    std::vector<uint8_t> packet = {static_cast<uint8_t>(0x20 + 2 + count + 1),
+                                   0x10, code};
+    packet.insert(packet.end(), count, 0x42);
+    packet.push_back(0x41);
+    CeaDecoder decoder;
+    const auto output = decoder.Push(Make708Packet(packet), 2.0);
+    ASSERT_EQ(output.size(), 1U) << static_cast<int>(code);
+    EXPECT_EQ(output.back().text, "A") << static_cast<int>(code);
+  }
+}
+
+TEST(CeaDecoderTest, SkipsVariableLengthExtendedC3ParametersBeforeText) {
+  for (uint8_t code = 0x90; code <= 0x9F; ++code) {
+    for (const uint8_t length : {0, 1, 5, 26}) {
+      for (const uint8_t segment : {0x80, 0xA0, 0xC0, 0xE0}) {
+        std::vector<uint8_t> packet = {
+            static_cast<uint8_t>(0x20 + 3 + length + 1), 0x10, code,
+            static_cast<uint8_t>(segment | length)};
+        packet.insert(packet.end(), length, 0x42);
+        packet.push_back(0x41);
+        CeaDecoder decoder;
+        const auto output = decoder.Push(Make708Packet(packet), 2.0);
+        ASSERT_EQ(output.size(), 1U) << static_cast<int>(code);
+        EXPECT_EQ(output.back().text, "A") << static_cast<int>(code);
+      }
+    }
+  }
+}
+
+TEST(CeaDecoderTest, TruncatedExtendedC3DoesNotConsumeNextServiceBlock) {
+  for (const std::vector<uint8_t>& block :
+       {std::vector<uint8_t>{0x10, 0x80, 0x42, 0x43, 0x44},
+        std::vector<uint8_t>{0x10, 0x88, 0x42, 0x43, 0x44, 0x45},
+        std::vector<uint8_t>{0x10, 0x90},
+        std::vector<uint8_t>{0x10, 0x9F, 0xE3, 0x42, 0x43}}) {
+    std::vector<uint8_t> packet = {static_cast<uint8_t>(0x20 + block.size())};
+    packet.insert(packet.end(), block.begin(), block.end());
+    packet.insert(packet.end(), {0x41, 0x5A});
+    CeaDecoder decoder;
+    const auto output = decoder.Push(Make708Packet(packet), 2.0);
+    ASSERT_EQ(output.size(), 1U);
+    EXPECT_EQ(output.front().service, 2);
+    EXPECT_EQ(output.front().text, "Z");
+  }
+}
+
 TEST(CeaDecoderTest, DecodesDtvccServiceTextAndWindowAnchor) {
   CeaDecoder decoder;
   const std::array<uint8_t, 6> data = {0xFF, 0x02, 0x21, 0xFE, 0x41, 0x00};
