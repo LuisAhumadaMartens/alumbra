@@ -2567,10 +2567,10 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
     if (!period_end.ok()) {
       return period_end.status();
     }
-    auto period = ParsePeriod(
-        root, *periods[i], i, period_start, period_duration, metadata.base_urls,
-        metadata.manifest_url, metadata.anchor, metadata.publish_time,
-        presentation);
+    auto period =
+        ParsePeriod(root, *periods[i], i, period_start, period_duration,
+                    metadata.base_urls, metadata.manifest_url, metadata.anchor,
+                    metadata.publish_time, presentation);
     if (!period.ok()) {
       return period.status();
     }
