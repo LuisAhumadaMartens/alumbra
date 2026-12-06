@@ -460,6 +460,34 @@ struct Timing {
   double tick_rate = 1.0;
 };
 
+absl::StatusOr<double> ParseTickRate(const Node& root, double frame_rate,
+                                     bool has_frame_rate) {
+  const std::string tick_rate_value = Attribute(root, "tickRate");
+  if (!tick_rate_value.empty()) {
+    const auto parsed = Number(tick_rate_value);
+    if (!parsed.has_value() || *parsed <= 0.0) {
+      return Invalid("invalid TTML tick rate");
+    }
+    return *parsed;
+  }
+  const std::string sub_frame_rate = Attribute(root, "subFrameRate");
+  if (!has_frame_rate || sub_frame_rate.empty()) {
+    return has_frame_rate ? frame_rate : 1.0;
+  }
+  std::uint64_t parsed_rate = 0;
+  const char* const first = std::to_address(sub_frame_rate.begin());
+  const char* const last = std::to_address(sub_frame_rate.end());
+  const auto parsed = std::from_chars(first, last, parsed_rate);
+  if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
+    return Invalid("invalid TTML sub-frame rate");
+  }
+  const double tick_rate = frame_rate * static_cast<double>(parsed_rate);
+  if (!std::isfinite(tick_rate)) {
+    return Invalid("invalid TTML tick rate");
+  }
+  return tick_rate;
+}
+
 absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
   Timing timing;
   double frame_rate = 30.0;
@@ -484,30 +512,12 @@ absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
     }
   }
   timing.frame_rate = frame_rate;
-  const std::string tick_rate_value = Attribute(root, "tickRate");
-  if (!tick_rate_value.empty()) {
-    const auto parsed = Number(tick_rate_value);
-    if (!parsed.has_value() || *parsed <= 0.0) {
-      return Invalid("invalid TTML tick rate");
-    }
-    timing.tick_rate = *parsed;
-  } else {
-    timing.tick_rate = frame_rate_value.empty() ? 1.0 : frame_rate;
-    const std::string sub_frame_rate = Attribute(root, "subFrameRate");
-    if (!frame_rate_value.empty() && !sub_frame_rate.empty()) {
-      std::uint64_t parsed_rate = 0;
-      const char* const first = std::to_address(sub_frame_rate.begin());
-      const char* const last = std::to_address(sub_frame_rate.end());
-      const auto parsed = std::from_chars(first, last, parsed_rate);
-      if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
-        return Invalid("invalid TTML sub-frame rate");
-      }
-      timing.tick_rate *= static_cast<double>(parsed_rate);
-      if (!std::isfinite(timing.tick_rate)) {
-        return Invalid("invalid TTML tick rate");
-      }
-    }
+  const auto tick_rate =
+      ParseTickRate(root, frame_rate, !frame_rate_value.empty());
+  if (!tick_rate.ok()) {
+    return tick_rate.status();
   }
+  timing.tick_rate = *tick_rate;
   return timing;
 }
 
