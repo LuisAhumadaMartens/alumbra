@@ -1,4 +1,5 @@
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_keycode.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -159,6 +160,51 @@ TEST_F(DesktopWindowLifetimeTest, PlayerMayBeDestroyedBeforeWindow) {
   window_.reset();
   EXPECT_FALSE(port_->CreateVideoSink(penumbra::OutputMode::kTexture).ok());
   sink.reset();
+}
+
+TEST_F(DesktopWindowLifetimeTest, KeyboardMuteControlsPlayer) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  static_cast<void>(window_->RenderFrame());
+  ASSERT_FALSE(player_->muted());
+
+  SDL_Event event{};
+  event.type = SDL_EVENT_KEY_DOWN;
+  event.key.key = SDLK_M;
+  event.key.down = true;
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_TRUE(player_->muted());
+
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_FALSE(player_->muted());
+}
+
+TEST_F(DesktopWindowLifetimeTest, KeyboardVolumeControlsPlayer) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  static_cast<void>(window_->RenderFrame());
+  ASSERT_DOUBLE_EQ(player_->volume(), 1.0);
+
+  SDL_Event event{};
+  event.type = SDL_EVENT_KEY_DOWN;
+  event.key.key = SDLK_DOWN;
+  event.key.down = true;
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_LT(player_->volume(), 1.0);
+  const double lowered = player_->volume();
+
+  event.key.key = SDLK_UP;
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_GT(player_->volume(), lowered);
+  EXPECT_DOUBLE_EQ(player_->volume(), 1.0);
 }
 
 }
