@@ -32,6 +32,8 @@ struct FakeFaults {
   bool transport_callback_after_stop = false;
   bool transport_arrival_regresses = false;
   bool fallback_retains_recipients = false;
+  bool elementary_samples_before_streams = false;
+  bool elementary_duplicate_error = false;
 };
 
 class FakePlayer;
