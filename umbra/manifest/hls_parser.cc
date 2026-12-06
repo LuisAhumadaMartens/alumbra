@@ -898,7 +898,7 @@ class HlsParser {
     if (!Integer(line.substr(15), &bitrate) || bitrate <= 0) {
       return Failure(line_number_, "EXT-X-BITRATE", "invalid value");
     }
-    pending_bitrate_kbps_ = bitrate;
+    active_bitrate_kbps_ = bitrate;
     return absl::OkStatus();
   }
 
@@ -1319,7 +1319,7 @@ class HlsParser {
 
   absl::Status HandleProgramId(std::string_view line) {
     std::int32_t program_id = 0;
-    if (!Integer(line.substr(16), &program_id)) {
+    if (!Integer(line.substr(18), &program_id)) {
       return Failure(line_number_, "EXT-X-PROGRAM-ID", "invalid value");
     }
     hls_.program_id = program_id;
@@ -1398,7 +1398,9 @@ class HlsParser {
     segment.byte_range = pending_range_;
     segment.discontinuity_sequence = current_discontinuity_;
     segment.gap = pending_gap_;
-    segment.bitrate_kbps = pending_bitrate_kbps_;
+    if (!pending_range_.has_value()) {
+      segment.bitrate_kbps = active_bitrate_kbps_;
+    }
     segment.program_date_time = pending_program_date_time_;
     segment.init_index = active_init_index_;
     segment.key_index = active_key_index_;
@@ -1410,7 +1412,6 @@ class HlsParser {
     pending_duration_.reset();
     pending_range_.reset();
     pending_gap_ = false;
-    pending_bitrate_kbps_.reset();
     if (pending_program_date_time_) {
       *pending_program_date_time_ += absl::Microseconds(duration_us);
     }
@@ -2005,7 +2006,7 @@ class HlsParser {
   std::optional<PlaylistVariant> pending_variant_;
   std::optional<double> pending_duration_;
   std::optional<ByteRange> pending_range_;
-  std::optional<std::int64_t> pending_bitrate_kbps_;
+  std::optional<std::int64_t> active_bitrate_kbps_;
   std::optional<std::int64_t> range_cursor_;
   std::optional<std::uint32_t> active_init_index_;
   std::optional<std::uint32_t> active_key_index_;
