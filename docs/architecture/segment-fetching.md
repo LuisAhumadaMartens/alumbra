@@ -196,9 +196,10 @@ Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond s
 metadata is preserved when specified. When it is absent and the index response begins at offset zero with adjacent,
 complete `ftyp` and `moov` boxes before the `sidx`, the resolver infers their combined byte range as initialisation.
 The fetcher reuses those bytes from the index response. Other layouts are not inferred. When unencrypted
-initialisation and index ranges overlap or are adjacent in the same resource, the fetcher requests their union and
-passes only the index bytes to the resolver. Other cases use separate requests. A SegmentBase without an index range
-fetches the complete resource.
+initialisation and index ranges share a resource, the fetcher requests their union if they overlap, are adjacent, or
+the gap is at most 64 KiB and no larger than the sum of their lengths. It passes only the index bytes to the resolver.
+Larger gaps and other cases use separate requests to bound unnecessary transfers. A SegmentBase without an index
+range fetches the complete resource.
 
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
