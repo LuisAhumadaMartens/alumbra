@@ -1,5 +1,6 @@
 #include "umbra/manifest/dash_live.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <functional>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -403,6 +405,74 @@ TEST(DashAvailabilityTest, DynamicTemplateIsBoundedByPublishTimeAndOffset) {
   EXPECT_TRUE(parsed->periods.front()->duration.is_unknown());
 }
 
+TEST(DashAvailabilityTest, FuturePeriodTemplatesRespectPublishHorizon) {
+  for (const std::string_view addressing :
+       {"duration='2'/>",
+        "><SegmentTimeline><S t='10' d='2' r='-1'/>"
+        "</SegmentTimeline></SegmentTemplate>"}) {
+    for (const auto& [publish, offset, expected] : std::vector<
+             std::tuple<std::string_view, std::string_view, std::size_t>>{
+             {"00:00:08", "0", 0},
+             {"00:00:10", "0", 0},
+             {"00:00:08", "3", 0},
+             {"00:00:08", "4", 1},
+             {"00:00:12", "0", 1}}) {
+      const std::string xml =
+          "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+          "publishTime='1970-01-01T" +
+          std::string(publish) +
+          "Z'><Period start='PT10S'><AdaptationSet id='v' mimeType='video/mp4'>"
+          "<Representation id='r' bandwidth='100'><SegmentTemplate "
+          "timescale='1' presentationTimeOffset='10' startNumber='7' "
+          "media='s-$Number$-$Time$.m4s' availabilityTimeOffset='" +
+          std::string(offset) + "' " + std::string(addressing) +
+          "</Representation></AdaptationSet></Period></MPD>";
+      SCOPED_TRACE(xml);
+      auto parsed = ParseDashMpd(xml);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      const auto* index = parsed->periods.front()
+                              ->switching_sets.front()
+                              ->tracks.front()
+                              ->segments.Index();
+      ASSERT_NE(index, nullptr);
+      ASSERT_EQ(index->size(), expected);
+      if (expected != 0) {
+        EXPECT_EQ(index->At(0).sequence_number, 7);
+        EXPECT_EQ(index->At(0).start, penumbra::MediaTime::FromSeconds(10));
+        EXPECT_EQ(index->At(0).uri, "s-7-10.m4s");
+      } else {
+        auto window = DashAvailableWindow(*parsed, absl::UnixEpoch(),
+                                          absl::ZeroDuration());
+        ASSERT_TRUE(window.ok()) << window.status();
+        EXPECT_EQ(window->start, penumbra::MediaTime::FromSeconds(10));
+        EXPECT_EQ(window->available_end, penumbra::MediaTime::FromSeconds(10));
+        auto position = DashLiveStartPosition(*parsed, absl::UnixEpoch(),
+                                              absl::ZeroDuration(), 0);
+        ASSERT_TRUE(position.ok()) << position.status();
+        EXPECT_EQ(parsed->FindPeriod(*position), parsed->periods.front().get());
+      }
+    }
+  }
+}
+
+TEST(DashAvailabilityTest, InfiniteAvailabilityOffsetKeepsUnboundedFallback) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+      "publishTime='1970-01-01T00:00:08Z'><Period start='PT10S'>"
+      "<AdaptationSet id='v' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'><SegmentTemplate "
+      "duration='2' media='s-$Number$.m4s' availabilityTimeOffset='INF'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* index = parsed->periods.front()
+                          ->switching_sets.front()
+                          ->tracks.front()
+                          ->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->size(), 1);
+}
+
 TEST(DashRefreshPlanTest, UsesMinimumUpdatePeriodAndLocation) {
   Presentation presentation = LivePresentation();
   presentation.live->minimum_update_period =
@@ -603,7 +673,7 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
   (*refresher)->Start();
   environment.FastForwardBy(absl::Seconds(1));
   ASSERT_EQ(transport->Requests().size(), 1U);
-  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22";
+  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22%2Cst%3Dl";
   EXPECT_EQ(transport->Requests()[0]->request.url,
             "https://origin.test/live.mpd?token=1&" + query);
   penumbra::HttpResponseHead head;
