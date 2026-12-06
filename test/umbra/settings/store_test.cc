@@ -67,6 +67,26 @@ TEST_F(StoreTest, ExplicitStyleValuesOverrideAuthorValuesFieldByField) {
   EXPECT_TRUE(opacity.default_is_unset);
 }
 
+TEST_F(StoreTest, CaptionColoursRequireSixHexDigits) {
+  for (const auto key :
+       {kTextTextColour, kTextBackgroundColour, kTextWindowColour}) {
+    ASSERT_TRUE(store_.Set(Layer::kUser, key, std::string("#aB12ef")).ok());
+    for (const char* invalid :
+         {"", "#123", "#12345678", "123456", "#12345g", "#12345\n"}) {
+      EXPECT_TRUE(absl::IsInvalidArgument(
+          store_.Set(Layer::kUser, key, std::string(invalid))))
+          << invalid;
+      EXPECT_EQ(store_.Get(key), "#aB12ef");
+    }
+  }
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromString(Layer::kUser, "text.text_colour", "#xyzxyz")));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.SetTyped(
+      Layer::kUser, "text.background_colour", std::string("#1122"))));
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromAssignment(Layer::kUser, "text.window_colour=#11223344")));
+}
+
 TEST_F(StoreTest, EachLayerOverridesLowerOnesAndResetRestoresTheLowerValue) {
   const Key<std::int64_t> key = kNetworkRetryMaxAttempts;
   ASSERT_TRUE(store_.Set(Layer::kPortDefault, key, 5).ok());
