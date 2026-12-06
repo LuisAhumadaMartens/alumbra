@@ -3,8 +3,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <umbra/c_api/abi.h>
-#include <umbra/c_api/error_codes.h>
+
+#include "abi.h"
+#include "error_codes.h"
 
 #ifdef __cplusplus
 extern "C" {

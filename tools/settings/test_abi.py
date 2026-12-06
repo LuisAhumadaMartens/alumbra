@@ -109,8 +109,8 @@ class AbiGeneratorTest(unittest.TestCase):
     def test_c_api_includes_generated_declarations_without_replacing_other_types(self):
         header = (ROOT / "umbra/c_api/include/umbra/c_api/c_api.h").read_text(
             encoding="utf-8")
-        self.assertIn("#include <umbra/c_api/abi.h>", header)
-        self.assertIn("#include <umbra/c_api/error_codes.h>", header)
+        self.assertIn('#include "abi.h"', header)
+        self.assertIn('#include "error_codes.h"', header)
         self.assertNotIn("#define LUX_STATUS_", header)
         self.assertNotIn("#define LUX_EVENT_", header)
         self.assertIn("typedef struct lux_statistics {", header)

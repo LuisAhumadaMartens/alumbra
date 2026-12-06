@@ -43,6 +43,9 @@ Catalogue code `LUX-1012`.
 \def LUX_ERROR_NETWORK_RANGE_UNSATISFIABLE
 Catalogue code `LUX-1013`.
 
+\def LUX_ERROR_NETWORK_TLS_POST_QUANTUM_REQUIRED
+Catalogue code `LUX-1014`.
+
 \def LUX_ERROR_MANIFEST_INVALID
 Catalogue code `LUX-2001`.
 
@@ -66,6 +69,18 @@ Catalogue code `LUX-4004`.
 
 \def LUX_ERROR_DRM_LICENSE_DENIED
 Catalogue code `LUX-5001`.
+
+\def LUX_ERROR_DRM_CONFIGURATION_UNSUPPORTED
+Catalogue code `LUX-5002`.
+
+\def LUX_ERROR_DRM_SESSION_INVALID_STATE
+Catalogue code `LUX-5003`.
+
+\def LUX_ERROR_DRM_BACKEND_FAILURE
+Catalogue code `LUX-5004`.
+
+\def LUX_ERROR_DRM_BACKEND_OPERATION_FAILED
+Catalogue code `LUX-5005`.
 
 \def LUX_ERROR_TEXT_INVALID
 Catalogue code `LUX-6001`.
