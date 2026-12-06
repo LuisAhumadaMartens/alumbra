@@ -294,7 +294,11 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                               : source::CmcdStreamingFormat::kHls;
   data.stream_type =
       dynamic ? source::CmcdStreamType::kLive : source::CmcdStreamType::kVod;
-  if (item_kind == ItemKind::kKey) {
+  if (item_kind == ItemKind::kIndex) {
+    data.object_type = config.format == CmcdFormat::kHls
+                           ? source::CmcdObjectType::kManifest
+                           : source::CmcdObjectType::kOther;
+  } else if (item_kind == ItemKind::kKey) {
     data.object_type = source::CmcdObjectType::kKey;
   } else if (item_kind == ItemKind::kInit) {
     data.object_type = source::CmcdObjectType::kInitialization;
@@ -329,14 +333,25 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
 
 absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
                           const std::optional<CmcdConfig>& config,
-                          StreamKind kind, ItemKind item_kind,
+                          StreamKind kind, const Item& item,
                           std::optional<std::int64_t> bandwidth, bool dynamic) {
-  if (!config.has_value() ||
-      (item_kind != ItemKind::kKey && item_kind != ItemKind::kInit &&
-       item_kind != ItemKind::kMedia)) {
+  if (!config.has_value()) {
     return absl::OkStatus();
   }
-  return AddCmcd(request, *config, kind, item_kind, bandwidth, dynamic);
+  if (item.kind == ItemKind::kIndex) {
+    const auto index_source = item.location.source;
+    const bool hls =
+        config->format == CmcdFormat::kHls &&
+        index_source == manifest::IndexLocation::Source::kHlsMediaPlaylist;
+    const bool dash =
+        config->format == CmcdFormat::kDash &&
+        (index_source == manifest::IndexLocation::Source::kDashSegmentBase ||
+         index_source == manifest::IndexLocation::Source::kDashSegmentIndexBox);
+    if (!hls && !dash) {
+      return absl::OkStatus();
+    }
+  }
+  return AddCmcd(request, *config, kind, item.kind, bandwidth, dynamic);
 }
 
 absl::Status HttpStatusError(int status) {
@@ -1274,7 +1289,7 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   request.include_credentials = config_.include_credentials;
   request.connect_timeout = config_.connect_timeout;
   absl::Status cmcd_status =
-      MaybeAddCmcd(request, config_.cmcd, kind, item.kind,
+      MaybeAddCmcd(request, config_.cmcd, kind, item,
                    StreamOf(kind).selection.track->bandwidth_bps,
                    StreamOf(kind).selection.dynamic);
   if (!cmcd_status.ok()) {
