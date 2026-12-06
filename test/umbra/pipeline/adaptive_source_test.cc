@@ -1622,6 +1622,79 @@ TEST(AdaptiveSourceTest, DashRefreshDoesNotReplaceAMissingSelectedPeriod) {
   source->Close();
 }
 
+TEST(AdaptiveSourceTest, RefreshReconcilesAutomaticVideoWhileManuallySelected) {
+  enum class Change { kUpdated, kRemoved, kMoved };
+  for (const auto protocol :
+       {manifest::Protocol::kDash, manifest::Protocol::kHls}) {
+    for (const auto change :
+         {Change::kUpdated, Change::kRemoved, Change::kMoved}) {
+      SCOPED_TRACE(testing::Message()
+                   << "protocol=" << static_cast<int>(protocol)
+                   << " change=" << static_cast<int>(change));
+      base::TestTaskEnvironment environment;
+      AdaptiveSourceConfig config = MakeConfig(environment);
+      manifest::Presentation presentation = *config.presentation;
+      presentation.protocol = protocol;
+      manifest::Period period = *presentation.periods.front();
+      manifest::SwitchingSet video = *period.switching_sets.front();
+      video.tracks.push_back(MakeVideoTrack("m4s", 3, "video-high"));
+      period.switching_sets.front() = manifest::Freeze(video);
+      presentation.periods.front() = manifest::Freeze(period);
+      config.presentation =
+          std::make_shared<const manifest::Presentation>(presentation);
+      auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+      config.transport = transport;
+      const auto runner = config.runner;
+      auto created = AdaptiveSource::Create(std::move(config));
+      ASSERT_TRUE(created.ok()) << created.status();
+      auto source = std::move(*created);
+      const auto sink = std::make_shared<RecordingSink>();
+      runner->PostTask([&] {
+        source->Open(sink);
+        EXPECT_TRUE(source->SelectVideoTrack("video-high"));
+      });
+      environment.RunUntilIdle();
+      ASSERT_EQ(source->SelectedVideoTrackId(), "video-high");
+
+      if (change != Change::kUpdated) {
+        if (change == Change::kMoved) {
+          manifest::SwitchingSet other;
+          other.id = manifest::SwitchingSetId("other");
+          other.type = penumbra::StreamType::kVideo;
+          other.tracks.push_back(video.tracks.front());
+          period.switching_sets.push_back(manifest::Freeze(std::move(other)));
+        }
+        video.tracks.erase(video.tracks.begin());
+      } else {
+        video.tracks.front() =
+            MakeTrackAt("video", penumbra::StreamType::kVideo, 2,
+                        "https://cdn.example/refreshed-video.m4s");
+      }
+      period.switching_sets.front() = manifest::Freeze(std::move(video));
+      presentation.periods.front() = manifest::Freeze(std::move(period));
+      runner->PostTask([&] {
+        EXPECT_TRUE(source
+                        ->UpdatePresentation(
+                            std::make_shared<const manifest::Presentation>(
+                                presentation))
+                        .ok());
+        EXPECT_TRUE(source->ClearVideoTrackSelection());
+      });
+      environment.RunUntilIdle();
+      EXPECT_EQ(source->SelectedVideoTrackId(),
+                change != Change::kUpdated ? "video-high" : "video");
+      if (change == Change::kUpdated) {
+        EXPECT_EQ(source
+                      ->ResolveSeek(penumbra::MediaTime::FromSeconds(3),
+                                    SeekMode::kFast, FastSeekSnap::kPrevious)
+                      .decode_time,
+                  penumbra::MediaTime::FromSeconds(2));
+      }
+      source->Close();
+    }
+  }
+}
+
 TEST(AdaptiveSourceTest, HlsRenditionSelectionStillSearchesAcrossPeriods) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);

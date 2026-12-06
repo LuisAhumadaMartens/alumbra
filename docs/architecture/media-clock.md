@@ -15,6 +15,10 @@ The clock interpolates between updates and bounds its correction speed. A
 large forward difference re-anchors immediately; a backward difference holds
 the clock until audio catches up. A latency or offset change can be slewed over
 an explicit interval.
+The clock applies that transition to its anchor as well as to the raw audio
+position, including across audio updates. Retargeting a transition starts
+from the compensation already reached; hard resynchronisation remains
+available after the transition ends.
 
 The state is published through atomic fields and a sequence counter so readers
 do not take a mutex. Mutations belong to the player's control sequence. A seek
