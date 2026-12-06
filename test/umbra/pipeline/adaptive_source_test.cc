@@ -38,8 +38,12 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/settings/platform.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -515,6 +519,80 @@ TEST(AdaptiveSourceTest, RejectedAudioClosesSourceDuringDemux) {
   EXPECT_EQ(port.LatestPlayer(), nullptr);
   runner->PostTask([&] { machine.reset(); });
   environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+
+  const auto requests = transport->Requests();
+  ASSERT_GE(requests.size(), 2U);
+  const auto session = requests[0].url.find("sid%3D%22");
+  ASSERT_NE(session, std::string::npos);
+  const auto id = requests[0].url.substr(session + 9, 32);
+  EXPECT_EQ(id.size(), 32U);
+  EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string::npos);
+  EXPECT_NE(requests[0].url.find("br%3D1000%2Cot%3Dv%2Csf%3Dd"),
+            std::string::npos);
+  EXPECT_NE(requests[1].url.find("sid%3D%22" + id + "%22"), std::string::npos);
+  EXPECT_TRUE(requests[0].headers.empty());
+}
+
+TEST(AdaptiveSourceTest, SnapshotStillConfiguresCmcdForDirectCallers) {
+  base::TestTaskEnvironment environment;
+  settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kIntegrator,
+                       settings::kNetworkCmcdEnabled, true)
+                  .ok());
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kIntegrator, settings::kNetworkCmcdMode,
+                       settings::NetworkCmcdMode::kQuery)
+                  .ok());
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.settings = store.TakeSnapshot();
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  const auto requests = transport->Requests();
+  ASSERT_FALSE(requests.empty());
+  EXPECT_NE(requests.front().url.find("CMCD="), std::string::npos);
+}
+
+TEST(AdaptiveSourceTest, CmcdOptionsDoNotOverrideRecoveryConfiguration) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd = CmcdOptions{.enabled = true, .query = false};
+  config.recovery.backoff.max_attempts = -1;
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(transport->Requests().empty());
 }
 
 TEST(AdaptiveSourceTest, AudioSelectionLeavesTheVideoRenditionSelected) {

@@ -23,8 +23,15 @@ policy check cover generated files like hand-written ones. Generated files conta
 | `umbra` | `settings/schema/` | `umbra/settings/internal_include/umbra/settings/settings_keys.h`, `umbra/settings/settings_registry.cc`, `umbra/settings/internal_include/umbra/settings/platform.h` |
 | `reference` | `settings/schema/` | `docs/reference/settings/`: the [settings reference](../reference/settings/README.md) pages and `index.json` |
 | `test_all_types` | `tools/settings/fixtures/valid/` | `test/umbra/settings/all_types/`: a registry that exercises all eight types, an alias and a deprecation |
+| `abi` | `tools/settings/abi/schema.toml` | C ABI constants and event payload, plus TypeScript, Kotlin and Swift types under `antumbra/generated/` |
 
-Never edit an output. Fix `tools/settings/emitters/cpp.py` and regenerate.
+Never edit an output. Fix the relevant schema or generator and regenerate.
+
+The ABI schema describes the existing C event layout and constant values.
+The language event types model the payload, not the native structure's memory
+layout; bindings must read the C fields rather than assume a shared layout.
+The separate [error catalogue](errors.md#catalogue-maintenance) supplies error
+codes for all four languages.
 
 ### Pluggable emitters
 

@@ -52,6 +52,7 @@
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
@@ -63,6 +64,18 @@ namespace {
 constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
+
+std::string NewCmcdSessionId() {
+  constexpr std::string_view kHex = "0123456789abcdef";
+  std::random_device random;
+  std::uniform_int_distribution<int> digit(0, 15);
+  std::string id;
+  id.reserve(32);
+  for (int i = 0; i < 32; ++i) {
+    id.push_back(kHex[static_cast<size_t>(digit(random))]);
+  }
+  return id;
+}
 
 base::ErrorDetail ErrorFor(const absl::Status& status) {
   const base::ErrorCode code =
@@ -653,7 +666,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       manifest::ResolveDashUtcOffset(
           *config_.presentation, config_.transport, config_.runner, wall_clock,
           config_.dash_default_utc_timing_url,
-          [weak, wall_clock, delay_ms = config_.dash_start_delay_ms](
+          [weak, delay_ms = config_.dash_start_delay_ms](
               absl::StatusOr<absl::Duration> offset) {
             const std::shared_ptr<Impl> owner = weak.lock();
             if (owner == nullptr || owner->closed_) {
@@ -662,9 +675,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             const absl::Duration utc_offset =
                 offset.ok() ? *offset : absl::ZeroDuration();
             owner->utc_offset_ = utc_offset;
+            const absl::Time now = owner->config_.wall_clock == nullptr
+                                       ? absl::Now()
+                                       : owner->config_.wall_clock();
             const auto start = manifest::DashLiveStartPosition(
-                *owner->config_.presentation, wall_clock(), utc_offset,
-                delay_ms);
+                *owner->config_.presentation, now, utc_offset, delay_ms);
             if (!start.ok()) {
               owner->Fail(start.status());
               return;
@@ -2415,6 +2430,24 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
       !BufferManager::ValidateConfig(config.buffer)) {
     return absl::InvalidArgumentError(
         "adaptive source dependencies are missing");
+  }
+  std::optional<CmcdOptions> cmcd = config.cmcd;
+  if (!cmcd.has_value() && config.settings.has_value()) {
+    cmcd = CmcdOptions{
+        .enabled = config.settings->Get(settings::kNetworkCmcdEnabled),
+        .query = config.settings->Get(settings::kNetworkCmcdMode) ==
+                 settings::NetworkCmcdMode::kQuery};
+  }
+  if (cmcd.has_value()) {
+    config.fetch.cmcd.reset();
+    if (cmcd->enabled) {
+      config.fetch.cmcd = fetch::CmcdConfig{
+          .query = cmcd->query,
+          .session_id = NewCmcdSessionId(),
+          .format = config.presentation->protocol == manifest::Protocol::kDash
+                        ? fetch::CmcdFormat::kDash
+                        : fetch::CmcdFormat::kHls};
+    }
   }
   if (config.settings.has_value()) {
     const settings::Snapshot& snapshot = *config.settings;
