@@ -3,9 +3,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -112,6 +115,62 @@ class TestByteStreamCallbacks final : public ByteStreamCallbacks {
   absl::Status error_result_;
 };
 
+struct ByteStreamRecord {
+  std::optional<ByteStreamInfo> info;
+  std::vector<uint8_t> bytes;
+  std::optional<absl::Status> error;
+  bool ended = false;
+};
+
+class RecordingByteStreamCallbacks final : public ByteStreamCallbacks {
+ public:
+  absl::Status OnOpen(ByteStreamInfo info) override {
+    const std::scoped_lock lock(mutex_);
+    record_.info = std::move(info);
+    condition_.notify_all();
+    return absl::OkStatus();
+  }
+
+  absl::Status OnData(ByteStreamChunk chunk) override {
+    const std::scoped_lock lock(mutex_);
+    const auto bytes = chunk.data.span();
+    record_.bytes.insert(record_.bytes.end(), bytes.begin(), bytes.end());
+    condition_.notify_all();
+    return absl::OkStatus();
+  }
+
+  absl::Status OnEnd() override {
+    const std::scoped_lock lock(mutex_);
+    record_.ended = true;
+    condition_.notify_all();
+    return absl::OkStatus();
+  }
+
+  absl::Status OnError(absl::Status error) override {
+    const std::scoped_lock lock(mutex_);
+    record_.error = std::move(error);
+    condition_.notify_all();
+    return absl::OkStatus();
+  }
+
+  bool WaitForTerminal() {
+    std::unique_lock lock(mutex_);
+    return condition_.wait_for(lock, std::chrono::seconds(3), [this] {
+      return record_.ended || record_.error.has_value();
+    });
+  }
+
+  ByteStreamRecord Snapshot() const {
+    const std::scoped_lock lock(mutex_);
+    return record_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::condition_variable condition_;
+  ByteStreamRecord record_;
+};
+
 TEST(DesktopPortTest, HttpErrorStopsBodyWhileStreamIsRetained) {
   for (const auto& [status, code, callback_failure] :
        std::vector<std::tuple<int, absl::StatusCode, bool>>{
@@ -192,6 +251,259 @@ TEST(DesktopPortTest, HttpByteStreamDeliversSuccessAndEmptyError) {
       callbacks->ExpectOnlyError(absl::StatusCode::kNotFound);
     }
   }
+}
+
+TEST(DesktopPortTest, RejectsMalformedAndMismatchedPartialContentRanges) {
+  struct InvalidPartialRange {
+    std::string content_range;
+    uint64_t offset;
+    std::optional<uint64_t> length;
+    std::string body;
+  };
+  for (const auto& test_case : std::vector<InvalidPartialRange>{
+           {"not-a-range/4", 2, 2, "xy"},
+           {"bytes 1-2/4", 2, 2, "xy"},
+           {"bytes 2-4/4", 2, 2, "xy"},
+           {"bytes +2-3/4", 2, 2, "xy"},
+           {"bytes 0-18446744073709551615/*", 0,
+            std::numeric_limits<uint64_t>::max(), "xy"},
+           {"bytes 2-2/10", 2, 3, "x"},
+           {"bytes 2-2/10", 2, std::nullopt, "x"}}) {
+    SCOPED_TRACE(test_case.content_range);
+    auto server = test::HttpTestServer::Start(
+        false, [&test_case](test::ServerConnection& connection,
+                            const test::ServerRequest&) {
+          test::SendResponse(
+              connection, 206,
+              {{.name = "Content-Range", .value = test_case.content_range}},
+              test_case.body);
+        });
+    ASSERT_TRUE(server.ok()) << server.status();
+    auto port = CreatePort(HeadlessOptions());
+    ASSERT_TRUE(port.ok()) << port.status();
+    auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/invalid-range";
+    request.offset = test_case.offset;
+    request.length = test_case.length;
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    ASSERT_TRUE(callbacks->WaitForTerminal());
+    const ByteStreamRecord record = callbacks->Snapshot();
+    EXPECT_FALSE(record.info.has_value());
+    EXPECT_TRUE(record.bytes.empty());
+    ASSERT_TRUE(record.error.has_value());
+    EXPECT_EQ(record.error->code(), absl::StatusCode::kDataLoss);
+    EXPECT_FALSE(record.ended);
+  }
+}
+
+TEST(DesktopPortTest, RejectsPartialContentWithoutRequestingARange) {
+  auto server = test::HttpTestServer::Start(
+      false,
+      [](test::ServerConnection& connection, const test::ServerRequest&) {
+        test::SendResponse(connection, 206,
+                           {{.name = "Content-Range", .value = "bytes 0-2/10"}},
+                           "abc");
+      });
+  ASSERT_TRUE(server.ok()) << server.status();
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+  ByteStreamRequest request;
+  request.url = (*server)->BaseUrl() + "/unsolicited-range";
+  auto stream =
+      (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_TRUE(callbacks->WaitForTerminal());
+  const ByteStreamRecord record = callbacks->Snapshot();
+  EXPECT_FALSE(record.info.has_value());
+  EXPECT_TRUE(record.bytes.empty());
+  ASSERT_TRUE(record.error.has_value());
+  EXPECT_EQ(record.error->code(), absl::StatusCode::kDataLoss);
+  EXPECT_FALSE(record.ended);
+}
+
+TEST(DesktopPortTest, RejectsMalformedAndInconsistentUnsatisfiedRanges) {
+  for (const auto& [offset, content_range] :
+       std::vector<std::pair<uint64_t, std::string>>{{1, "bytes */4"},
+                                                     {5, "bytes */*"},
+                                                     {5, "bytes */bad"},
+                                                     {5, "bytes 0-1/4"}}) {
+    SCOPED_TRACE(offset);
+    SCOPED_TRACE(content_range);
+    auto server = test::HttpTestServer::Start(
+        false, [&content_range](test::ServerConnection& connection,
+                                const test::ServerRequest&) {
+          test::SendResponse(
+              connection, 416,
+              {{.name = "Content-Range", .value = content_range}}, "");
+        });
+    ASSERT_TRUE(server.ok()) << server.status();
+    auto port = CreatePort(HeadlessOptions());
+    ASSERT_TRUE(port.ok()) << port.status();
+    auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/invalid-range";
+    request.offset = offset;
+    request.length = 1;
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    ASSERT_TRUE(callbacks->WaitForTerminal());
+    const ByteStreamRecord record = callbacks->Snapshot();
+    EXPECT_FALSE(record.info.has_value());
+    EXPECT_TRUE(record.bytes.empty());
+    ASSERT_TRUE(record.error.has_value());
+    EXPECT_EQ(record.error->code(), absl::StatusCode::kDataLoss);
+    EXPECT_FALSE(record.ended);
+  }
+}
+
+TEST(DesktopPortTest, AcceptsPartialContentWithUnknownTotalSize) {
+  auto server = test::HttpTestServer::Start(
+      false,
+      [](test::ServerConnection& connection, const test::ServerRequest&) {
+        test::SendResponse(connection, 206,
+                           {{.name = "Content-Range", .value = "bytes 1-3/*"}},
+                           "abc");
+      });
+  ASSERT_TRUE(server.ok()) << server.status();
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+  ByteStreamRequest request;
+  request.url = (*server)->BaseUrl() + "/unknown-total";
+  request.offset = 1;
+  request.length = 3;
+  auto stream =
+      (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_TRUE(callbacks->WaitForTerminal());
+  const ByteStreamRecord record = callbacks->Snapshot();
+  ASSERT_TRUE(record.info.has_value());
+  EXPECT_TRUE(record.info->seekable);
+  EXPECT_FALSE(record.info->size.has_value());
+  EXPECT_EQ(record.bytes, (std::vector<uint8_t>{'a', 'b', 'c'}));
+  EXPECT_TRUE(record.ended);
+  EXPECT_FALSE(record.error.has_value());
+}
+
+TEST(DesktopPortTest, IgnoredRangeResponsesAreSlicedAndCapped) {
+  auto server = test::HttpTestServer::Start(
+      false,
+      [](test::ServerConnection& connection, const test::ServerRequest&) {
+        test::SendResponse(
+            connection, 200,
+            {{.name = "Content-Type", .value = "application/octet-stream"}},
+            "0123456789");
+      });
+  ASSERT_TRUE(server.ok()) << server.status();
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+
+  for (const auto& [length, expected] :
+       std::vector<std::pair<uint64_t, std::vector<uint8_t>>>{
+           {3, {'2', '3', '4'}}, {0, {}}}) {
+    SCOPED_TRACE(length);
+    auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/ignored-range";
+    request.offset = 2;
+    request.length = length;
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    ASSERT_TRUE(callbacks->WaitForTerminal());
+    const ByteStreamRecord record = callbacks->Snapshot();
+    ASSERT_TRUE(record.info.has_value());
+    EXPECT_EQ(record.info->size, 10U);
+    EXPECT_EQ(record.bytes, expected);
+    EXPECT_TRUE(record.ended);
+    EXPECT_FALSE(record.error.has_value());
+  }
+}
+
+TEST(DesktopPortTest, StopsIgnoredRangeResponsesAfterRequestedBytesArrive) {
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  for (const uint64_t length : {3, 0}) {
+    SCOPED_TRACE(length);
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool release = false;
+    auto server = test::HttpTestServer::Start(
+        false,
+        [&](test::ServerConnection& connection, const test::ServerRequest&) {
+          if (!test::SendHead(
+                  connection, 200,
+                  {{.name = "Content-Length", .value = "1000000000"}})) {
+            return;
+          }
+          connection.Write("0123456789");
+          std::unique_lock lock(mutex);
+          condition.wait(lock, [&] { return release; });
+        });
+    ASSERT_TRUE(server.ok()) << server.status();
+    auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+    ByteStreamRequest request;
+    request.url = (*server)->BaseUrl() + "/long-response";
+    request.offset = 2;
+    request.length = length;
+    auto stream =
+        (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+    ASSERT_TRUE(stream.ok()) << stream.status();
+    const bool ended = callbacks->WaitForTerminal();
+    {
+      const std::scoped_lock lock(mutex);
+      release = true;
+    }
+    condition.notify_all();
+    (*server)->Stop();
+    ASSERT_TRUE(ended);
+    const ByteStreamRecord record = callbacks->Snapshot();
+    ASSERT_TRUE(record.info.has_value());
+    EXPECT_EQ(record.info->size, 1000000000U);
+    const std::vector<uint8_t> expected =
+        length == 0 ? std::vector<uint8_t>{}
+                    : std::vector<uint8_t>{'2', '3', '4'};
+    EXPECT_EQ(record.bytes, expected);
+    EXPECT_TRUE(record.ended);
+    EXPECT_FALSE(record.error.has_value());
+  }
+}
+
+TEST(DesktopPortTest, OverflowingRangeEndIsSentAsOpenEndedRange) {
+  auto server = test::HttpTestServer::Start(
+      false,
+      [](test::ServerConnection& connection, const test::ServerRequest&) {
+        test::SendResponse(connection, 416,
+                           {{.name = "Content-Range", .value = "bytes */10"}},
+                           "");
+      });
+  ASSERT_TRUE(server.ok()) << server.status();
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  auto callbacks = std::make_shared<RecordingByteStreamCallbacks>();
+  ByteStreamRequest request;
+  request.url = (*server)->BaseUrl() + "/overflowing-range";
+  request.offset = std::numeric_limits<uint64_t>::max();
+  request.length = 2;
+  auto stream =
+      (*port)->ByteStreamProviders()[1]->Open(std::move(request), callbacks);
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_TRUE(callbacks->WaitForTerminal());
+  const ByteStreamRecord record = callbacks->Snapshot();
+  ASSERT_TRUE(record.info.has_value());
+  EXPECT_EQ(record.info->size, 10U);
+  EXPECT_TRUE(record.bytes.empty());
+  EXPECT_TRUE(record.ended);
+  EXPECT_FALSE(record.error.has_value());
+  const auto requests = (*server)->Requests();
+  ASSERT_EQ(requests.size(), 1U);
+  EXPECT_EQ(requests.front().headers.at("range"),
+            "bytes=18446744073709551615-");
 }
 
 absl::Status CreateVideoPlayer(DesktopPortOptions options,
