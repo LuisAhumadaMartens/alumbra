@@ -37,7 +37,8 @@ class FakeHarness final : public PortHarness {
       : port_(std::move(control), faults),
         elementary_samples_before_streams_(
             faults.elementary_samples_before_streams),
-        elementary_duplicate_error_(faults.elementary_duplicate_error) {}
+        elementary_duplicate_error_(faults.elementary_duplicate_error),
+        elementary_ignore_pause_(faults.elementary_ignore_pause) {}
 
   Port& UnderTest() override { return port_; }
 
@@ -154,6 +155,7 @@ class FakeHarness final : public PortHarness {
     script.streams = fixture.streams;
     script.samples = fixture.samples;
     script.samples_before_streams = elementary_samples_before_streams_;
+    script.ignore_pause = elementary_ignore_pause_;
     port_.ElementaryStreams().SetScript(std::move(script));
     return fixture;
   }
@@ -179,6 +181,7 @@ class FakeHarness final : public PortHarness {
   FakePort port_;
   bool elementary_samples_before_streams_;
   bool elementary_duplicate_error_;
+  bool elementary_ignore_pause_;
 };
 
 PortCase MakeCase(std::string name, FakeFaults faults) {
@@ -232,6 +235,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.elementary_samples_before_streams = true}));
   cases.push_back(MakeCase("broken_elementary_duplicate_error",
                            {.elementary_duplicate_error = true}));
+  cases.push_back(MakeCase("broken_elementary_ignores_pause",
+                           {.elementary_ignore_pause = true}));
   return cases;
 }
 
