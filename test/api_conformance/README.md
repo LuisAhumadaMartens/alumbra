@@ -48,9 +48,7 @@ this suite.
 
 ## Known deviations
 
-| Issue | WPT case | Behaviour |
-|-------|----------|-----------|
-| [#408](https://github.com/LuisAhumadaMartens/lux/issues/408) | `error-sequence.html` | `loadstart` is queued synchronously instead of at a stable state. |
+No known deviations are tracked here.
 
 ## Event traces
 
