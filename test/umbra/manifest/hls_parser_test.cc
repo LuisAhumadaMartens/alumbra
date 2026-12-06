@@ -974,12 +974,21 @@ TEST(HlsParserTest, StrictRefreshValidatesMergedEndOnNextAttributes) {
   ASSERT_TRUE(permissive_base.ok()) << permissive_base.status();
   const auto strict_without_range = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
-      "#EXT-X-DATERANGE:ID=other,CLASS=\"example\"\n"
       "#EXTINF:4,\na.ts\n",
       options);
   ASSERT_TRUE(strict_without_range.ok()) << strict_without_range.status();
   EXPECT_FALSE(
       RefreshPresentation(*permissive_base, *strict_without_range).ok());
+
+  const auto permissive_without_range =
+      ParseHlsPlaylist("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n",
+                       permissive_options);
+  ASSERT_TRUE(permissive_without_range.ok())
+      << permissive_without_range.status();
+  const auto relaxed = RefreshPresentation(*base, *permissive_without_range);
+  ASSERT_TRUE(relaxed.ok()) << relaxed.status();
+  ASSERT_TRUE((*relaxed)->hls.has_value());
+  EXPECT_FALSE((*relaxed)->hls->strict_date_ranges);
 }
 
 TEST(HlsParserTest, RepeatedDateRangeConflictFollowsStrictMode) {
