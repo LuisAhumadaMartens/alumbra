@@ -39,6 +39,7 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
+#include "umbra/source/http_byte_stream_provider.h"
 #include "umbra/source/scheme_registry.h"
 #include "umbra/source/source_resolver.h"
 
@@ -136,6 +137,63 @@ TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("list-and-sidx.mpd", "fake://example.test/manifest.mpd");
 }
 
+TEST_F(SourceRouterTest, ResolvesDashRequestsAgainstRedirectedManifestUrl) {
+  constexpr std::string_view origin_url =
+      "https://origin.test/old/manifest.mpd";
+  constexpr std::string_view final_url = "https://edge.test/new/manifest.mpd";
+  for (const bool with_base_url : {false, true}) {
+    SCOPED_TRACE(with_base_url);
+    const std::string manifest =
+        std::string("<MPD type='static' mediaPresentationDuration='PT2S'>") +
+        (with_base_url ? "<BaseURL>assets/</BaseURL>" : "") +
+        "<Period id='p'><AdaptationSet id='v' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='1000'>"
+        "<SegmentTemplate initialization='init.mp4' media='$Number$.m4s' "
+        "duration='2'/></Representation></AdaptationSet></Period></MPD>";
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto provider = source::HttpByteStreamProvider::Create(
+        {.transport = transport_, .runner = runner_, .redactor = redactor_},
+        {});
+    ASSERT_TRUE(provider.ok()) << provider.status();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(*provider).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create(std::string(origin_url), nullptr, DefaultTextOptions(),
+                         {}, false, {});
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    environment_.RunUntilIdle();
+    ASSERT_EQ(transport_->Requests().size(), 1U);
+    EXPECT_EQ(transport_->Requests()[0]->request.url, origin_url);
+    penumbra::HttpResponseHead head;
+    head.status = 200;
+    head.final_url = std::string(final_url);
+    head.headers = {
+        {.name = "Content-Type", .value = "application/dash+xml"},
+        {.name = "Content-Length", .value = std::to_string(manifest.size())}};
+    ASSERT_TRUE(
+        transport_->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+    transport_->Chunk(0,
+                      std::vector<uint8_t>(manifest.begin(), manifest.end()));
+    transport_->Complete(0, 200, manifest.size());
+    environment_.RunUntilIdle();
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_EQ(transport_->Requests().size(), 3U);
+    const std::string base_url = with_base_url ? "https://edge.test/new/assets/"
+                                               : "https://edge.test/new/";
+    EXPECT_EQ(transport_->Requests()[1]->request.url, base_url + "init.mp4");
+    EXPECT_EQ(transport_->Requests()[2]->request.url, base_url + "1.m4s");
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
 TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
   const std::string mpd =
       "<MPD type=\"static\" mediaPresentationDuration=\"PT6S\">"
@@ -200,10 +258,13 @@ TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
 }
 
 TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
-  const std::string manifest =
-      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
-      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
-  for (int mode = 0; mode != 3; ++mode) {
+  for (int scenario = 0; scenario != 6; ++scenario) {
+    const int mode = scenario % 3;
+    const bool live = scenario >= 3;
+    const std::string manifest = std::string(
+                                     "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+                                     "#EXTINF:4,\nsegment.ts\n") +
+                                 (live ? "" : "#EXT-X-ENDLIST\n");
     pipeline::CmcdOptions options{.enabled = mode != 0, .query = mode == 2};
     provider_ = std::make_shared<source::test::FakeStreamProvider>(
         std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
@@ -235,6 +296,17 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
         });
     EXPECT_EQ(has_header, mode == 1);
     EXPECT_EQ(request.url.find("CMCD=") != std::string::npos, mode == 2);
+    if (mode == 1) {
+      EXPECT_TRUE(std::ranges::any_of(
+          request.headers, [live](const penumbra::HttpHeader& header) {
+            return header.name == "CMCD-Session" &&
+                   header.value.find(live ? ",st=l" : ",st=v") !=
+                       std::string::npos;
+          }));
+    } else if (mode == 2) {
+      EXPECT_NE(request.url.find(live ? "%2Cst%3Dl" : "%2Cst%3Dv"),
+                std::string::npos);
+    }
     ASSERT_TRUE(
         runner_->PostTask([source = routed.get()] { source->Close(); }));
     environment_.RunUntilIdle();

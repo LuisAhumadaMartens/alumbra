@@ -22,14 +22,26 @@ int64_t Clamp(int64_t value) {
 }
 
 int64_t Advance(int64_t position, int64_t elapsed_us, double rate) {
+  if (elapsed_us == 0) {
+    return Clamp(position);
+  }
   const long double amount = static_cast<long double>(elapsed_us) * rate;
-  if (amount > static_cast<long double>(std::numeric_limits<int64_t>::max())) {
+  if (amount >= static_cast<long double>(std::numeric_limits<int64_t>::max())) {
     return std::numeric_limits<int64_t>::max() - 1;
   }
-  if (amount < static_cast<long double>(std::numeric_limits<int64_t>::min())) {
+  if (amount <= static_cast<long double>(std::numeric_limits<int64_t>::min())) {
     return std::numeric_limits<int64_t>::min() + 2;
   }
-  return Clamp(position + static_cast<int64_t>(amount));
+  const auto delta = static_cast<int64_t>(amount);
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  if (delta > 0 && position > kMax - delta) {
+    return kMax;
+  }
+  if (delta < 0 && position < kMin - delta) {
+    return kMin;
+  }
+  return Clamp(position + delta);
 }
 
 }
@@ -188,6 +200,9 @@ void MediaClock::UpdateAudio(const AudioClockUpdate& update,
     return;
   }
   State state = ReadState();
+  if (update.observed_at_us < state.audio_observed_us) {
+    return;
+  }
   const int64_t latency = update.output_latency.is_finite()
                               ? update.output_latency.InMicroseconds()
                               : state.latency_us;

@@ -181,6 +181,56 @@ class IconGoldenTest(unittest.TestCase):
 
 
 class LiteralLintTest(unittest.TestCase):
+    def test_detects_svg_polygon_literals(self):
+        for value in (
+            '<polygon points="0,0 24,0 12,24"/>',
+            "<polyline\n points='-.5,+1e1 2.5,-3 4,5' />",
+            '<polygon points={"0 0 24 0 12 24"} />',
+            '<polyline points={`0,0 12,24`} />',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            '<polygon points={coordinates} />',
+            '<polygon points={makePoints("0,0 24,0")} />',
+            '<polygon points={"0,0 24,0" + extra} />',
+            '<polygon points={`0,0 ${edge}`} />',
+            '<polygon points="0,0 variable" />',
+            '<polygon /><other points="0,0 1,1" />',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_svg_polygon_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('const icon = <svg>\n<polygon points={"0,0 24,0 12,24"}/>\n</svg>')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:2: literal icon path'])
+
+    def test_detects_swift_arc_literals(self):
+        for value in (
+            'path.addArc(center: CGPoint(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)',
+            'path.addRelativeArc(\n center: .init(x: -.5, y: 1e1),\n radius: +2.5, startAngle: 0, delta: .pi)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            'path.addArc(center: position, radius: radius, startAngle: 0, endAngle: .pi, clockwise: false)',
+            'path.addArc(center: CGPoint(x: 1, y: 2), radius: 8 * scale, startAngle: 0, endAngle: .pi, clockwise: false)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_swift_arc_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text('let path = Path()\npath.addArc(center: .init(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)')
+            self.assertEqual(check_literals.check(root), ['antumbra/apple/Controls.swift:2: literal icon path'])
+
     def test_detects_vector_paths(self):
         for value in ('<path\n d="M 0 0 L 2 2 Z"/>', '<path android:pathData="M 0 0 L 2 2 Z"/>', 'const shape = "M 0 0 L 2 2 Z";', 'context.moveTo(2, 4);', 'Polygon({{1, 2}, {3, 4}})'):
             self.assertTrue(check_literals.violations(value, 'ui'), value)

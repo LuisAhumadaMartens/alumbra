@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
@@ -29,6 +30,27 @@ TEST(MediaClockTest, AdvancesAtHalfAndDoublePlaybackRates) {
     clock.SetPaused(false, 0);
     EXPECT_EQ(clock.Now(4'000'000), MediaTime::FromSeconds(4.0 * rate));
   }
+}
+
+TEST(MediaClockTest, SaturatesAtFiniteMaximumWhenPositionAndElapsedOverflow) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kMax - 100), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(200), MediaTime::FromMicroseconds(kMax));
+  EXPECT_EQ(clock.Now(201), MediaTime::FromMicroseconds(kMax));
+}
+
+TEST(MediaClockTest, OverflowingRateProductKeepsAnchorAndSaturates) {
+  MediaClock clock;
+  clock.Reset(MediaTime::FromSeconds(1), 0);
+  clock.SetRate(std::numeric_limits<double>::max(), 0);
+  clock.SetResampleRatio(2.0, 0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromSeconds(1));
+  EXPECT_EQ(clock.Now(1), MediaTime::FromMicroseconds(
+                              std::numeric_limits<int64_t>::max() - 1));
 }
 
 TEST(MediaClockTest, AppliesLatencyAndAudioOffsetToTheAudiblePosition) {
@@ -91,6 +113,51 @@ TEST(MediaClockTest, AudioPositionInterpolationDoesNotRewind) {
     EXPECT_GE(current, previous);
     previous = current;
   }
+}
+
+TEST(MediaClockTest, OlderAudioObservationDoesNotReplaceNewerPosition) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(200),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 200'000},
+                    200'000);
+  clock.UpdateAudio({.media_time = MediaTime::FromSeconds(5),
+                     .output_latency = TimeDelta::FromMilliseconds(50),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 100'000},
+                    210'000);
+  EXPECT_EQ(clock.Now(210'000), MediaTime::FromMilliseconds(210));
+  EXPECT_EQ(clock.Now(300'000), MediaTime::FromMilliseconds(300));
+}
+
+TEST(MediaClockTest, ResetRejectsObservationsFromBeforeSeek) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromSeconds(5),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 5'000'000},
+                    5'000'000);
+  clock.Reset(MediaTime::Zero(), 6'000'000);
+  clock.SetPaused(false, 6'000'000);
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(200),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 5'900'000},
+                    6'000'000);
+  EXPECT_EQ(clock.Now(6'000'000), MediaTime::Zero());
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(200),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 6'100'000},
+                    6'100'000);
+  EXPECT_EQ(clock.Now(6'100'000), MediaTime::FromMilliseconds(200));
 }
 
 TEST(MediaClockTest, BackwardAudioResyncHoldsUntilAudioCatchesUp) {

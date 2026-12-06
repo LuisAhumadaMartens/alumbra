@@ -18,6 +18,12 @@ PATTERNS = (
     re.compile(r'<path\b[^>]*\bd\s*=\s*["\']', re.IGNORECASE | re.DOTALL),
     re.compile(r'\b(?:android:)?pathData\s*=\s*["\']', re.IGNORECASE),
     re.compile(
+        r'<(?:polygon|polyline)\b[^<>]*?\s+points\s*=\s*(?P<brace>\{\s*)?'
+        r'(?P<quote>["\'`])\s*' + SVG_NUMBER + r'(?:' + SVG_SEPARATOR + SVG_NUMBER
+        + r')+\s*(?P=quote)(?(brace)\s*\})',
+        re.IGNORECASE,
+    ),
+    re.compile(
         r'["\'`]\s*[Mm]\s*' + SVG_NUMBER + SVG_SEPARATOR + SVG_NUMBER
         + r'(?:\s*[MmLlHhVvCcQqSsTtAa](?=[\s,+\-.\d])|\s*[Zz](?=\s*(?:["\'`]|[MmLlHhVvCcQqSsTtAa]))|'
         + SVG_SEPARATOR + SVG_NUMBER + SVG_SEPARATOR + SVG_NUMBER + r')'
@@ -31,6 +37,12 @@ PATTERNS = (
         r'\baddLines\s*\(\s*\[[^\]]*?'
         r'(?:\bCGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER
         + r'\s*,\s*y\s*:\s*' + SVG_NUMBER + r'\s*\)'
+    ),
+    re.compile(
+        r'\b(?:addArc|addRelativeArc)\s*\(\s*center\s*:\s*'
+        r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER
+        + r'\s*,\s*y\s*:\s*' + SVG_NUMBER + r'\s*\)\s*,\s*radius\s*:\s*' + SVG_NUMBER
+        + r'(?=\s*[,)])'
     ),
     re.compile(r'\bPolygon\s*\(\s*\{\s*\{\s*-?\d'),
 )

@@ -20,12 +20,16 @@ bounded negative repeats. For a dynamic MPD, an open final timeline is bounded b
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 An open negative repeat uses that horizon when the final period has no known
-duration. Duration-based templates retain a final segment that starts before a
-fractional period end. Tick conversions avoid intermediate multiplication
-overflow while rejecting results outside the representable range.
+duration. If the publish horizon precedes the final period, its duration-based
+and open-repeat indexes remain empty until segments become available, including
+any finite availability offset. Duration-based templates retain a final segment
+that starts before a fractional period end. Tick conversions avoid intermediate
+multiplication overflow while rejecting results outside the representable range.
 `endNumber` limits timeline and duration-based templates before the segment
 limit is checked. Earlier timeline runs consume their share of the numbered
 range; a final open repeat still needs a finite period or publish horizon.
+Dynamic periods with a known duration are not yet bounded by the publish
+horizon.
 
 When a dynamic MPD has a timed period without a duration followed by periods
 without determinable starts, the parser omits that early-available tail from

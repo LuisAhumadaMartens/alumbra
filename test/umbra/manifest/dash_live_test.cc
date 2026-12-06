@@ -1,5 +1,6 @@
 #include "umbra/manifest/dash_live.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <functional>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -403,6 +405,74 @@ TEST(DashAvailabilityTest, DynamicTemplateIsBoundedByPublishTimeAndOffset) {
   EXPECT_TRUE(parsed->periods.front()->duration.is_unknown());
 }
 
+TEST(DashAvailabilityTest, FuturePeriodTemplatesRespectPublishHorizon) {
+  for (const std::string_view addressing :
+       {"duration='2'/>",
+        "><SegmentTimeline><S t='10' d='2' r='-1'/>"
+        "</SegmentTimeline></SegmentTemplate>"}) {
+    for (const auto& [publish, offset, expected] : std::vector<
+             std::tuple<std::string_view, std::string_view, std::size_t>>{
+             {"00:00:08", "0", 0},
+             {"00:00:10", "0", 0},
+             {"00:00:08", "3", 0},
+             {"00:00:08", "4", 1},
+             {"00:00:12", "0", 1}}) {
+      const std::string xml =
+          "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+          "publishTime='1970-01-01T" +
+          std::string(publish) +
+          "Z'><Period start='PT10S'><AdaptationSet id='v' mimeType='video/mp4'>"
+          "<Representation id='r' bandwidth='100'><SegmentTemplate "
+          "timescale='1' presentationTimeOffset='10' startNumber='7' "
+          "media='s-$Number$-$Time$.m4s' availabilityTimeOffset='" +
+          std::string(offset) + "' " + std::string(addressing) +
+          "</Representation></AdaptationSet></Period></MPD>";
+      SCOPED_TRACE(xml);
+      auto parsed = ParseDashMpd(xml);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      const auto* index = parsed->periods.front()
+                              ->switching_sets.front()
+                              ->tracks.front()
+                              ->segments.Index();
+      ASSERT_NE(index, nullptr);
+      ASSERT_EQ(index->size(), expected);
+      if (expected != 0) {
+        EXPECT_EQ(index->At(0).sequence_number, 7);
+        EXPECT_EQ(index->At(0).start, penumbra::MediaTime::FromSeconds(10));
+        EXPECT_EQ(index->At(0).uri, "s-7-10.m4s");
+      } else {
+        auto window = DashAvailableWindow(*parsed, absl::UnixEpoch(),
+                                          absl::ZeroDuration());
+        ASSERT_TRUE(window.ok()) << window.status();
+        EXPECT_EQ(window->start, penumbra::MediaTime::FromSeconds(10));
+        EXPECT_EQ(window->available_end, penumbra::MediaTime::FromSeconds(10));
+        auto position = DashLiveStartPosition(*parsed, absl::UnixEpoch(),
+                                              absl::ZeroDuration(), 0);
+        ASSERT_TRUE(position.ok()) << position.status();
+        EXPECT_EQ(parsed->FindPeriod(*position), parsed->periods.front().get());
+      }
+    }
+  }
+}
+
+TEST(DashAvailabilityTest, InfiniteAvailabilityOffsetKeepsUnboundedFallback) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+      "publishTime='1970-01-01T00:00:08Z'><Period start='PT10S'>"
+      "<AdaptationSet id='v' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'><SegmentTemplate "
+      "duration='2' media='s-$Number$.m4s' availabilityTimeOffset='INF'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* index = parsed->periods.front()
+                          ->switching_sets.front()
+                          ->tracks.front()
+                          ->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->size(), 1);
+}
+
 TEST(DashRefreshPlanTest, UsesMinimumUpdatePeriodAndLocation) {
   Presentation presentation = LivePresentation();
   presentation.live->minimum_update_period =
@@ -603,7 +673,7 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
   (*refresher)->Start();
   environment.FastForwardBy(absl::Seconds(1));
   ASSERT_EQ(transport->Requests().size(), 1U);
-  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22";
+  const std::string query = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22same%22%2Cst%3Dl";
   EXPECT_EQ(transport->Requests()[0]->request.url,
             "https://origin.test/live.mpd?token=1&" + query);
   penumbra::HttpResponseHead head;
@@ -622,6 +692,71 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
   ASSERT_EQ(transport->Requests().size(), 2U);
   EXPECT_EQ(transport->Requests()[1]->request.url,
             "https://edge.test/new/live.mpd?server=2&x=3&" + query);
+  (*refresher)->Stop();
+}
+
+TEST(DashMpdRefresherTest, PreservesRelativeBaseUrlIdentityAcrossRedirect) {
+  constexpr std::string_view origin_url = "https://origin.test/path/live.mpd";
+  constexpr std::string_view final_url = "https://edge.test/new/live.mpd";
+  std::string initial_xml = SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1);
+  initial_xml.insert(initial_xml.find('>') + 1, "<BaseURL>assets/</BaseURL>");
+  auto initial = ParseDashMpd(initial_xml, origin_url);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const SegmentIndex* initial_index =
+      initial->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(initial_index, nullptr);
+  EXPECT_EQ(initial_index->At(0).uri, "assets/0.m4s");
+  base::TestTaskEnvironment environment;
+  auto transport = std::make_shared<FakeHttpTransport>();
+  std::optional<DashMpdRefreshUpdate> update;
+  std::optional<absl::Status> error;
+  std::string xml = SlidingTimelineMpd("$Time$.m4s", 2, 2, 2, 1);
+  xml.insert(xml.find('>') + 1, "<BaseURL>assets/</BaseURL>");
+  auto refresher = DashMpdRefresher::Create(
+      {.presentation =
+           std::make_shared<const Presentation>(std::move(*initial)),
+       .manifest_url = std::string(origin_url),
+       .transport = transport,
+       .runner =
+           environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .cmcd = std::nullopt,
+       .on_update = [&](absl::StatusOr<DashMpdRefreshUpdate> result) {
+         if (result.ok()) {
+           update = std::move(*result);
+         } else {
+           error = result.status();
+         }
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  (*refresher)->Start();
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 1U);
+  EXPECT_EQ(transport->Requests()[0]->request.url, origin_url);
+
+  penumbra::HttpResponseHead head;
+  head.status = 200;
+  head.final_url = std::string(final_url);
+  ASSERT_TRUE(
+      transport->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+  transport->Chunk(0, std::vector<std::uint8_t>(xml.begin(), xml.end()));
+  transport->Complete(0, 200, xml.size());
+  environment.RunUntilIdle();
+
+  ASSERT_TRUE(update.has_value())
+      << (error.has_value() ? error->ToString() : "no update");
+  EXPECT_EQ(update->manifest_url, final_url);
+  const Track& track =
+      *update->presentation->periods[0]->switching_sets[0]->tracks[0];
+  const auto* extension = std::get_if<DashTrackExtension>(&track.extension);
+  ASSERT_NE(extension, nullptr);
+  ASSERT_EQ(extension->base_urls.size(), 1U);
+  EXPECT_EQ(extension->base_urls[0], "assets/");
+  ASSERT_NE(track.segments.Index(), nullptr);
+  EXPECT_EQ(track.segments.Index()->At(0).uri, "assets/2.m4s");
+  EXPECT_EQ(track.segments.Index()->FirstSequenceNumber(), 2);
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 2U);
+  EXPECT_EQ(transport->Requests()[1]->request.url, final_url);
   (*refresher)->Stop();
 }
 

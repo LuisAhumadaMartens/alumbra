@@ -434,6 +434,12 @@ absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
   }
   if (tracks.empty()) {
     available_end = penumbra::MediaTime::Zero();
+    for (const auto& period : presentation.periods) {
+      if (period != nullptr) {
+        available_end = period->start;
+        break;
+      }
+    }
     earliest = available_end;
   }
   penumbra::MediaTime start = earliest;
@@ -777,6 +783,7 @@ class DashMpdRefresher::Impl final
       data.object_type = source::CmcdObjectType::kManifest;
       data.streaming_format = source::CmcdStreamingFormat::kDash;
       data.session_id = config_.cmcd->session_id;
+      data.stream_type = source::CmcdStreamType::kLive;
       if (config_.cmcd->query) {
         auto query = source::SerializeCmcdQuery(data);
         if (!query.ok()) {

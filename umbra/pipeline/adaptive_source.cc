@@ -20,6 +20,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
@@ -392,7 +393,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
         dash != nullptr && !dash->base_urls.empty()) {
       return DashSources(primary, *dash, base_url_);
     }
-    return {{.pathway_id = base_url_, .track = primary, .base_url = base_url_}};
+    return {{.pathway_id = base_url_,
+             .track = primary,
+             .base_url = base_url_,
+             .cloned = false}};
   }
 
   void OnPathwayClones(
@@ -525,7 +529,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
           }
           sources.push_back({.pathway_id = extension->pathway_id.value_or(""),
                              .track = track,
-                             .base_url = base_url_});
+                             .base_url = base_url_,
+                             .cloned = false});
           AddClones(track, *extension, sources);
         }
       }
@@ -544,7 +549,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
       if (cloned != nullptr) {
         sources.push_back({.pathway_id = clone.id,
                            .track = std::move(cloned),
-                           .base_url = base_url_});
+                           .base_url = base_url_,
+                           .cloned = true});
       }
     }
   }
@@ -557,8 +563,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
     sources.reserve(dash.base_urls.size());
     for (const std::string& url : dash.base_urls) {
       const auto& base_url = url.empty() ? manifest_url : url;
-      sources.push_back(
-          {.pathway_id = base_url, .track = track, .base_url = base_url});
+      sources.push_back({.pathway_id = base_url,
+                         .track = track,
+                         .base_url = base_url,
+                         .cloned = false});
     }
     return sources;
   }
@@ -720,7 +728,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           });
       return absl::OkStatus();
     }
-    return StartFetcher();
+    const absl::Status status = StartFetcher();
+    if (!status.ok()) {
+      Fail(status);
+    }
+    return status;
   }
 
   const manifest::Period* InitialDashPeriod(
@@ -776,7 +788,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (config_.presentation->protocol == manifest::Protocol::kDash) {
       auto status = SelectInitialDashPeriod(fetch_position);
       if (!status.ok()) {
-        Fail(status);
         return status;
       }
     }
@@ -868,7 +879,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (video_track_ != nullptr) {
       absl::Status status = Select(fetch::StreamKind::kVideo, video_track_);
       if (!status.ok()) {
-        Fail(status);
         return status;
       }
       if (closed_) {
@@ -878,7 +888,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (audio_track_ != nullptr) {
       absl::Status status = Select(fetch::StreamKind::kAudio, audio_track_);
       if (!status.ok()) {
-        Fail(status);
         return status;
       }
       if (closed_) {
@@ -888,7 +897,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (video_track_ == nullptr && audio_track_ == nullptr) {
       const absl::Status status =
           absl::InvalidArgumentError("presentation has no audio or video");
-      Fail(status);
       return status;
     }
     return absl::OkStatus();
@@ -1048,6 +1056,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     if (seek_epoch_ != epoch) {
       return absl::AbortedError("presentation update superseded by seek");
+    }
+    if (status.ok() && recovery_ != nullptr) {
+      recovery_->OnTrackUpdated(
+          kind, updated,
+          update.presentation->type == manifest::PresentationType::kDynamic);
     }
     return status;
   }
@@ -1951,7 +1964,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                                    const std::string& language,
                                    const std::vector<manifest::Role>& roles) {
     if (set.type != penumbra::StreamType::kAudio || set.tracks.empty() ||
-        (!language.empty() && set.language != language)) {
+        (!language.empty() &&
+         !absl::EqualsIgnoreCase(set.language, language))) {
       return false;
     }
     return roles.empty() ||
@@ -1977,7 +1991,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     for (const auto& set : period.switching_sets) {
       if (set->type == penumbra::StreamType::kAudio &&
-          set->language == language && !set->tracks.empty()) {
+          absl::EqualsIgnoreCase(set->language, language) &&
+          !set->tracks.empty()) {
         return set.get();
       }
     }
