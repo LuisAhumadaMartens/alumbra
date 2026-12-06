@@ -1458,6 +1458,64 @@ std::string CmcdLiveMpd() {
     </MPD>)";
 }
 
+TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {
+  const std::string initial_xml = R"(
+    <MPD type="dynamic" availabilityStartTime="1970-01-01T00:00:00Z"
+         publishTime="1970-01-01T00:00:08Z" minimumUpdatePeriod="PT1S">
+      <Period id="p" start="PT10S">
+        <AdaptationSet id="v" contentType="video" mimeType="video/mp4">
+          <Representation id="r" bandwidth="1000000" codecs="avc1.42E01E">
+            <SegmentTemplate timescale="1" duration="2"
+                initialization="init.mp4" media="$Number$.m4s"/>
+          </Representation>
+        </AdaptationSet>
+      </Period>
+    </MPD>)";
+  std::string refreshed_xml = initial_xml;
+  refreshed_xml.replace(refreshed_xml.find("00:00:08"), 8, "00:00:12");
+  auto parsed = manifest::ParseDashMpd(initial_xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  base::TestTaskEnvironment environment;
+  auto config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.dash_start_delay_ms = 0;
+  config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(12); };
+  auto transport = std::make_shared<RefreshTransport>();
+  ScriptRefreshMedia(*transport);
+  penumbra::test::HttpScript refresh_script;
+  refresh_script.chunks.push_back(
+      {.data = penumbra::SharedBytes::Adopt(
+           std::vector<uint8_t>(refreshed_xml.begin(), refreshed_xml.end())),
+       .arrival_time = absl::ZeroDuration()});
+  ASSERT_TRUE(transport->manifest->SetScript(std::move(refresh_script)).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(sink->error.has_value());
+  EXPECT_TRUE(transport->media->Requests().empty());
+  EXPECT_FALSE(sink->ended);
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->manifest->Requests().size(), 1U);
+  transport->manifest->Pump();
+  environment.RunUntilIdle();
+  for (int i = 0; i < 3; ++i) {
+    transport->init->Pump();
+    transport->media->Pump();
+    environment.RunUntilIdle();
+  }
+  EXPECT_FALSE(sink->error.has_value());
+  EXPECT_TRUE(sink->opened);
+  EXPECT_FALSE(transport->media->Requests().empty());
+  runner->PostTask([&] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
 TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
   const std::string xml = CmcdLiveMpd();
   for (const bool enabled : {false, true}) {

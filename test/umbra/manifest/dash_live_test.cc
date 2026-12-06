@@ -440,6 +440,16 @@ TEST(DashAvailabilityTest, FuturePeriodTemplatesRespectPublishHorizon) {
         EXPECT_EQ(index->At(0).sequence_number, 7);
         EXPECT_EQ(index->At(0).start, penumbra::MediaTime::FromSeconds(10));
         EXPECT_EQ(index->At(0).uri, "s-7-10.m4s");
+      } else {
+        auto window = DashAvailableWindow(*parsed, absl::UnixEpoch(),
+                                          absl::ZeroDuration());
+        ASSERT_TRUE(window.ok()) << window.status();
+        EXPECT_EQ(window->start, penumbra::MediaTime::FromSeconds(10));
+        EXPECT_EQ(window->available_end, penumbra::MediaTime::FromSeconds(10));
+        auto position = DashLiveStartPosition(*parsed, absl::UnixEpoch(),
+                                              absl::ZeroDuration(), 0);
+        ASSERT_TRUE(position.ok()) << position.status();
+        EXPECT_EQ(parsed->FindPeriod(*position), parsed->periods.front().get());
       }
     }
   }
