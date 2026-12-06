@@ -16,6 +16,8 @@ relative segment URLs, fetches initialisation and media segments, observes byte
 budgets and keeps delivery ordered. Its default load policy uses the supplied
 buffer forward goal and audio/video byte limits; an embedder may supply a
 `LoadPolicy` that also accounts for current port budgets and buffered samples.
+When a DASH manifest declares no base URL, relative segment references use the
+manifest URL, including when recovery is enabled.
 Static presentations report their declared duration. Dynamic presentations
 report an infinite duration.
 
@@ -23,6 +25,12 @@ The source can select another track from the active switching set. The fetcher
 finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
 the first affected sample.
+
+When a presentation refresh replaces the automatic video rendition while a
+manual quality is selected, the source retains the refreshed rendition for
+returning to automatic selection. If that rendition disappears or leaves the
+selected switching set, it resumes automatic selection from the still-selected
+manual rendition instead.
 
 For a dynamic DASH presentation, the source resolves UTC timing before it
 starts the segment fetcher. It then refreshes the MPD at its minimum update

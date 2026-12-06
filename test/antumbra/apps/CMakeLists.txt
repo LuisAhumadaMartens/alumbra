@@ -5,11 +5,37 @@ target_include_directories(lux_cli_args_test PRIVATE
   "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/include"
   "${PROJECT_BINARY_DIR}/antumbra/apps/lux-cli")
 target_link_libraries(lux_cli_args_test PRIVATE
-  absl::strings
   GTest::gtest_main)
 lux_target_options(lux_cli_args_test)
 gtest_discover_tests(lux_cli_args_test
   TEST_PREFIX "lux_cli_args_test.")
+
+if(LUX_BUILD_UI)
+  add_executable(lux_cli_no_ui
+    "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/main.cc"
+    "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/args.cc")
+  target_include_directories(lux_cli_no_ui PRIVATE
+    "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/include"
+    "${PROJECT_BINARY_DIR}/antumbra/apps/lux-cli")
+  target_link_libraries(lux_cli_no_ui PRIVATE lux::player)
+  lux_target_options(lux_cli_no_ui)
+  set(_no_ui_cli lux_cli_no_ui)
+else()
+  set(_no_ui_cli lux-cli)
+endif()
+
+add_test(NAME lux_cli_no_ui_headless
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+    "$<TARGET_FILE:${_no_ui_cli}>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "file")
+add_test(NAME lux_cli_no_ui_windowed
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_no_ui_test.py"
+    "$<TARGET_FILE:${_no_ui_cli}>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures/progressive_faststart.mp4")
+set_tests_properties(lux_cli_no_ui_headless lux_cli_no_ui_windowed PROPERTIES
+  LABELS "cli_integration")
 
 add_test(NAME lux_cli_settings_metadata
   COMMAND "${Python3_EXECUTABLE}"

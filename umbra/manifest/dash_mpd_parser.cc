@@ -1245,7 +1245,7 @@ absl::StatusOr<std::int64_t> NegativeRepeatCount(
     const auto period_ticks =
         time_base.has_value()
             ? penumbra::Rescale(micros, penumbra::kMicrosecondTimeBase,
-                                *time_base, penumbra::Rounding::kDown)
+                                *time_base, penumbra::Rounding::kUp)
             : std::nullopt;
     std::int64_t end_ticks = 0;
     if (period_ticks.has_value() &&
@@ -1394,18 +1394,26 @@ absl::Status BoundDynamicTemplateRuns(
       !run_duration.has_value() || !run_duration->is_finite()) {
     return absl::OkStatus();
   }
-  std::int64_t scaled = 0;
-  if (__builtin_mul_overflow(run_duration->InMicroseconds(), timescale,
-                             &scaled)) {
+  const auto time_base = penumbra::Rational::Create(1, timescale);
+  const auto ticks =
+      time_base.has_value()
+          ? penumbra::Rescale(run_duration->InMicroseconds(),
+                              penumbra::kMicrosecondTimeBase, *time_base,
+                              penumbra::Rounding::kDown)
+          : std::nullopt;
+  if (!ticks.has_value()) {
     return InvalidManifest("dynamic SegmentTemplate horizon overflows");
   }
-  std::int64_t horizon = scaled / 1'000'000;
+  std::int64_t horizon = *ticks;
   if (__builtin_add_overflow(horizon, presentation_time_offset, &horizon)) {
     return InvalidManifest("dynamic SegmentTemplate horizon overflows");
   }
   std::vector<TimelineRun> bounded;
   bounded.reserve(parameters.runs.size());
   for (TimelineRun run : parameters.runs) {
+    if (run.start_ticks < 0) {
+      return InvalidManifest("negative SegmentTimeline start");
+    }
     if (run.start_ticks >= horizon) {
       continue;
     }
@@ -1498,16 +1506,21 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       !status.ok()) {
     return status;
   }
+  const std::string* mpd_type = Attribute(mpd, "type");
+  const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
+  const penumbra::TimeDelta timeline_duration =
+      is_dynamic && !model_period.duration.is_finite()
+          ? run_duration.value_or(model_period.duration)
+          : model_period.duration;
   if (absl::Status status =
           ReadTemplateRuns(*segment_template, timescale, offset,
-                           model_period.duration, run_duration, parameters);
+                           timeline_duration, run_duration, parameters);
       !status.ok()) {
     return status;
   }
-  const std::string* mpd_type = Attribute(mpd, "type");
-  if (absl::Status status = BoundDynamicTemplateRuns(
-          mpd_type != nullptr && *mpd_type == "dynamic", availability_offset,
-          timescale, offset, run_duration, parameters);
+  if (absl::Status status =
+          BoundDynamicTemplateRuns(is_dynamic, availability_offset, timescale,
+                                   offset, run_duration, parameters);
       !status.ok()) {
     return status;
   }
@@ -1582,11 +1595,16 @@ absl::Status ReadTemplateRuns(
     std::int64_t count = 1;
     if (period_duration.has_value() && period_duration->is_finite()) {
       const std::int64_t micros = period_duration->InMicroseconds();
-      if (micros > std::numeric_limits<std::int64_t>::max() / timescale) {
+      const auto time_base = penumbra::Rational::Create(1, timescale);
+      const auto ticks =
+          time_base.has_value()
+              ? penumbra::Rescale(micros, penumbra::kMicrosecondTimeBase,
+                                  *time_base, penumbra::Rounding::kUp)
+              : std::nullopt;
+      if (!ticks.has_value()) {
         return InvalidManifest("SegmentTemplate duration range overflows");
       }
-      const std::int64_t ticks = micros * timescale / 1'000'000;
-      count = (ticks / *duration) + (ticks % *duration == 0 ? 0 : 1);
+      count = (*ticks / *duration) + (*ticks % *duration == 0 ? 0 : 1);
     }
     if (count < 1 || count > kMaxSegmentsPerIndex) {
       return InvalidManifest("SegmentTemplate exceeds segment limit");
@@ -1738,7 +1756,9 @@ absl::StatusOr<std::pair<std::int64_t, std::int64_t>> NextSegmentPosition(
     std::int64_t duration) {
   if (runs.empty()) {
     const std::int64_t tick = cursor.next_tick;
-    cursor.next_tick += duration;
+    if (__builtin_add_overflow(cursor.next_tick, duration, &cursor.next_tick)) {
+      return InvalidManifest("SegmentList tick range overflows");
+    }
     return std::pair<std::int64_t, std::int64_t>{tick, duration};
   }
   while (cursor.run_index < runs.size() &&
@@ -1773,7 +1793,11 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
   if (media == nullptr || position->second <= 0 || base_urls.empty()) {
     return InvalidManifest("SegmentList URL or duration is missing");
   }
-  const auto start_micros = TicksToMicros(position->first - offset, timescale);
+  std::int64_t relative_tick = 0;
+  if (__builtin_sub_overflow(position->first, offset, &relative_tick)) {
+    return InvalidManifest("SegmentList time is out of range");
+  }
+  const auto start_micros = TicksToMicros(relative_tick, timescale);
   const auto duration_micros = TicksToMicros(position->second, timescale);
   if (!start_micros.has_value() || !duration_micros.has_value()) {
     return InvalidManifest("SegmentList time is out of range");
@@ -1785,8 +1809,12 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
       return InvalidManifest("invalid SegmentURL mediaRange");
     }
   }
+  std::int64_t next_sequence = 0;
+  if (__builtin_add_overflow(sequence, std::int64_t{1}, &next_sequence)) {
+    return InvalidManifest("SegmentList sequence number overflows");
+  }
   parameters.segments.push_back(Segment{
-      .sequence_number = sequence++,
+      .sequence_number = sequence,
       .start =
           period_start + penumbra::TimeDelta::FromMicroseconds(*start_micros),
       .duration = penumbra::TimeDelta::FromMicroseconds(*duration_micros),
@@ -1799,6 +1827,7 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
       .bitrate_kbps = std::nullopt,
       .program_date_time = std::nullopt,
       .hls_parts = {}});
+  sequence = next_sequence;
   return absl::OkStatus();
 }
 
@@ -1855,6 +1884,31 @@ absl::StatusOr<SegmentIndexProvider> ParseSegmentList(
   return SegmentIndexProvider::Resolved(*index);
 }
 
+absl::StatusOr<penumbra::MediaTime> ReadEventStart(
+    const Node& event, std::int64_t offset, std::int64_t timescale,
+    penumbra::MediaTime period_start) {
+  const std::int64_t event_time =
+      Integer(event, "presentationTime").value_or(0);
+  std::int64_t relative_tick = 0;
+  if (__builtin_sub_overflow(event_time, offset, &relative_tick)) {
+    return InvalidManifest("EventStream presentationTime is invalid");
+  }
+  const auto start_micros = TicksToMicros(relative_tick, timescale);
+  if (!start_micros.has_value() || *start_micros < 0) {
+    return InvalidManifest("EventStream presentationTime is invalid");
+  }
+  std::int64_t presentation_micros = 0;
+  if (__builtin_add_overflow(period_start.InMicroseconds(), *start_micros,
+                             &presentation_micros)) {
+    return InvalidManifest("EventStream presentationTime is invalid");
+  }
+  const auto start = penumbra::MediaTime::FromMicroseconds(presentation_micros);
+  if (!start.is_finite()) {
+    return InvalidManifest("EventStream presentationTime is invalid");
+  }
+  return start;
+}
+
 absl::Status ParseEventStreams(const Node& period_node, const Period& period,
                                std::vector<AdBreak>& ad_breaks) {
   const auto streams = Children(period_node, "EventStream");
@@ -1869,11 +1923,10 @@ absl::Status ParseEventStreams(const Node& period_node, const Period& period,
     }
     std::size_t event_index = 0;
     for (const Node* event : Children(*stream, "Event")) {
-      const std::int64_t event_time =
-          Integer(*event, "presentationTime").value_or(0);
-      const auto start_micros = TicksToMicros(event_time - offset, timescale);
-      if (!start_micros.has_value() || *start_micros < 0) {
-        return InvalidManifest("EventStream presentationTime is invalid");
+      const auto start =
+          ReadEventStart(*event, offset, timescale, period.start);
+      if (!start.ok()) {
+        return start.status();
       }
       AdBreak ad_break;
       const std::string* id = Attribute(*event, "id");
@@ -1885,8 +1938,7 @@ absl::Status ParseEventStreams(const Node& period_node, const Period& period,
             (stream_id == nullptr ? std::to_string(stream_index) : *stream_id) +
             "-" + std::to_string(event_index);
       }
-      ad_break.start =
-          period.start + penumbra::TimeDelta::FromMicroseconds(*start_micros);
+      ad_break.start = *start;
       const auto duration_ticks = Integer(*event, "duration");
       if (duration_ticks.has_value()) {
         const auto duration_micros = TicksToMicros(*duration_ticks, timescale);
@@ -2253,6 +2305,27 @@ absl::StatusOr<Period> ParsePeriod(
   return period;
 }
 
+absl::StatusOr<std::optional<penumbra::TimeDelta>> ReadPeriodEnd(
+    penumbra::TimeDelta start, std::optional<penumbra::TimeDelta> duration) {
+  if (!start.is_finite()) {
+    return InvalidManifest("Period time is out of range");
+  }
+  if (!duration.has_value()) {
+    return std::nullopt;
+  }
+  std::int64_t end_micros = 0;
+  if (!duration->is_finite() ||
+      __builtin_add_overflow(start.InMicroseconds(), duration->InMicroseconds(),
+                             &end_micros)) {
+    return InvalidManifest("Period time is out of range");
+  }
+  const auto end = penumbra::TimeDelta::FromMicroseconds(end_micros);
+  if (!end.is_finite()) {
+    return InvalidManifest("Period time is out of range");
+  }
+  return end;
+}
+
 absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
                          Presentation& presentation) {
   const auto periods = Children(root, "Period");
@@ -2297,6 +2370,10 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
       }
       period_duration = penumbra::TimeDelta::FromMicroseconds(remaining);
     }
+    const auto period_end = ReadPeriodEnd(period_start, period_duration);
+    if (!period_end.ok()) {
+      return period_end.status();
+    }
     auto period =
         ParsePeriod(root, *periods[i], i, period_start, period_duration,
                     metadata.base_urls, metadata.anchor, metadata.publish_time,
@@ -2304,10 +2381,7 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
     if (!period.ok()) {
       return period.status();
     }
-    if (period->duration.is_finite()) {
-      next_start = penumbra::TimeDelta::FromMicroseconds(
-          period->start.InMicroseconds() + period->duration.InMicroseconds());
-    }
+    next_start = period_end->value_or(next_start);
     presentation.periods.push_back(Freeze(std::move(*period)));
   }
   return absl::OkStatus();

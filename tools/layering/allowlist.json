@@ -122,9 +122,9 @@
       {
         "name": "lux-cli",
         "targets": ["lux-cli"],
-        "rule": "The CLI links the public Lux player and desktop UI targets directly, with an exception for Abseil's character conversion.",
+        "rule": "The CLI links the public Lux player and desktop UI targets directly.",
         "direct_only": true,
-        "allow": ["lux-player-target", "lux-desktop-ui-target", "cli-abseil-strings"]
+        "allow": ["lux-player-target", "lux-desktop-ui-target"]
       }
     ],
     "ports": {
@@ -174,12 +174,6 @@
         "names": ["lux::desktop_ui"],
         "traverse": false,
         "rationale": "The CLI depends on the public desktop UI target, which encapsulates UI, Umbra and desktop-port implementation dependencies."
-      },
-      {
-        "id": "cli-abseil-strings",
-        "names": ["absl::strings"],
-        "traverse": false,
-        "rationale": "The CLI uses Abseil character conversion for floating-point parsing on the supported Apple deployment floors."
       }
     ]
   }

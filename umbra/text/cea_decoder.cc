@@ -454,7 +454,14 @@ class CeaDecoder::Impl {
         Append708(service, code, time, output);
         return true;
       case 0x10:
-        return Skip708Bytes(data, offset, 1);
+        if (offset >= data.size()) {
+          return false;
+        }
+        {
+          const uint8_t extended = data[offset++];
+          return Skip708Bytes(data, offset,
+                              extended <= 0x1F ? extended / 8 : 0);
+        }
       case 0x18:
         if (!Skip708Bytes(data, offset, 2)) {
           return false;
