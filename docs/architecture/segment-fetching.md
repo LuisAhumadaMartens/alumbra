@@ -95,6 +95,21 @@ ranges. The defaults are starting values. The settings keys `streaming.fetch.max
 `streaming.fetch.max_concurrent_requests_per_host` and `streaming.init_cache.max_entries` map onto `FetchConfig`
 when the player wires the engine; the fetcher takes a plain struct and reads no settings itself.
 
+## CMCD
+
+When `network.cmcd.enabled` is set, the adaptive source assigns a random
+session identifier per load and sends CMCD on initialisation and media segment
+requests. `network.cmcd.mode` selects headers or a query argument. The request
+includes the streaming format, session identifier and, for media, the declared
+bitrate when known. DASH video and audio requests identify their object type;
+HLS video requests omit it because the selected variant can be multiplexed.
+Initialisation requests use the initialisation object type. Key and index
+requests do not carry CMCD. Existing URL query arguments and fragments are
+preserved.
+
+Manifest requests, buffer and startup state, integrator-supplied content IDs,
+the web port default and CMSD response hints are not yet connected.
+
 ## Cancel on supersede
 
 - `Seek(position)` bumps the generation, cancels every request of every stream, discards partial and completed but
