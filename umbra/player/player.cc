@@ -527,10 +527,14 @@ class Player::Impl {
       machine_.Load(nullptr);
       return;
     }
-    machine_.Load([this] { return ResolveSource(); });
+    const auto max_mpd_bytes =
+        static_cast<std::size_t>(settings.Get(settings::kDashMpdMaxBytes));
+    machine_.Load(
+        [this, max_mpd_bytes] { return ResolveSource(max_mpd_bytes); });
   }
 
-  std::unique_ptr<pipeline::SampleSource> ResolveSource() {
+  std::unique_ptr<pipeline::SampleSource> ResolveSource(
+      std::size_t max_mpd_bytes) {
     if (src_.empty() || !resolve_source_) {
       return nullptr;
     }
@@ -551,7 +555,8 @@ class Player::Impl {
         .query = snapshot.Get(settings::kNetworkCmcdMode) ==
                  settings::NetworkCmcdMode::kQuery};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
-                           preferred_languages, prefer_descriptions, cmcd);
+                           preferred_languages, prefer_descriptions, cmcd,
+                           max_mpd_bytes);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {
