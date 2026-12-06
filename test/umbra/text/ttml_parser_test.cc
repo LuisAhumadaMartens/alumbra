@@ -223,6 +223,54 @@ TEST(TtmlParserTest, AppliesFrameRateMultiplierToClockTime) {
   EXPECT_NEAR(parsed->text_cues[0].end_time, 2.5015, 0.000001);
 }
 
+TEST(TtmlParserTest, ValidatesClockTimeSyntaxAndRanges) {
+  for (const std::string_view value :
+       {"0:00:00", "00:0:00", "00:00:0", "-1:00:00", "00:+1:00", "00:00:1e1",
+        "00:00:01.", "00:00:01.5:01", "00:00:01:1", "00:60:00", "00:00:61",
+        "00:00:60.1", "00:00:60.0000000000000000001", "00:00:01:30",
+        "00:00:01:01.", "00:00:01:01.1"}) {
+    for (const std::string_view attribute : {"begin", "end", "dur"}) {
+      const auto parsed = ParseTtml(
+          "<tt><body><p " + std::string(attribute) + "='" + std::string(value) +
+          (attribute == "begin" ? "' dur='2s" : "' begin='0s") +
+          "'>x</p></body></tt>");
+      EXPECT_FALSE(parsed.ok()) << attribute << "=" << value;
+    }
+  }
+}
+
+TEST(TtmlParserTest, ResolvesClockFramesAndSubframes) {
+  const auto parsed = ParseTtml(
+      "<tt frameRate='30' frameRateMultiplier='1000 1001' subFrameRate='4'>"
+      "<body><p begin='00:00:01:29.3' dur='00:00:00.5'>x</p>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_NEAR(parsed->text_cues[0].start_time, 1.0 + (29.75 / (30.0 / 1.001)),
+              0.000001);
+  EXPECT_NEAR(parsed->text_cues[0].end_time, 1.5 + (29.75 / (30.0 / 1.001)),
+              0.000001);
+  EXPECT_FALSE(ParseTtml("<tt frameRate='30' frameRateMultiplier='2 1' "
+                         "subFrameRate='4'><body><p begin='00:00:00:30.0' "
+                         "dur='1s'>x</p></body></tt>")
+                   .ok());
+  EXPECT_FALSE(ParseTtml("<tt subFrameRate='4'><body><p "
+                         "begin='00:00:00:01.4' dur='1s'>x</p></body></tt>")
+                   .ok());
+  EXPECT_FALSE(ParseTtml("<tt subFrameRate='0'/>").ok());
+  const auto default_subframes = ParseTtml(
+      "<tt><body><p begin='00:00:00:01.0' dur='1s'>x</p></body></tt>");
+  ASSERT_TRUE(default_subframes.ok()) << default_subframes.status();
+  ASSERT_EQ(default_subframes->text_cues.size(), 1U);
+  EXPECT_NEAR(default_subframes->text_cues[0].start_time, 1.0 / 30.0, 0.000001);
+  const auto high_rate = ParseTtml(
+      "<tt frameRate='120'><body><p begin='00:00:00:100' "
+      "dur='1s'>x</p></body></tt>");
+  ASSERT_TRUE(high_rate.ok()) << high_rate.status();
+  ASSERT_EQ(high_rate->text_cues.size(), 1U);
+  EXPECT_NEAR(high_rate->text_cues[0].start_time, 100.0 / 120.0, 0.000001);
+}
+
 TEST(TtmlParserTest, RejectsInvalidFrameRateMultipliers) {
   constexpr std::string_view prefix = "<tt ttp:frameRateMultiplier='";
   constexpr std::string_view suffix =

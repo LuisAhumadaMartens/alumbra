@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
@@ -29,6 +30,27 @@ TEST(MediaClockTest, AdvancesAtHalfAndDoublePlaybackRates) {
     clock.SetPaused(false, 0);
     EXPECT_EQ(clock.Now(4'000'000), MediaTime::FromSeconds(4.0 * rate));
   }
+}
+
+TEST(MediaClockTest, SaturatesAtFiniteMaximumWhenPositionAndElapsedOverflow) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kMax - 100), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(200), MediaTime::FromMicroseconds(kMax));
+  EXPECT_EQ(clock.Now(201), MediaTime::FromMicroseconds(kMax));
+}
+
+TEST(MediaClockTest, OverflowingRateProductKeepsAnchorAndSaturates) {
+  MediaClock clock;
+  clock.Reset(MediaTime::FromSeconds(1), 0);
+  clock.SetRate(std::numeric_limits<double>::max(), 0);
+  clock.SetResampleRatio(2.0, 0);
+  clock.SetPaused(false, 0);
+  EXPECT_EQ(clock.Now(0), MediaTime::FromSeconds(1));
+  EXPECT_EQ(clock.Now(1), MediaTime::FromMicroseconds(
+                              std::numeric_limits<int64_t>::max() - 1));
 }
 
 TEST(MediaClockTest, AppliesLatencyAndAudioOffsetToTheAudiblePosition) {
