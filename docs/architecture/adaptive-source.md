@@ -84,7 +84,9 @@ selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
 role is unavailable, with the previous adaptation set ID breaking ties among
 same-language sets. Language tags are compared case-insensitively in both
-cases. Otherwise the first available set is used. Track lookup
+cases. An exact role match is preferred; if none exists, a set containing all
+selected roles is preferred over a language-only match. Otherwise the first
+available set is used. Track lookup
 and refresh remain scoped to the owning period even when representation
 identifiers are reused. Seeking to a gap fails; a missing previously published
 stream ends for that seek. An initial position at the presentation end may

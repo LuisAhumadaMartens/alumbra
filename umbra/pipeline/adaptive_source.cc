@@ -2094,14 +2094,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   static bool MatchesAudioMetadata(const manifest::SwitchingSet& set,
                                    const std::string& language,
-                                   const std::vector<manifest::Role>& roles) {
+                                   const std::vector<manifest::Role>& roles,
+                                   bool exact_roles) {
     if (set.type != penumbra::StreamType::kAudio || set.tracks.empty() ||
         (!language.empty() &&
          !absl::EqualsIgnoreCase(set.language, language))) {
       return false;
     }
     return roles.empty() ||
-           (set.roles.size() == roles.size() &&
+           ((!exact_roles || std::ranges::all_of(set.roles,
+                                                 [&roles](manifest::Role role) {
+                                                   return std::ranges::find(
+                                                              roles, role) !=
+                                                          roles.end();
+                                                 })) &&
             std::ranges::all_of(roles, [&set](manifest::Role role) {
               return HasRole(set, role);
             }));
@@ -2111,15 +2117,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       const manifest::Period& period, const std::string& language,
       const std::vector<manifest::Role>& roles) const {
     const manifest::SwitchingSet* selected_set = nullptr;
-    for (const auto& set : period.switching_sets) {
-      if (MatchesAudioMetadata(*set, language, roles) &&
-          (selected_set == nullptr ||
-           (audio_set_id_.has_value() && set->id == *audio_set_id_))) {
-        selected_set = set.get();
+    for (const bool exact_roles : {true, false}) {
+      for (const auto& set : period.switching_sets) {
+        if (MatchesAudioMetadata(*set, language, roles, exact_roles) &&
+            (selected_set == nullptr ||
+             (audio_set_id_.has_value() && set->id == *audio_set_id_))) {
+          selected_set = set.get();
+        }
+      }
+      if (selected_set != nullptr) {
+        return selected_set;
       }
     }
-    if (selected_set != nullptr || language.empty()) {
-      return selected_set;
+    if (language.empty()) {
+      return nullptr;
     }
     for (const auto& set : period.switching_sets) {
       if (set->type == penumbra::StreamType::kAudio &&
