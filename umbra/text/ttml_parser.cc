@@ -384,17 +384,45 @@ std::optional<double> ParseClockTime(std::string_view value,
              : std::nullopt;
 }
 
+bool IsOffsetNumber(std::string_view value) {
+  std::size_t index = 0;
+  while (index < value.size() && value[index] >= '0' && value[index] <= '9') {
+    ++index;
+  }
+  if (index == 0) {
+    return false;
+  }
+  if (index < value.size() && value[index] == '.') {
+    const std::size_t fraction_start = ++index;
+    while (index < value.size() && value[index] >= '0' && value[index] <= '9') {
+      ++index;
+    }
+    if (index == fraction_start) {
+      return false;
+    }
+  }
+  return index == value.size();
+}
+
 std::optional<double> ParseOffsetTime(std::string_view value, double frame_rate,
                                       double tick_rate) {
   if (value.ends_with("ms")) {
-    const auto number = Number(value.substr(0, value.size() - 2));
+    const std::string_view digits = value.substr(0, value.size() - 2);
+    if (!IsOffsetNumber(digits)) {
+      return std::nullopt;
+    }
+    const auto number = Number(digits);
     return number.has_value() ? std::optional<double>(*number / 1000.0)
                               : std::nullopt;
   }
   if (value.ends_with("h") || value.ends_with("m") || value.ends_with("s") ||
       value.ends_with("f") || value.ends_with("t")) {
     const char unit = value.back();
-    const auto number = Number(value.substr(0, value.size() - 1));
+    const std::string_view digits = value.substr(0, value.size() - 1);
+    if (!IsOffsetNumber(digits)) {
+      return std::nullopt;
+    }
+    const auto number = Number(digits);
     if (!number.has_value()) {
       return std::nullopt;
     }
@@ -414,7 +442,7 @@ std::optional<double> ParseOffsetTime(std::string_view value, double frame_rate,
     }
     return number;
   }
-  return Number(value);
+  return std::nullopt;
 }
 
 std::optional<double> ParseTime(std::string_view value, double frame_rate,
