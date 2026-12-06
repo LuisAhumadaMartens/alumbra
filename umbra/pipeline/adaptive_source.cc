@@ -1215,8 +1215,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void Request(penumbra::SeekTicket ticket, uint32_t track_id,
                size_t max_samples) {
-    if (closed_ || sink_ == nullptr || fetcher_ == nullptr ||
-        ticket != ticket_) {
+    if (closed_ || sink_ == nullptr || fetcher_ == nullptr || ticket == 0) {
+      return;
+    }
+    if (!ticket_.has_value()) {
+      ticket_ = ticket;
+    }
+    if (ticket != ticket_) {
       return;
     }
     if (pending_seek_.has_value()) {
@@ -2592,7 +2597,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::int64_t last_video_switch_ms_ = -1;
   Queue video_queue_;
   Queue audio_queue_;
-  penumbra::SeekTicket ticket_ = 1;
+  std::optional<penumbra::SeekTicket> ticket_;
   uint64_t fetch_generation_floor_ = 0;
   uint64_t seek_epoch_ = 0;
   size_t performing_seek_depth_ = 0;
