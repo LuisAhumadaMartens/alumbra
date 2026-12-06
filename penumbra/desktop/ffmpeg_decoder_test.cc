@@ -451,7 +451,7 @@ TEST_P(VideoFramingTest, DecodesLengthPrefixedAndAnnexBStreamsEquivalently) {
 
 TEST_P(VideoFramingTest, PreservesConfigurationAfterMalformedSample) {
   const VideoFramingFixture fixture = GetParam();
-  ClipStream stream = Load(fixture.file, StreamType::kVideo);
+  const ClipStream stream = Load(fixture.file, StreamType::kVideo);
   const auto length_size = NalLengthSizeOf(stream.info);
   ASSERT_TRUE(length_size.ok()) << length_size.status();
   auto annex_b = AnnexBOf(stream, *length_size);
