@@ -439,6 +439,41 @@ TEST(MediaClockTest, RouteLatencyChangeSlewsWithoutRewinding) {
   }
 }
 
+TEST(MediaClockTest, LatencySlewExtendsPastLastRepresentableTimestamp) {
+  constexpr int64_t kStart = std::numeric_limits<int64_t>::max() - 1;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromSeconds(1), kStart);
+  clock.SetRate(1.0, kStart);
+  clock.SetPaused(false, kStart);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(1'000'004),
+                     .output_latency = TimeDelta::FromMicroseconds(4),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = kStart},
+                    kStart);
+  clock.SlewAudioLatency(TimeDelta::Zero(), TimeDelta::Zero(), kStart,
+                         TimeDelta::FromMicroseconds(4));
+  EXPECT_EQ(clock.Now(kStart), MediaTime::FromSeconds(1));
+  EXPECT_EQ(clock.Now(std::numeric_limits<int64_t>::max()),
+            MediaTime::FromMicroseconds(1'000'002));
+}
+
+TEST(MediaClockTest, CompletedLatencySlewAcrossSignedTimestampRange) {
+  constexpr int64_t kStart = std::numeric_limits<int64_t>::min();
+  MediaClock clock;
+  clock.Reset(MediaTime::FromSeconds(1), kStart);
+  clock.SetRate(1e-18, kStart);
+  clock.SetPaused(false, kStart);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(1'000'004),
+                     .output_latency = TimeDelta::FromMicroseconds(4),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = kStart},
+                    kStart);
+  clock.SlewAudioLatency(TimeDelta::Zero(), TimeDelta::Zero(), kStart,
+                         TimeDelta::FromMicroseconds(100));
+  EXPECT_EQ(clock.Now(std::numeric_limits<int64_t>::max()),
+            MediaTime::FromMicroseconds(1'000'022));
+}
+
 TEST(MediaClockTest, RouteLatencySlewTracksUpdatesAndReachesTarget) {
   for (const int64_t target_latency : {100'000, 300'000}) {
     MediaClock clock;
