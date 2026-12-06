@@ -161,6 +161,7 @@ def https_test(executable, fixtures, conformance_media=None):
             ],
             check=True,
             capture_output=True,
+            timeout=15,
         )
         handler = functools.partial(RangeHandler, directory=str(fixtures))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
