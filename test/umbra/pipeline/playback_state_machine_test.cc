@@ -87,6 +87,10 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
     if (refuse) {
       return absl::UnavailableError("the sequence is stopped");
     }
+    if (delay ==
+        absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs)) {
+      ++progress_posts;
+    }
     return inner_->PostTask(std::move(task), delay);
   }
 
@@ -95,6 +99,7 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
   }
 
   bool refuse = false;
+  int progress_posts = 0;
 
  private:
   std::shared_ptr<penumbra::ControlTaskRunner> inner_;
@@ -607,6 +612,41 @@ TEST_F(MachineTest, PreloadNoneStillDefersTheOpenAfterSelection) {
   StartPlayback();
   EXPECT_TRUE(source_->opened);
   EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
+}
+
+TEST_F(MachineTest, ResumingDeferredOpenArmsStallTimer) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this] {
+    machine_->SetPreload(player::Preload::kNone);
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+  });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "suspend"}));
+  Do([this] { machine_->SetPreload(player::Preload::kAuto); });
+  ASSERT_TRUE(source_->opened);
+  env_.FastForwardBy(absl::Milliseconds(PlaybackStateMachine::kStalledAfterMs));
+  EXPECT_EQ(Pull(), (Names{"stalled"}));
+}
+
+TEST_F(MachineTest, ProgressTimerOnlyArmsForNewData) {
+  const auto gated = std::make_shared<GatedRunner>(control_);
+  Do([this, gated] {
+    machine_ = std::make_unique<PlaybackStateMachine>(port_, gated, config_);
+  });
+  Load();
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs * 2));
+  EXPECT_EQ(gated->progress_posts, 0);
+  Open();
+  Grant(kVideoTrack);
+  EXPECT_EQ(gated->progress_posts, 1);
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs));
+  EXPECT_EQ(gated->progress_posts, 1);
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs));
+  EXPECT_EQ(gated->progress_posts, 1);
 }
 
 TEST_F(MachineTest, SeekBeforeSelectionBecomesTheDefaultStartPosition) {
