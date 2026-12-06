@@ -28,6 +28,7 @@
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/machine.h"
+#include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
@@ -119,8 +120,8 @@ bool DesktopUi::HandleEvent(const SDL_Event& event) {
   const bool chrome_visible =
       snapshot_ != nullptr && snapshot_->modes.chrome_visible;
   const bool fullscreen =
-      snapshot_ != nullptr &&
-      snapshot_->modes.presentation == umbra::ui::PresentationMode::kFullscreen;
+      std::holds_alternative<umbra::ui::presentation::Fullscreen>(
+          machine_.State().presentation);
   const std::vector<umbra::ui::Input> inputs =
       translator_.Translate(event, layout_, chrome_visible, fullscreen);
   Dispatch(inputs);
