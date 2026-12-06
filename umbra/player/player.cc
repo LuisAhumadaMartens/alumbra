@@ -4,6 +4,7 @@
 #include <any>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1224,6 +1225,28 @@ double Player::duration() const {
 TimeRanges Player::buffered() const { return impl_->Buffered(); }
 
 TimeRanges Player::seekable() const { return impl_->Seekable(); }
+
+std::optional<std::chrono::system_clock::time_point> Player::GetStartDate()
+    const {
+  const std::optional<absl::Time> date = impl_->Machine().TimelineStartDate();
+  if (!date.has_value()) {
+    return std::nullopt;
+  }
+  return absl::ToChronoTime(*date);
+}
+
+std::optional<std::chrono::system_clock::time_point> Player::DateAt(
+    double seconds) const {
+  if (!std::isfinite(seconds)) {
+    return std::nullopt;
+  }
+  const std::optional<absl::Time> date =
+      impl_->Machine().DateAt(FromSeconds(seconds));
+  if (!date.has_value()) {
+    return std::nullopt;
+  }
+  return absl::ToChronoTime(*date);
+}
 
 ReadyState Player::ready_state() const {
   return impl_->Machine().GetReadyState();
