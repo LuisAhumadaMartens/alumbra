@@ -1136,6 +1136,61 @@ TEST_F(SourceRouterTest, CueListenerCanCloseSourceDuringCaptionUpdate) {
   EXPECT_TRUE(tracks.item(0)->cues().empty());
 }
 
+TEST_F(SourceRouterTest, TrackListenerCanSeekWhenCaptionTrackIsAdded) {
+  demux::test::SyntheticSpec spec;
+  spec.frames = 10;
+  spec.audio = false;
+  spec.captions = true;
+  spec.caption_data = {0xFF, 0x02, 0x22, 0xFE, 0x41, 0x42};
+  const auto synthetic = demux::test::BuildSynthetic(spec);
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      demux::test::Flatten(synthetic.packets), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto create = CreateSourceResolver(
+      resolver, runner_,
+      std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
+  TextTrackList tracks;
+  auto routed =
+      create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+  ASSERT_NE(routed, nullptr);
+  bool sought = false;
+  auto subscription = tracks.AddChangeListener([&] {
+    if (!sought && tracks.length() != 0) {
+      sought = true;
+      routed->Seek(2, penumbra::MediaTime::Zero());
+    }
+  });
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  for (size_t i = 0; i < 30 && !sink->description.has_value(); ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_TRUE(sink->description.has_value());
+  ASSERT_TRUE(runner_->PostTask(
+      [source = routed.get()] { source->RequestSamples(1, 0x101, 100); }));
+  for (size_t i = 0; i < 30 && !sought; ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_TRUE(sought);
+  ASSERT_TRUE(runner_->PostTask(
+      [source = routed.get()] { source->RequestSamples(2, 0x101, 100); }));
+  for (size_t i = 0; i < 30; ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  ASSERT_EQ(tracks.length(), 1U);
+  EXPECT_FALSE(tracks.item(0)->cues().empty());
+  ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
+  environment_.RunUntilIdle();
+}
+
 TEST_F(SourceRouterTest, CueListenerCanSeekDuringCaptionUpdate) {
   demux::test::TsWriter writer;
   std::vector<demux::test::Bytes> packets;

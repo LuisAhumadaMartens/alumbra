@@ -364,16 +364,20 @@ class RoutedSource final : public pipeline::SampleSource {
         if (service_track != caption_service_tracks_.end()) {
           created = service_track->second.lock();
         }
+        bool add_track = false;
         if (created == nullptr) {
           created = std::make_shared<TextTrack>(
               TextTrackKind::kCaptions, label, language_value,
               text_options_.cue_memory_budget_bytes);
-          text_tracks_->Add(created);
+          add_track = true;
+        }
+        track = caption_tracks_.emplace(key, std::move(created)).first;
+        if (add_track) {
+          text_tracks_->Add(track->second);
           if (closed_ || generation != caption_generation_) {
             return false;
           }
         }
-        track = caption_tracks_.emplace(key, std::move(created)).first;
       }
       caption_timelines_[key].Apply(*track->second, snapshot);
       return true;
