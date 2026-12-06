@@ -108,6 +108,9 @@ SWIFT_RECT = (
 )
 SWIFT_PATTERNS = (
     re.compile(r'\bPath\s*\(\s*(?:ellipseIn\s*:\s*)?' + SWIFT_RECT + r'\s*\)'),
+    re.compile(r'\bPath\s*\(\s*roundedRect\s*:\s*' + SWIFT_RECT + r'\s*,'),
+    re.compile(r'\.\s*(?:addRect|addEllipse|addRoundedRect)\s*\(\s*(?:in\s*:\s*)?'
+               + SWIFT_RECT + r'\s*[,)]'),
 )
 
 
