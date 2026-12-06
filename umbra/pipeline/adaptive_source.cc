@@ -171,6 +171,15 @@ bool IsHlsAudioSelectionAllowed(
              video->allowed_audio.end();
 }
 
+bool IsAutomaticVideoCandidate(
+    const manifest::Presentation& presentation,
+    const std::shared_ptr<const manifest::Track>& video,
+    const std::shared_ptr<const manifest::Track>& audio) {
+  return video != nullptr && video->type() == penumbra::StreamType::kVideo &&
+         (audio == nullptr ||
+          IsHlsAudioSelectionAllowed(presentation, video.get(), audio));
+}
+
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
     const manifest::Presentation& presentation, const manifest::Track& current,
     const manifest::TrackId& track_id) {
@@ -1303,8 +1312,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     std::uint64_t current_id = 0;
     std::vector<std::shared_ptr<const manifest::Track>> candidates;
     for (const auto& candidate : active_set->tracks) {
-      if (candidate == nullptr ||
-          candidate->type() != penumbra::StreamType::kVideo) {
+      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate,
+                                     audio_track_)) {
         continue;
       }
       const auto id = static_cast<std::uint64_t>(candidates.size()) + 1;
@@ -1324,7 +1333,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         current_id = id;
       }
     }
-    if (snapshot.candidates.size() < 2 || current_id == 0) {
+    if (snapshot.candidates.empty() ||
+        (snapshot.candidates.size() == 1 && current_id != 0)) {
       return;
     }
     snapshot.current_rendition_id = current_id;

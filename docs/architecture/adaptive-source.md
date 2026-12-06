@@ -38,9 +38,13 @@ content-steering clones when a pathway ID and resolved index are available.
 Manual audio selection rejects switching sets outside the selected HLS video
 track's nonempty allowed-audio list. Manual video selection likewise rejects
 tracks whose nonempty allowed-audio list excludes the current audio switching
-set. These checks do not distinguish renditions from different groups within
-the same switching set, nor reconcile audio when video changes automatically.
-Empty lists are not restricted by these checks.
+set. Automatic video selection filters candidates by the same compatibility
+check when audio is selected, preserving the selected audio. These checks do
+not distinguish renditions from different groups within the same switching
+set, nor reconcile audio across groups. Empty lists are not restricted by
+these checks. If the current video is incompatible, automatic selection can
+switch to an eligible compatible candidate; if none is eligible, it retains
+the current video and audio.
 For a muxed-only HLS audio group, the source does not select an unrelated
 audio rendition; playback of the muxed audio remains unsupported. Changing
 video between muxed-only and external-audio groups does not reconcile audio.
