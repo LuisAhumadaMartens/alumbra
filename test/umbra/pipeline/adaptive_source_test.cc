@@ -2265,6 +2265,20 @@ TEST(AdaptiveSourceTest, HlsRenditionSelectionStillSearchesAcrossPeriods) {
   AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
   manifest::Presentation presentation = *config.presentation;
   presentation.protocol = manifest::Protocol::kHls;
+  manifest::Period first = *presentation.periods.front();
+  manifest::SwitchingSet video = *first.switching_sets.front();
+  manifest::Track video_track = *video.tracks.front();
+  video_track.allowed_audio.emplace_back("audio");
+  video.tracks.front() = manifest::Freeze(std::move(video_track));
+  first.switching_sets.front() = manifest::Freeze(std::move(video));
+  manifest::SwitchingSet first_audio;
+  first_audio.id = manifest::SwitchingSetId("audio");
+  first_audio.type = penumbra::StreamType::kAudio;
+  first_audio.tracks.push_back(
+      MakeTrackAt("audio-first", penumbra::StreamType::kAudio, 0,
+                  "https://cdn.example/audio-first.m4s"));
+  first.switching_sets.push_back(manifest::Freeze(std::move(first_audio)));
+  presentation.periods.front() = manifest::Freeze(std::move(first));
   manifest::Period second = *presentation.periods.back();
   manifest::SwitchingSet audio;
   audio.id = manifest::SwitchingSetId("audio");
@@ -2911,6 +2925,76 @@ TEST(AdaptiveSourceTest,
   });
   environment.RunUntilIdle();
   EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
+}
+
+TEST(AdaptiveSourceTest, HlsAudioSelectionRejectsUnallowedSwitchingSet) {
+  constexpr std::string_view playlist =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"English\","
+      "LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"https://alternative.example/"
+      "en.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"selected\",NAME=\"Spanish\","
+      "LANGUAGE=\"es\",AUTOSELECT=YES,URI=\"https://primary.example/es.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"selected\",NAME=\"French\","
+      "LANGUAGE=\"fr\",AUTOSELECT=YES,URI=\"https://primary.example/fr.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"selected\"\n"
+      "https://alternative.example/video.m3u8\n";
+  auto parsed = manifest::ParseHlsPlaylist(playlist);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto track_id = [](std::string group, std::string name,
+                           std::string language) {
+    return manifest::HlsRenditionTrackId(
+        {.type = manifest::RenditionType::kAudio,
+         .group_id = std::move(group),
+         .name = std::move(name),
+         .language = std::move(language),
+         .characteristics = ""});
+  };
+  const auto selected = track_id("selected", "Spanish", "es");
+  const auto allowed = track_id("selected", "French", "fr");
+  const auto other = track_id("other", "English", "en");
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  parsed->type = manifest::PresentationType::kStatic;
+  manifest::Period period = *parsed->periods.front();
+  std::string video_id;
+  for (auto& immutable_set : period.switching_sets) {
+    manifest::SwitchingSet set = *immutable_set;
+    for (auto& immutable_track : set.tracks) {
+      manifest::Track track = *immutable_track;
+      if (set.type == penumbra::StreamType::kVideo) {
+        video_id = track.id.Value();
+        ASSERT_FALSE(track.allowed_audio.empty());
+      }
+      track.segments = MakeTrackAt(track.id.Value(), set.type, 0,
+                                   "https://primary.example/media.ts")
+                           ->segments;
+      immutable_track = manifest::Freeze(std::move(track));
+    }
+    immutable_set = manifest::Freeze(std::move(set));
+  }
+  parsed->periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.initial_audio_track = selected;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(video_id.empty());
+  ASSERT_EQ(source->SelectedVideoTrackId(), video_id);
+  ASSERT_EQ(source->SelectedAudioTrackId(), selected.Value());
+  runner->PostTask([&] {
+    EXPECT_FALSE(source->SelectAudioTrack(other.Value()));
+    EXPECT_EQ(source->SelectedAudioTrackId(), selected.Value());
+    EXPECT_EQ(source->SelectedVideoTrackId(), video_id);
+    EXPECT_TRUE(source->SelectAudioTrack(allowed.Value()));
+    EXPECT_EQ(source->SelectedAudioTrackId(), allowed.Value());
+  });
+  environment.RunUntilIdle();
 }
 
 TEST(AdaptiveSourceTest, HlsAudioFailureDoesNotLeaveVideoRenditionGroup) {
