@@ -226,6 +226,24 @@ TEST(HlsParserTest, MapsAppleHdrVideoRangeToH273TransferCodePoints) {
   EXPECT_EQ(hlg.color.transfer, 18);
 }
 
+TEST(HlsParserTest, RejectsDolbyVisionWithoutItsDeclaredBaseCodec) {
+  for (const std::string_view codecs :
+       {"avc1.640028", "mp4a.40.2", "dvh1.08.04", ""}) {
+    const std::string input =
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"" +
+        std::string(codecs) +
+        "\",VIDEO-RANGE=PQ,SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p\"\n"
+        "video.m3u8\n";
+    EXPECT_FALSE(ParseHlsPlaylist(input).ok()) << codecs;
+  }
+  constexpr std::string_view multiple =
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"hvc1.2.4.L153.B0\",VIDEO-RANGE=PQ,"
+      "SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p,dav1.10.04/db1p\"\n"
+      "video.m3u8\n";
+  EXPECT_FALSE(ParseHlsPlaylist(multiple).ok());
+}
+
 TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
   constexpr std::string_view input =
       "#EXTM3U\n"
