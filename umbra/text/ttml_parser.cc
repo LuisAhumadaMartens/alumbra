@@ -354,19 +354,68 @@ std::optional<std::array<std::uint64_t, 2>> ParseFrameRateMultiplier(
   return parts;
 }
 
+bool Digits(std::string_view value) {
+  return !value.empty() && std::ranges::all_of(value, [](char character) {
+    return character >= '0' && character <= '9';
+  });
+}
+
+std::optional<double> ClockSeconds(std::string_view value, bool has_frames) {
+  const std::size_t dot = value.find('.');
+  const std::string_view seconds = value.substr(0, dot);
+  if (seconds.size() != 2 || !Digits(seconds) ||
+      (dot != std::string_view::npos &&
+       (has_frames || !Digits(value.substr(dot + 1))))) {
+    return std::nullopt;
+  }
+  if (seconds == "60" && dot != std::string_view::npos &&
+      !std::ranges::all_of(value.substr(dot + 1),
+                           [](char digit) { return digit == '0'; })) {
+    return std::nullopt;
+  }
+  const auto parsed = Number(value);
+  if (!parsed.has_value() || *parsed > 60.0) {
+    return std::nullopt;
+  }
+  return parsed;
+}
+
+std::optional<double> ClockFrames(std::string_view value,
+                                  double nominal_frame_rate,
+                                  double sub_frame_rate) {
+  const std::size_t dot = value.find('.');
+  const std::string_view frames = value.substr(0, dot);
+  if (frames.size() < 2 || !Digits(frames)) {
+    return std::nullopt;
+  }
+  const auto parsed = Number(frames);
+  if (!parsed.has_value() || *parsed >= nominal_frame_rate) {
+    return std::nullopt;
+  }
+  if (dot == std::string_view::npos) {
+    return parsed;
+  }
+  const std::string_view digits = value.substr(dot + 1);
+  if (!Digits(digits)) {
+    return std::nullopt;
+  }
+  const auto sub_frames = Number(digits);
+  if (!sub_frames.has_value() || *sub_frames >= sub_frame_rate) {
+    return std::nullopt;
+  }
+  return *parsed + (*sub_frames / sub_frame_rate);
+}
+
 std::optional<double> ParseClockTime(std::string_view value,
-                                     double frame_rate) {
-  std::array<double, 4> parts{};
+                                     double nominal_frame_rate,
+                                     double frame_rate, double sub_frame_rate) {
+  std::array<std::string_view, 4> parts{};
   std::size_t start = 0;
   std::size_t count = 0;
   while (count < parts.size()) {
     const std::size_t end = value.find(':', start);
     const std::size_t stop = end == std::string_view::npos ? value.size() : end;
-    const auto parsed = Number(value.substr(start, stop - start));
-    if (!parsed.has_value()) {
-      return std::nullopt;
-    }
-    parts.at(count++) = *parsed;
+    parts.at(count++) = value.substr(start, stop - start);
     start = stop + 1;
     if (end == std::string_view::npos) {
       break;
@@ -375,12 +424,25 @@ std::optional<double> ParseClockTime(std::string_view value,
   if ((count != 3 && count != 4) || start <= value.size()) {
     return std::nullopt;
   }
-  const double clock = (parts[0] * 3600.0) + (parts[1] * 60.0) + parts[2];
+  if (parts[0].size() < 2 || !Digits(parts[0]) || parts[1].size() != 2 ||
+      !Digits(parts[1])) {
+    return std::nullopt;
+  }
+  const auto hours_value = Number(parts[0]);
+  const auto minutes_value = Number(parts[1]);
+  const auto seconds_value = ClockSeconds(parts[2], count == 4);
+  if (!hours_value.has_value() || !minutes_value.has_value() ||
+      !seconds_value.has_value() || *minutes_value >= 60.0) {
+    return std::nullopt;
+  }
+  const double clock =
+      (*hours_value * 3600.0) + (*minutes_value * 60.0) + *seconds_value;
   if (count == 3) {
     return clock;
   }
-  return frame_rate > 0.0
-             ? std::optional<double>(clock + (parts[3] / frame_rate))
+  const auto frames = ClockFrames(parts[3], nominal_frame_rate, sub_frame_rate);
+  return frames.has_value()
+             ? std::optional<double>(clock + (*frames / frame_rate))
              : std::nullopt;
 }
 
@@ -445,10 +507,12 @@ std::optional<double> ParseOffsetTime(std::string_view value, double frame_rate,
   return std::nullopt;
 }
 
-std::optional<double> ParseTime(std::string_view value, double frame_rate,
-                                double tick_rate) {
+std::optional<double> ParseTime(std::string_view value,
+                                double nominal_frame_rate, double frame_rate,
+                                double sub_frame_rate, double tick_rate) {
   if (value.find(':') != std::string_view::npos) {
-    return ParseClockTime(value, frame_rate);
+    return ParseClockTime(value, nominal_frame_rate, frame_rate,
+                          sub_frame_rate);
   }
   return ParseOffsetTime(value, frame_rate, tick_rate);
 }
@@ -485,11 +549,14 @@ std::optional<std::array<double, 2>> ParseOrigin(std::string_view value) {
 struct Timing {
   double begin = 0.0;
   std::optional<double> end;
+  double nominal_frame_rate = 30.0;
   double frame_rate = 30.0;
+  double sub_frame_rate = 1.0;
   double tick_rate = 1.0;
 };
 
 absl::StatusOr<double> ParseTickRate(const Node& root, double frame_rate,
+                                     double sub_frame_rate,
                                      bool has_frame_rate) {
   const std::string tick_rate_value = Attribute(root, "tickRate");
   if (!tick_rate_value.empty()) {
@@ -499,18 +566,7 @@ absl::StatusOr<double> ParseTickRate(const Node& root, double frame_rate,
     }
     return *parsed;
   }
-  const std::string sub_frame_rate = Attribute(root, "subFrameRate");
-  if (!has_frame_rate || sub_frame_rate.empty()) {
-    return has_frame_rate ? frame_rate : 1.0;
-  }
-  std::uint64_t parsed_rate = 0;
-  const char* const first = std::to_address(sub_frame_rate.begin());
-  const char* const last = std::to_address(sub_frame_rate.end());
-  const auto parsed = std::from_chars(first, last, parsed_rate);
-  if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
-    return Invalid("invalid TTML sub-frame rate");
-  }
-  const double tick_rate = frame_rate * static_cast<double>(parsed_rate);
+  const double tick_rate = has_frame_rate ? frame_rate * sub_frame_rate : 1.0;
   if (!std::isfinite(tick_rate)) {
     return Invalid("invalid TTML tick rate");
   }
@@ -528,6 +584,18 @@ absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
     }
     frame_rate = *parsed;
   }
+  timing.nominal_frame_rate = frame_rate;
+  const std::string sub_frame_rate = Attribute(root, "subFrameRate");
+  if (!sub_frame_rate.empty()) {
+    std::uint64_t parsed_rate = 0;
+    const char* const first = std::to_address(sub_frame_rate.begin());
+    const char* const last = std::to_address(sub_frame_rate.end());
+    const auto parsed = std::from_chars(first, last, parsed_rate);
+    if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
+      return Invalid("invalid TTML sub-frame rate");
+    }
+    timing.sub_frame_rate = static_cast<double>(parsed_rate);
+  }
   const std::string multiplier = Attribute(root, "frameRateMultiplier");
   if (!multiplier.empty()) {
     const auto parsed = ParseFrameRateMultiplier(multiplier);
@@ -541,8 +609,8 @@ absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
     }
   }
   timing.frame_rate = frame_rate;
-  const auto tick_rate =
-      ParseTickRate(root, frame_rate, !frame_rate_value.empty());
+  const auto tick_rate = ParseTickRate(root, frame_rate, timing.sub_frame_rate,
+                                       !frame_rate_value.empty());
   if (!tick_rate.ok()) {
     return tick_rate.status();
   }
@@ -554,7 +622,9 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   *result = parent;
   const std::string begin = Attribute(node, "begin");
   if (!begin.empty()) {
-    const auto offset = ParseTime(begin, parent.frame_rate, parent.tick_rate);
+    const auto offset =
+        ParseTime(begin, parent.nominal_frame_rate, parent.frame_rate,
+                  parent.sub_frame_rate, parent.tick_rate);
     if (!offset.has_value() || !std::isfinite(*offset)) {
       return false;
     }
@@ -566,7 +636,9 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   const std::string end = Attribute(node, "end");
   const std::string dur = Attribute(node, "dur");
   if (!end.empty()) {
-    const auto offset = ParseTime(end, parent.frame_rate, parent.tick_rate);
+    const auto offset =
+        ParseTime(end, parent.nominal_frame_rate, parent.frame_rate,
+                  parent.sub_frame_rate, parent.tick_rate);
     if (!offset.has_value() || !std::isfinite(*offset)) {
       return false;
     }
@@ -576,7 +648,9 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
     }
   }
   if (!dur.empty()) {
-    const auto duration = ParseTime(dur, parent.frame_rate, parent.tick_rate);
+    const auto duration =
+        ParseTime(dur, parent.nominal_frame_rate, parent.frame_rate,
+                  parent.sub_frame_rate, parent.tick_rate);
     if (!duration.has_value() || !std::isfinite(*duration)) {
       return false;
     }
