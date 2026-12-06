@@ -10,7 +10,7 @@ The C++ names map mechanically to the bindings: `Play()` becomes `play()`, `curr
 
 The API conformance suite (`test/api_conformance`) ports web-platform-tests media cases and replays event traces against the fake port. Its WPT index is `test/api_conformance/wpt-index.md`.
 
-- 20 of 22 implemented attributes are covered by the API conformance suite; 1 carry a known deviation.
+- 20 of 22 implemented attributes are covered by the API conformance suite; 0 carry a known deviation.
 - 5 of 7 implemented methods are covered by the API conformance suite; 1 carry a known deviation.
 - 26 of 26 implemented events are covered by the API conformance suite; 1 carry a known deviation.
 
