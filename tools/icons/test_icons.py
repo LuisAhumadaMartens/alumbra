@@ -2,9 +2,11 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -54,6 +56,37 @@ class IconGoldenTest(unittest.TestCase):
         expected = [(f'icon.{name}', f'@drawable/icon_{icon["name"]}') for icon in generate.load(ROOT)
                     for name in [icon['name'], *icon.get('aliases', [])]]
         self.assertCountEqual(list(zip(tokens, references, strict=True)), expected)
+
+    def test_android_resources_compile_and_link(self):
+        aapt2 = os.environ.get('LUX_ANDROID_AAPT2')
+        android_jar = os.environ.get('LUX_ANDROID_JAR')
+        if not aapt2 and not android_jar:
+            self.skipTest('set LUX_ANDROID_AAPT2 and LUX_ANDROID_JAR to check Android resources')
+        self.assertTrue(aapt2 and android_jar, 'both Android tool paths are required')
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            compiled = root / 'compiled'
+            compiled.mkdir()
+            manifest = root / 'AndroidManifest.xml'
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                'package="cat.lux.icons.test"><uses-sdk android:minSdkVersion="28"/>'
+                '<application/></manifest>\n'
+            )
+            apk = root / 'icons.apk'
+            subprocess.run([aapt2, 'compile', '--dir', str(ROOT / generate.ANDROID), '-o', str(compiled)], check=True)
+            flat_files = sorted(compiled.glob('*.flat'))
+            self.assertTrue(flat_files)
+            subprocess.run(
+                [aapt2, 'link', '-I', android_jar, '--manifest', str(manifest), '-o', str(apk),
+                 *(str(path) for path in flat_files)],
+                check=True,
+            )
+            table = subprocess.check_output([aapt2, 'dump', 'resources', str(apk)], text=True)
+            for icon in generate.load(ROOT):
+                self.assertRegex(table, rf'\bdrawable/icon_{re.escape(icon["name"])}(?=\s|$)')
+            self.assertRegex(table, r'\barray/lux_icon_tokens(?=\s|$)')
+            self.assertRegex(table, r'\barray/lux_icon_drawables(?=\s|$)')
 
     def test_sdf_matches_source_silhouettes(self):
         data = (ROOT / generate.DESKTOP / 'icon_atlas.bin').read_bytes()
