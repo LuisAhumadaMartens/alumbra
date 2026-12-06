@@ -365,10 +365,11 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   bool released = false;
   const std::string first_chunk(4096, 'a');
   const std::string second_chunk(4096, 'b');
+  const std::vector<ServerHeader> head_headers = {
+      {.name = "Content-Length", .value = "8192"}};
   auto server = HttpTestServer::Start(
       false, [&](ServerConnection& connection, const ServerRequest&) {
-        if (!SendHead(connection, 200,
-                      {{.name = "Content-Length", .value = "8192"}}) ||
+        if (!SendHead(connection, 200, head_headers) ||
             !connection.Write(first_chunk)) {
           return;
         }
