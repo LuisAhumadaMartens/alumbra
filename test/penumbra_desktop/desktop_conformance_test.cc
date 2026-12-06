@@ -92,7 +92,7 @@ class DesktopHarness final : public conformance::PortHarness {
 
   absl::StatusOr<conformance::FallbackClip> LoadFallbackClip() override {
     const std::string name = "h264_mp3.avi";
-    std::ifstream file(absl::StrCat(ALUMBRA_FALLBACK_FIXTURE_DIR, "/", name),
+    std::ifstream file(absl::StrCat(LUX_FALLBACK_FIXTURE_DIR, "/", name),
                        std::ios::binary);
     if (!file.good()) {
       return absl::NotFoundError("the fallback demuxer clip is missing");
@@ -125,6 +125,6 @@ const std::vector<conformance::PortCase>& Cases() {
 
 }
 
-ALUMBRA_INSTANTIATE_PORT_CONFORMANCE(DesktopConformance, Cases());
+LUX_INSTANTIATE_PORT_CONFORMANCE(DesktopConformance, Cases());
 
 }

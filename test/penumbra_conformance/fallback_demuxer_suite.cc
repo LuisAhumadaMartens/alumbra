@@ -250,7 +250,7 @@ TEST_P(FallbackDemuxerConformance, APortWithoutTheSlotAnswersUnimplemented) {
 }
 
 TEST_P(FallbackDemuxerConformance, ProbeKnowsTheClipAndRejectsUnknownBytes) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   const std::vector<uint8_t> unknown = UnknownBytes();
@@ -274,7 +274,7 @@ TEST_P(FallbackDemuxerConformance, ProbeKnowsTheClipAndRejectsUnknownBytes) {
 }
 
 TEST_P(FallbackDemuxerConformance, OpenRejectsMissingRecipientsAndAZeroTicket) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   auto source = std::make_shared<MemorySource>(clip->bytes);
@@ -305,7 +305,7 @@ TEST_P(FallbackDemuxerConformance, OpenRejectsMissingRecipientsAndAZeroTicket) {
 }
 
 TEST_P(FallbackDemuxerConformance, OpenReportsDistinctPlayableStreams) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   Session session;
@@ -328,7 +328,7 @@ TEST_P(FallbackDemuxerConformance, OpenReportsDistinctPlayableStreams) {
 }
 
 TEST_P(FallbackDemuxerConformance, OneGrantGivesOneBoundedDelivery) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   Session session;
@@ -361,7 +361,7 @@ TEST_P(FallbackDemuxerConformance, OneGrantGivesOneBoundedDelivery) {
 }
 
 TEST_P(FallbackDemuxerConformance, GrantsFollowTheTicketRules) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   Session session;
@@ -402,7 +402,7 @@ TEST_P(FallbackDemuxerConformance, GrantsFollowTheTicketRules) {
 }
 
 TEST_P(FallbackDemuxerConformance, EveryTrackReachesEndOfStreamOnce) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   Session session;
@@ -448,7 +448,7 @@ TEST_P(FallbackDemuxerConformance, EveryTrackReachesEndOfStreamOnce) {
 }
 
 TEST_P(FallbackDemuxerConformance, UnknownBytesEndWithOneError) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   Session session;
   Run([&] { session.Open(Harness().UnderTest(), UnknownBytes(), ""); });
   ASSERT_NE(session.demuxer, nullptr);
@@ -463,7 +463,7 @@ TEST_P(FallbackDemuxerConformance, UnknownBytesEndWithOneError) {
 }
 
 TEST_P(FallbackDemuxerConformance, StopIsTheCallbackBarrier) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFallbackDemuxer);
+  LUX_PORT_REQUIRE(Capability::kFallbackDemuxer);
   const auto clip = Harness().LoadFallbackClip();
   ASSERT_TRUE(clip.ok()) << clip.status();
   Session session;

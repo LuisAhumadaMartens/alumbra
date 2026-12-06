@@ -205,7 +205,7 @@ TEST_P(TransportConformance, ProviderReturnsOneSharedTransport) {
 }
 
 TEST_P(TransportConformance, StartRejectsInvalidRequests) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -238,7 +238,7 @@ TEST_P(TransportConformance, StartRejectsInvalidRequests) {
 }
 
 TEST_P(TransportConformance, HeadPrecedesTheBodyAndOneCompletionEndsIt) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -277,8 +277,8 @@ TEST_P(TransportConformance, HeadPrecedesTheBodyAndOneCompletionEndsIt) {
 }
 
 TEST_P(TransportConformance, SteppedTransportsDeliverNothingUntilDriven) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
-  ALUMBRA_PORT_REQUIRE(Capability::kTransportStep);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kTransportStep);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -294,7 +294,7 @@ TEST_P(TransportConformance, SteppedTransportsDeliverNothingUntilDriven) {
 }
 
 TEST_P(TransportConformance, ArrivalTimesNeverDecrease) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -326,7 +326,7 @@ TEST_P(TransportConformance, ArrivalTimesNeverDecrease) {
 }
 
 TEST_P(TransportConformance, MetricsDeclareTheTimingPrecision) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -346,7 +346,7 @@ TEST_P(TransportConformance, MetricsDeclareTheTimingPrecision) {
 }
 
 TEST_P(TransportConformance, AnHttpErrorStatusIsAResponse) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -370,7 +370,7 @@ TEST_P(TransportConformance, AnHttpErrorStatusIsAResponse) {
 }
 
 TEST_P(TransportConformance, ATransportFailureEndsWithOneError) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -394,7 +394,7 @@ TEST_P(TransportConformance, ATransportFailureEndsWithOneError) {
 }
 
 TEST_P(TransportConformance, ConcurrentRequestsCompleteIndependently) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -422,7 +422,7 @@ TEST_P(TransportConformance, ConcurrentRequestsCompleteIndependently) {
 }
 
 TEST_P(TransportConformance, CancelIsIdempotentAndEndsPauseAndResume) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -447,8 +447,8 @@ TEST_P(TransportConformance, CancelIsIdempotentAndEndsPauseAndResume) {
 }
 
 TEST_P(TransportConformance, DestroyingTheHandleCancelsTheRequest) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
-  ALUMBRA_PORT_REQUIRE(Capability::kTransportStep);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kTransportStep);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -465,7 +465,7 @@ TEST_P(TransportConformance, DestroyingTheHandleCancelsTheRequest) {
 }
 
 TEST_P(TransportConformance, PauseHoldsTheBodyAndResumeDeliversItIntact) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -501,7 +501,7 @@ TEST_P(TransportConformance, PauseHoldsTheBodyAndResumeDeliversItIntact) {
 }
 
 TEST_P(TransportConformance, AFinishedRequestRejectsPauseAndResume) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
@@ -521,7 +521,7 @@ TEST_P(TransportConformance, AFinishedRequestRejectsPauseAndResume) {
 }
 
 TEST_P(TransportConformance, StopIsTheCallbackBarrier) {
-  ALUMBRA_PORT_REQUIRE(Capability::kHttpFixture);
+  LUX_PORT_REQUIRE(Capability::kHttpFixture);
   std::shared_ptr<HttpTransport> transport;
   Run([&] { transport = TransportOf(Harness().UnderTest()); });
   ASSERT_NE(transport, nullptr);
