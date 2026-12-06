@@ -748,6 +748,157 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
   }
 }
 
+TEST(AdaptiveSourceTest, AutomaticHlsRenditionPreservesSelectedAudio) {
+  struct Case {
+    bool audio;
+    bool muxed_candidate;
+    bool alternative_allowed;
+    bool current_allowed;
+    bool unrestricted_alternative;
+    bool preferred_allowed;
+    const char* expected;
+  };
+  for (const Case& test : {Case{.audio = true,
+                                .muxed_candidate = false,
+                                .alternative_allowed = true,
+                                .current_allowed = true,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = false,
+                                .expected = "alternative"},
+                           Case{.audio = true,
+                                .muxed_candidate = true,
+                                .alternative_allowed = true,
+                                .current_allowed = true,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = false,
+                                .expected = "alternative"},
+                           Case{.audio = true,
+                                .muxed_candidate = false,
+                                .alternative_allowed = true,
+                                .current_allowed = true,
+                                .unrestricted_alternative = true,
+                                .preferred_allowed = false,
+                                .expected = "alternative"},
+                           Case{.audio = true,
+                                .muxed_candidate = false,
+                                .alternative_allowed = false,
+                                .current_allowed = true,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = false,
+                                .expected = "current"},
+                           Case{.audio = true,
+                                .muxed_candidate = false,
+                                .alternative_allowed = true,
+                                .current_allowed = false,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = false,
+                                .expected = "alternative"},
+                           Case{.audio = true,
+                                .muxed_candidate = false,
+                                .alternative_allowed = true,
+                                .current_allowed = false,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = true,
+                                .expected = "preferred"},
+                           Case{.audio = true,
+                                .muxed_candidate = false,
+                                .alternative_allowed = false,
+                                .current_allowed = false,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = false,
+                                .expected = "current"},
+                           Case{.audio = false,
+                                .muxed_candidate = false,
+                                .alternative_allowed = true,
+                                .current_allowed = true,
+                                .unrestricted_alternative = false,
+                                .preferred_allowed = false,
+                                .expected = "preferred"}}) {
+    SCOPED_TRACE(test.expected);
+    SCOPED_TRACE(test.muxed_candidate);
+    SCOPED_TRACE(test.current_allowed);
+    SCOPED_TRACE(test.unrestricted_alternative);
+    SCOPED_TRACE(test.preferred_allowed);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    manifest::Presentation presentation = *config.presentation;
+    presentation.protocol = manifest::Protocol::kHls;
+    presentation.hls = manifest::HlsPresentationExtension{};
+    if (test.muxed_candidate) {
+      manifest::HlsRendition muxed;
+      muxed.type = manifest::RenditionType::kAudio;
+      muxed.group_id = "muxed";
+      presentation.hls->renditions.push_back(std::move(muxed));
+    }
+    manifest::Period period = *presentation.periods.front();
+    manifest::SwitchingSet video = *period.switching_sets.front();
+    manifest::Track current = *MakeVideoTrack("m4s", 1, "current");
+    current.bandwidth_bps = 100'000'000'000;
+    current.allowed_audio.emplace_back(test.current_allowed ? "selected"
+                                                            : "other");
+    manifest::Track preferred = *MakeVideoTrack("m4s", 1, "preferred");
+    preferred.bandwidth_bps = 10'000'000'000;
+    preferred.allowed_audio.emplace_back(test.preferred_allowed ? "selected"
+                                                                : "other");
+    if (test.muxed_candidate) {
+      manifest::HlsTrackExtension extension;
+      extension.audio_group = "muxed";
+      preferred.extension = std::move(extension);
+      preferred.allowed_audio = {manifest::SwitchingSetId("selected")};
+    }
+    manifest::Track alternative = *MakeVideoTrack("m4s", 1, "alternative");
+    alternative.bandwidth_bps = 20'000'000'000;
+    if (!test.unrestricted_alternative) {
+      alternative.allowed_audio.emplace_back(
+          test.alternative_allowed ? "selected" : "other");
+    }
+    video.tracks = {manifest::Freeze(std::move(current)),
+                    manifest::Freeze(std::move(preferred)),
+                    manifest::Freeze(std::move(alternative))};
+    period.switching_sets.front() = manifest::Freeze(std::move(video));
+    if (test.audio) {
+      manifest::SwitchingSet audio;
+      audio.id = manifest::SwitchingSetId("selected");
+      audio.type = penumbra::StreamType::kAudio;
+      audio.tracks.push_back(MakeAudioTrack("audio"));
+      period.switching_sets.push_back(manifest::Freeze(std::move(audio)));
+      config.initial_audio_track = manifest::TrackId("audio");
+    }
+    presentation.periods.front() = manifest::Freeze(std::move(period));
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    const auto fixture = ReadFixture("fragmented_sidx.mp4");
+    ASSERT_FALSE(fixture.empty());
+    penumbra::test::HttpScript script;
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Seconds(1);
+    penumbra::HttpChunk chunk;
+    chunk.data = penumbra::SharedBytes::Adopt(fixture);
+    chunk.arrival_time = script.completion;
+    script.chunks.push_back(std::move(chunk));
+    ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    sink->position = penumbra::MediaTime::Zero();
+    sink->on_open = [&] { source->RequestSamples(1, 1, 1); };
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+
+    ASSERT_TRUE(sink->opened);
+    EXPECT_FALSE(sink->error.has_value());
+    EXPECT_EQ(source->SelectedVideoTrackId(), test.expected);
+    EXPECT_EQ(source->SelectedAudioTrackId(), test.audio ? "audio" : "");
+  }
+}
+
 penumbra::test::HttpScript TimedFixtureScript(
     const std::vector<uint8_t>& fixture, const std::vector<size_t>& offsets,
     const std::vector<uint64_t>& decode_times, uint64_t sequence) {
