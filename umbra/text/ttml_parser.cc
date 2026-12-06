@@ -703,6 +703,41 @@ struct TextFragment {
   bool line_break;
 };
 
+void ApplyInlineStyle(const Node& node, player::StyledTextRun* style) {
+  const std::string_view name = LocalName(node.name);
+  style->bold = style->bold || name == "b";
+  style->italic = style->italic || name == "i";
+  style->underline = style->underline || name == "u";
+  const std::string weight = Attribute(node, "fontWeight");
+  if (weight == "bold" || weight == "normal") {
+    style->bold = weight == "bold";
+  }
+  const std::string font_style = Attribute(node, "fontStyle");
+  if (font_style == "italic" || font_style == "normal") {
+    style->italic = font_style == "italic";
+  }
+  const std::string decoration = Attribute(node, "textDecoration");
+  std::string_view remaining = decoration;
+  while (!remaining.empty()) {
+    const std::size_t start = remaining.find_first_not_of(" \t\r\n");
+    if (start == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(start);
+    const std::size_t end = remaining.find_first_of(" \t\r\n");
+    const std::string_view token = remaining.substr(0, end);
+    if (token == "underline") {
+      style->underline = true;
+    } else if (token == "noUnderline" || token == "none") {
+      style->underline = false;
+    }
+    if (end == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(end);
+  }
+}
+
 void CollectText(const Node& node, std::vector<TextFragment>* fragments,
                  player::StyledTextRun style, bool preserve, bool ruby_text) {
   preserve = PreserveSpace(node, preserve);
@@ -722,15 +757,7 @@ void CollectText(const Node& node, std::vector<TextFragment>* fragments,
       continue;
     }
     player::StyledTextRun child_style = style;
-    const std::string name(LocalName(child.name));
-    child_style.bold =
-        style.bold || name == "b" || Attribute(child, "fontWeight") == "bold";
-    child_style.italic = style.italic || name == "i" ||
-                         Attribute(child, "fontStyle") == "italic";
-    child_style.underline =
-        style.underline || name == "u" ||
-        Attribute(child, "textDecoration").find("underline") !=
-            std::string::npos;
+    ApplyInlineStyle(child, &child_style);
     if (const auto language = child.attributes.find("lang");
         language != child.attributes.end()) {
       child_style.language = language->second;
@@ -790,7 +817,8 @@ void NormalizeText(std::vector<TextFragment>* fragments, player::TextCue* cue) {
 absl::Status Walk(const Node& node, const Timing& parent,
                   TtmlDocument* document, const TtmlParserOptions& options,
                   std::size_t* next_id, std::string region,
-                  std::string language, bool preserve) {
+                  std::string language, bool preserve,
+                  player::StyledTextRun style) {
   Timing timing;
   if (!ResolveTiming(node, parent, &timing)) {
     return Invalid("invalid TTML timing expression");
@@ -806,6 +834,7 @@ absl::Status Walk(const Node& node, const Timing& parent,
     language = language_attr->second;
   }
   preserve = PreserveSpace(node, preserve);
+  ApplyInlineStyle(node, &style);
   if (LocalName(node.name) == "p") {
     if (!timing.end.has_value()) {
       return Invalid("TTML paragraph has no resolved end time");
@@ -836,7 +865,6 @@ absl::Status Walk(const Node& node, const Timing& parent,
         cue.line = std::clamp((*parsed_origin)[1], 0.0, 100.0);
       }
     }
-    player::StyledTextRun style;
     style.language = language;
     std::vector<TextFragment> fragments;
     CollectText(node, &fragments, std::move(style), preserve, false);
@@ -848,7 +876,7 @@ absl::Status Walk(const Node& node, const Timing& parent,
   }
   for (const Node& child : node.children) {
     absl::Status status = Walk(child, timing, document, options, next_id,
-                               region, language, preserve);
+                               region, language, preserve, style);
     if (!status.ok()) {
       return status;
     }
@@ -887,7 +915,7 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
   TtmlDocument result;
   std::size_t next_id = 0;
   absl::Status status =
-      Walk(*root, *timing, &result, options, &next_id, {}, {}, false);
+      Walk(*root, *timing, &result, options, &next_id, {}, {}, false, {});
   if (!status.ok()) {
     return status;
   }

@@ -166,8 +166,9 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | Broken port | Named test that must fail |
 |-------------|---------------------------|
 | `broken_reentrant_callback` (delivers events outside a `CallbackScope`, so receivers cannot detect re-entry) | `CallbackThreadingConformance.EventsAreDeliveredInsideACallbackScope` |
-| `broken_ignored_seek_ticket` (accepts Seek and Flush without advancing its generation) | `SeekTicketConformance.SeekRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.StaleWriteIsDiscardedWithoutConsumingTheGrant` |
+| `broken_ignored_seek_ticket` (accepts Seek and Flush without advancing its generation) | `SeekTicketConformance.SeekRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.FlushRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.StaleWriteIsDiscardedWithoutConsumingTheGrant` |
 | `broken_non_monotonic_audio_position` (media clock steps backwards) | `ClockConformance.MediaTimeNeverDecreasesWhilePlaying` |
+| `broken_decoder_flush_retains_grant` (retains a decoder grant after Flush) | `ComponentConformance.DecoderFlushInvalidatesOutstandingGrant` |
 | `broken_transport_callback_after_stop` (the transport's `Stop` succeeds but pending callbacks still arrive) | `TransportConformance.StopIsTheCallbackBarrier` |
 | `broken_transport_arrival_regresses` (chunk arrival times decrease) | `TransportConformance.ArrivalTimesNeverDecrease` |
 | `broken_fallback_retains_recipients` (answers `kUnimplemented` but keeps the source and the callbacks) | `FallbackDemuxerConformance.APortWithoutTheSlotAnswersUnimplemented` |
