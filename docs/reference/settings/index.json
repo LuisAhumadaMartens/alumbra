@@ -518,6 +518,11 @@
       "type": "enum",
       "url": "reference/settings/network/#network.srt.pbkeylen"
     },
+    "network.tls.post_quantum": {
+      "default": "prefer",
+      "type": "enum",
+      "url": "reference/settings/network/#network.tls.post_quantum"
+    },
     "network.udp.multicast.source_filter": {
       "default": "",
       "type": "string",

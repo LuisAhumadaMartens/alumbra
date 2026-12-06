@@ -72,7 +72,7 @@ gtest_discover_tests(penumbra_desktop_file_test
   PROPERTIES TIMEOUT 300)
 
 find_package(CURL CONFIG REQUIRED)
-find_package(OpenSSL REQUIRED)
+find_package(OpenSSL 3.5 REQUIRED)
 add_executable(penumbra_desktop_http_test
   curl_http_transport_test.cc
   http_test_server.cc)

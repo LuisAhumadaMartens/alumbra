@@ -15,6 +15,7 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
+#include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
@@ -118,6 +119,8 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
     return settings.Get(settings::kQoeEnabled);
   };
   internal::PlayerDependencies dependencies;
+  dependencies.port = {std::shared_ptr<void>(),
+                       static_cast<penumbra::Port*>(&port_)};
   dependencies.factory = Borrow(port_);
   dependencies.capabilities = BorrowCapabilities(port_);
   dependencies.resolve_source =

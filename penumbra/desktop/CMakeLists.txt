@@ -131,6 +131,7 @@ install(TARGETS penumbra_desktop_file EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
 find_package(CURL CONFIG REQUIRED)
+find_package(OpenSSL 3.2 QUIET)
 add_library(penumbra_desktop_http STATIC curl_http_transport.cc)
 add_library(penumbra::desktop_http ALIAS penumbra_desktop_http)
 target_include_directories(penumbra_desktop_http PUBLIC
@@ -144,6 +145,11 @@ target_link_libraries(penumbra_desktop_http
     absl::strings
     absl::time
     CURL::libcurl)
+if(OpenSSL_FOUND)
+  target_link_libraries(penumbra_desktop_http PRIVATE OpenSSL::SSL)
+  target_compile_definitions(penumbra_desktop_http
+    PRIVATE LUX_DESKTOP_OPENSSL_API=1)
+endif()
 lux_target_options(penumbra_desktop_http)
 install(TARGETS penumbra_desktop_http EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
