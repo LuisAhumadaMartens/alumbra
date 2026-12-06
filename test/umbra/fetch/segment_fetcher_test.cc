@@ -491,6 +491,121 @@ TEST(SegmentFetcherTest, SharedKeyUriIsFetchedOnceAcrossStreams) {
   EXPECT_EQ(crypto->ivs[1][15], 2U);
 }
 
+void ExpectKeyPlaybackCmcd(const penumbra::HttpRequest& request, int mode,
+                           bool dynamic, const std::string& key_url) {
+  const bool key = request.request_class == penumbra::RequestClass::kManifest;
+  if (!key) {
+    EXPECT_EQ(request.url.find("token=x"), std::string::npos);
+    EXPECT_EQ(request.url.find("ot%3Dk"), std::string::npos);
+  }
+  if (mode == 0) {
+    EXPECT_TRUE(request.headers.empty());
+    EXPECT_EQ(request.url.find("CMCD="), std::string::npos);
+    if (key) {
+      EXPECT_EQ(request.url, key_url);
+    }
+  } else if (mode == 1) {
+    ASSERT_EQ(request.headers.size(), 2U);
+    EXPECT_EQ(request.headers[1].name, "CMCD-Session");
+    EXPECT_EQ(
+        request.headers[1].value,
+        absl::StrCat("sf=h,sid=\"playback-session\",st=", dynamic ? "l" : "v"));
+    if (key) {
+      EXPECT_EQ(request.url, key_url);
+      EXPECT_EQ(request.headers[0].name, "CMCD-Object");
+      EXPECT_EQ(request.headers[0].value, "ot=k");
+    }
+  } else {
+    EXPECT_TRUE(request.headers.empty());
+    EXPECT_NE(request.url.find("sid%3D%22playback-session%22"),
+              std::string::npos);
+    if (key) {
+      EXPECT_EQ(request.url,
+                absl::StrCat("https://cdn.test/shared.key?token=x&CMCD="
+                             "ot%3Dk%2Csf%3Dh%2C"
+                             "sid%3D%22playback-session%22%2Cst%3D",
+                             dynamic ? "l" : "v", "#f"));
+    }
+  }
+}
+
+TEST(SegmentFetcherTest,
+     KeyCmcdUsesPlaybackSessionWithoutChangingCacheIdentity) {
+  for (const bool dynamic : {false, true}) {
+    for (const int mode : {0, 1, 2}) {
+      SCOPED_TRACE(absl::StrCat("mode=", mode, ", dynamic=", dynamic));
+      Fixture fixture;
+      auto crypto = std::make_shared<PassThroughCryptoProvider>();
+      ASSERT_TRUE(fixture.transport->SetScript(EncryptedBodyScript()).ok());
+      FetchConfig config;
+      if (mode != 0) {
+        config.cmcd = CmcdConfig{.query = mode == 2,
+                                 .session_id = "playback-session",
+                                 .format = CmcdFormat::kHls};
+      }
+      fixture.Run([&] {
+        FetcherDependencies dependencies;
+        dependencies.transport = fixture.transport;
+        dependencies.crypto = crypto;
+        dependencies.runner = fixture.runner;
+        dependencies.sink = fixture.sink;
+        dependencies.policy = fixture.policy;
+        auto created = SegmentFetcher::Create(std::move(dependencies), config);
+        ASSERT_TRUE(created.ok()) << created.status();
+        fixture.fetcher = *std::move(created);
+      });
+      const std::string key_url = "https://cdn.test/shared.key?token=x#f";
+      fixture.Select(StreamKind::kVideo,
+                     MakeTrack("video", StreamKind::kVideo,
+                               MakeEncryptedIndex(1, "video", key_url)),
+                     SwitchMode::kAfterInFlight, dynamic);
+      fixture.Select(StreamKind::kAudio,
+                     MakeTrack("audio", StreamKind::kAudio,
+                               MakeEncryptedIndex(2, "audio", key_url)),
+                     SwitchMode::kAfterInFlight, dynamic);
+      fixture.Settle();
+      ASSERT_TRUE(fixture.sink->errors.empty());
+      EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+                  ElementsAre(1));
+      EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kAudio),
+                  ElementsAre(2));
+      fixture.Run(
+          [&] { static_cast<void>(fixture.fetcher->Seek(Seconds(0))); });
+      fixture.Settle();
+      ASSERT_TRUE(fixture.sink->errors.empty());
+      size_t key_requests = 0;
+      for (const auto& request : fixture.transport->Requests()) {
+        if (request.request_class == penumbra::RequestClass::kManifest) {
+          ++key_requests;
+        }
+        ExpectKeyPlaybackCmcd(request, mode, dynamic, key_url);
+      }
+      EXPECT_EQ(key_requests, 1U);
+      EXPECT_THAT(crypto->keys, SizeIs(4));
+    }
+  }
+}
+
+TEST(SegmentFetcherTest, RejectsExistingKeyCmcdQueryBeforeDispatch) {
+  for (const std::string parameter : {"CMCD", "%43MCD"}) {
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    fixture.Create(config);
+    fixture.Select(
+        StreamKind::kVideo,
+        MakeTrack("video", StreamKind::kVideo,
+                  MakeEncryptedIndex(
+                      1, "video",
+                      "https://cdn.test/key?token=x&" + parameter + "=old#f")));
+    EXPECT_TRUE(fixture.transport->Requests().empty());
+    ASSERT_THAT(fixture.sink->errors, SizeIs(1));
+    EXPECT_EQ(fixture.sink->errors.front().code(),
+              absl::StatusCode::kInvalidArgument);
+  }
+}
+
 TEST(SegmentFetcherTest, InvalidPaddingCarriesMediaCorruptDetail) {
   Fixture fixture;
   auto crypto = std::make_shared<InvalidPaddingCryptoProvider>();
