@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -191,6 +192,44 @@ TEST_F(StoreTest, RestartKeysCannotBeOverriddenPerSource) {
                   .ok());
 }
 
+TEST_F(StoreTest, LiveSettingsValidatePerSourceAndRestoreLowerLayers) {
+  ASSERT_TRUE(store_.Set(Layer::kUser, kLiveCatchupMinRatePercent, 95).ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 98).ok());
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 49)));
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMaxRatePercent, 105).ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveLowLatencyEnabled, true).ok());
+  store_.Reset(Layer::kSource);
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 95);
+  EXPECT_EQ(store_.Get(kLiveCatchupMaxRatePercent), 103);
+  EXPECT_FALSE(store_.Get(kLiveLowLatencyEnabled));
+}
+
+TEST_F(StoreTest, ProtocolSettingsValidateAndRespectPlatformSupport) {
+  EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(120));
+  ASSERT_TRUE(
+      store_.Set(Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(20))
+          .ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(8001))));
+  EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(20));
+  ASSERT_TRUE(
+      store_.SetFromString(Layer::kSource, "network.rtsp.transport", "udp")
+          .ok());
+  EXPECT_EQ(store_.Get(kNetworkRtspTransport), NetworkRtspTransport::kUdp);
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.SetFromString(
+      Layer::kSource, "network.rtsp.transport", "udp_multicast")));
+  ASSERT_TRUE(
+      store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "32").ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "17")));
+  const Store web(GetRegistry(), Platform::kWeb);
+  EXPECT_FALSE(web.IsSupported(kNetworkSrtLatencyMs));
+  EXPECT_TRUE(web.IsSupported(kLiveCatchupMinRatePercent));
+}
+
 TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
   EXPECT_FALSE(store_.IsSupported(kEngineThreadsYieldBudgetMs));
   EXPECT_TRUE(store_.IsSupported(kNetworkRetryMaxAttempts));
@@ -206,6 +245,36 @@ TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
       web.Set(Layer::kUser, kEngineThreadsYieldBudgetMs, absl::Milliseconds(4))
           .ok());
   EXPECT_EQ(web.Get(kEngineThreadsYieldBudgetMs), absl::Milliseconds(4));
+}
+
+TEST_F(StoreTest, PlaybackPathIsValidatedAndAvailableOnApplePlatforms) {
+  for (const Platform platform :
+       {Platform::kMacos, Platform::kIos, Platform::kIpados, Platform::kTvos}) {
+    Store apple(GetRegistry(), platform);
+    EXPECT_TRUE(apple.IsSupported(kPlaybackPath));
+    EXPECT_EQ(apple.Get(kPlaybackPath), PlaybackPath::kAuto);
+    for (const auto& [text, expected] :
+         {std::pair{"pipeline", PlaybackPath::kPipeline},
+          std::pair{"avplayer", PlaybackPath::kAvplayer},
+          std::pair{"auto", PlaybackPath::kAuto}}) {
+      ASSERT_TRUE(
+          apple.SetFromString(Layer::kSource, "playback.path", text).ok());
+      EXPECT_EQ(apple.Get(kPlaybackPath), expected);
+    }
+    EXPECT_TRUE(absl::IsInvalidArgument(
+        apple.SetFromString(Layer::kSource, "playback.path", "invalid")));
+    EXPECT_EQ(apple.Get(kPlaybackPath), PlaybackPath::kAuto);
+  }
+  for (const Platform platform :
+       {Platform::kLinux, Platform::kWindows, Platform::kAndroid,
+        Platform::kGoogleTv, Platform::kWeb}) {
+    Store other(GetRegistry(), platform);
+    EXPECT_FALSE(other.IsSupported(kPlaybackPath));
+    ASSERT_TRUE(
+        other.SetFromString(Layer::kIntegrator, "playback.path", "pipeline")
+            .ok());
+    EXPECT_EQ(other.Get(kPlaybackPath), PlaybackPath::kAuto);
+  }
 }
 
 TEST_F(StoreTest, WebPresentationSettingsValidateAndRespectPlatformSupport) {
