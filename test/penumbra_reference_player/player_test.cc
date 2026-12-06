@@ -510,15 +510,16 @@ TEST(ReferencePlayerTest, CountsQueueOverflowAndLateDropsUntilSeek) {
   ASSERT_NE(port.frames, nullptr);
 
   const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
+  int64_t sample_number = 0;
   for (int batch = 0; batch < 10; ++batch) {
     std::array<EncodedSample, 2> samples;
-    for (size_t index = 0; index < samples.size(); ++index) {
-      auto& sample = samples[index];
+    for (auto& sample : samples) {
       sample.track_id = 7;
       sample.data = SharedBytes::Copy(bytes);
-      sample.pts = {.value = (batch * 2 + static_cast<int>(index)) * 3000,
+      sample.pts = {.value = sample_number * 3000,
                     .time_base = Rational::Of(1, 90000)};
       sample.key_frame = true;
+      ++sample_number;
     }
     ASSERT_TRUE(
         control
