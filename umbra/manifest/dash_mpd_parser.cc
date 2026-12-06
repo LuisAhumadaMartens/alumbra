@@ -886,31 +886,37 @@ void AddProtectionSystemId(std::optional<SystemId> system_id,
   }
 }
 
-void ReadProtectionInitData(const Node& pssh, ProtectionInfo& info,
-                            const std::optional<SystemId>& declared_id) {
+absl::Status ReadProtectionInitData(
+    const Node& pssh, ProtectionInfo& info,
+    const std::optional<SystemId>& declared_id) {
   const auto decoded = DecodeBase64(pssh.text);
   if (!decoded.has_value()) {
     LUX_LOG(kManifest, kWarning) << "DASH PSSH has invalid base64";
-    return;
+    return absl::OkStatus();
   }
   const auto system_id = ParsePssh(*decoded);
   if (!system_id.has_value()) {
     LUX_LOG(kManifest, kWarning) << "DASH PSSH is invalid or unsupported";
-    return;
+    return absl::OkStatus();
   }
   if (declared_id.has_value() && *declared_id != *system_id) {
     LUX_LOG(kManifest, kWarning) << "DASH PSSH system ID does not match";
-    return;
+    return absl::OkStatus();
   }
   if (!IsKnownSystemId(*system_id)) {
     LUX_LOG(kManifest, kWarning) << "DASH PSSH has unknown system ID";
-    return;
+    return absl::OkStatus();
   }
   AddProtectionSystemId(system_id, info);
   InitData init_data{.system_id = *system_id, .data = *decoded};
   if (std::ranges::find(info.init_data, init_data) == info.init_data.end()) {
+    if (info.init_data.size() >= kMaxProtectionEntries) {
+      return InvalidManifest(
+          "a switching set lists too many protection entries");
+    }
     info.init_data.push_back(std::move(init_data));
   }
+  return absl::OkStatus();
 }
 
 absl::Status ReadMp4ProtectionScheme(const std::string* value,
@@ -929,8 +935,8 @@ absl::Status ReadMp4ProtectionScheme(const std::string* value,
   return absl::OkStatus();
 }
 
-void ReadProtectionDetails(const Node& node, ProtectionInfo& info,
-                           const std::optional<SystemId>& system_id) {
+absl::Status ReadProtectionDetails(const Node& node, ProtectionInfo& info,
+                                   const std::optional<SystemId>& system_id) {
   if (const std::string* key_id = Attribute(node, "default_KID")) {
     const auto parsed = ParseSystemId(*key_id);
     if (parsed.has_value()) {
@@ -940,7 +946,10 @@ void ReadProtectionDetails(const Node& node, ProtectionInfo& info,
     }
   }
   for (const Node* pssh : Children(node, "pssh")) {
-    ReadProtectionInitData(*pssh, info, system_id);
+    auto status = ReadProtectionInitData(*pssh, info, system_id);
+    if (!status.ok()) {
+      return status;
+    }
   }
   for (const Node* laurl : Children(node, "Laurl")) {
     const std::string* url = Attribute(*laurl, "licenseUrl");
@@ -950,6 +959,7 @@ void ReadProtectionDetails(const Node& node, ProtectionInfo& info,
       info.key_uri = DecodeXmlText(laurl->text);
     }
   }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<bool> ReadProtectionEntry(const Node& node,
@@ -977,7 +987,10 @@ absl::StatusOr<bool> ReadProtectionEntry(const Node& node,
     LUX_LOG(kManifest, kWarning) << "DASH ContentProtection has unknown scheme";
     return false;
   }
-  ReadProtectionDetails(node, info, system_id);
+  auto status = ReadProtectionDetails(node, info, system_id);
+  if (!status.ok()) {
+    return status;
+  }
   return true;
 }
 

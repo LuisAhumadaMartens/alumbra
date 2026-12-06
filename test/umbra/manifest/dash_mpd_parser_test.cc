@@ -19,6 +19,7 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/manifest/validate.h"
 
 namespace umbra::manifest {
 namespace {
@@ -628,6 +629,41 @@ TEST(DashMpdParserTest, IgnoresMalformedOrMismatchedProtectionData) {
   EXPECT_FALSE(protection->default_key_id.has_value());
   EXPECT_EQ(protection->system_ids.size(), 1U);
   EXPECT_TRUE(protection->init_data.empty());
+}
+
+TEST(DashMpdParserTest, LimitsDistinctProtectionInitDataDuringParsing) {
+  constexpr std::string_view alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string xml =
+      "<MPD type='static' mediaPresentationDuration='PT1S'>"
+      "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+      "mimeType='video/mp4'><ContentProtection "
+      "schemeIdUri='urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed'>";
+  for (std::size_t i = 0; i < kMaxProtectionEntries; ++i) {
+    xml += "<cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZX";
+    xml += alphabet[i / alphabet.size()];
+    xml += alphabet[i % alphabet.size()];
+    xml += "</cenc:pssh>";
+  }
+  const std::string suffix =
+      "</ContentProtection><Representation id='r' bandwidth='100'>"
+      "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+  const std::string duplicate =
+      "<cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXAA"
+      "</cenc:pssh>";
+  auto at_limit = ParseDashMpd(xml + duplicate + suffix);
+  ASSERT_TRUE(at_limit.ok()) << at_limit.status();
+  EXPECT_EQ(
+      at_limit->periods[0]->switching_sets[0]->protection->init_data.size(),
+      kMaxProtectionEntries);
+  auto over_limit =
+      ParseDashMpd(xml +
+                   "<cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXBA"
+                   "</cenc:pssh>" +
+                   suffix);
+  ASSERT_FALSE(over_limit.ok());
+  EXPECT_NE(over_limit.status().message().find("too many protection entries"),
+            std::string_view::npos);
 }
 
 TEST(DashMpdParserTest, RejectsUnsupportedMp4ProtectionSchemesAtEitherLevel) {
