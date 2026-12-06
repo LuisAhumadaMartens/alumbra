@@ -1441,6 +1441,146 @@ void ScriptRefreshMedia(RefreshTransport& transport) {
   ASSERT_TRUE(transport.media->SetScript(std::move(media_script)).ok());
 }
 
+std::string CmcdLiveMpd() {
+  return R"(
+    <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"
+         availabilityStartTime="1970-01-01T00:00:00Z"
+         minimumUpdatePeriod="PT1S" suggestedPresentationDelay="PT4S">
+      <Period id="p" start="PT0S" duration="PT12S">
+        <AdaptationSet id="v" contentType="video" mimeType="video/mp4">
+          <Representation id="r" bandwidth="1000000" codecs="avc1.42E01E">
+            <SegmentTemplate timescale="1" duration="4"
+                initialization="init.mp4" media="$Number$.m4s"/>
+          </Representation>
+        </AdaptationSet>
+      </Period>
+    </MPD>)";
+}
+
+TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
+  const std::string xml = CmcdLiveMpd();
+  for (const bool enabled : {false, true}) {
+    for (const bool query : {false, true}) {
+      auto parsed = manifest::ParseDashMpd(xml);
+      ASSERT_TRUE(parsed.ok()) << parsed.status();
+      base::TestTaskEnvironment environment;
+      auto config = MakeConfig(environment);
+      config.presentation =
+          std::make_shared<const manifest::Presentation>(std::move(*parsed));
+      config.cmcd = CmcdOptions{.enabled = enabled, .query = query};
+      config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
+      auto transport = std::make_shared<RefreshTransport>();
+      ScriptRefreshMedia(*transport);
+      config.transport = transport;
+      auto runner = config.runner;
+      auto created = AdaptiveSource::Create(std::move(config));
+      ASSERT_TRUE(created.ok()) << created.status();
+      auto source = std::move(*created);
+      auto sink = std::make_shared<RecordingSink>();
+      runner->PostTask([&] { source->Open(sink); });
+      environment.RunUntilIdle();
+      environment.FastForwardBy(absl::Seconds(1));
+      const auto manifests = transport->manifest->Requests();
+      ASSERT_EQ(manifests.size(), 1U);
+      const auto segments = transport->media->Requests();
+      ASSERT_FALSE(segments.empty());
+      const auto& request = manifests.front();
+      if (!enabled) {
+        EXPECT_EQ(request.url, "https://cdn.example/manifest.mpd");
+        EXPECT_TRUE(request.headers.empty());
+        EXPECT_EQ(segments.front().url.find("CMCD="), std::string::npos);
+        EXPECT_TRUE(segments.front().headers.empty());
+      } else if (query) {
+        const auto pos = request.url.find("sid%3D%22");
+        ASSERT_NE(pos, std::string::npos);
+        const std::string id = request.url.substr(pos + 9, 32);
+        EXPECT_NE(request.url.find("ot%3Dm%2Csf%3Dd"), std::string::npos);
+        EXPECT_NE(segments.front().url.find("sid%3D%22" + id + "%22"),
+                  std::string::npos);
+        EXPECT_TRUE(request.headers.empty());
+      } else {
+        const auto session = std::ranges::find_if(
+            request.headers,
+            [](const auto& header) { return header.name == "CMCD-Session"; });
+        ASSERT_NE(session, request.headers.end());
+        const auto segment_session = std::ranges::find_if(
+            segments.front().headers,
+            [](const auto& header) { return header.name == "CMCD-Session"; });
+        ASSERT_NE(segment_session, segments.front().headers.end());
+        EXPECT_EQ(session->value, segment_session->value);
+        EXPECT_TRUE(
+            std::ranges::any_of(request.headers, [](const auto& header) {
+              return header.name == "CMCD-Object" && header.value == "ot=m";
+            }));
+        EXPECT_EQ(request.url.find("CMCD="), std::string::npos);
+      }
+      runner->PostTask([&] { source->Close(); });
+      environment.RunUntilIdle();
+    }
+  }
+}
+
+TEST(AdaptiveSourceTest, TransientDashRefreshFailureRetriesWithoutSourceError) {
+  auto parsed = manifest::ParseDashMpd(CmcdLiveMpd());
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  base::TestTaskEnvironment environment;
+  auto config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
+  auto transport = std::make_shared<RefreshTransport>();
+  ScriptRefreshMedia(*transport);
+  penumbra::test::HttpScript failure;
+  failure.failure = absl::UnavailableError("temporary network failure");
+  ASSERT_TRUE(transport->manifest->SetScript(std::move(failure)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->manifest->Requests().size(), 1U);
+  transport->manifest->Pump();
+  environment.RunUntilIdle();
+  EXPECT_FALSE(sink->error.has_value());
+  environment.FastForwardBy(absl::Seconds(2));
+  EXPECT_EQ(transport->manifest->Requests().size(), 2U);
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, ReportsDashRefreshCmcdConfigurationError) {
+  auto parsed = manifest::ParseDashMpd(CmcdLiveMpd());
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  base::TestTaskEnvironment environment;
+  auto config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*parsed));
+  config.manifest_url = "https://cdn.example/manifest.mpd?%43MCD=existing";
+  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
+  auto transport = std::make_shared<RefreshTransport>();
+  ScriptRefreshMedia(*transport);
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  environment.FastForwardBy(absl::Seconds(1));
+  EXPECT_TRUE(sink->error.has_value());
+  EXPECT_TRUE(transport->manifest->Requests().empty());
+  runner->PostTask([&] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
 TEST(AdaptiveSourceTest, RedirectedRefreshKeepsPendingSeekOnCommittedBaseUrl) {
   const std::string initial_xml = R"(
     <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"

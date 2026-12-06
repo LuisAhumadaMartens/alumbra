@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
 namespace umbra::source {
@@ -41,6 +42,10 @@ using CmcdHeaders = std::vector<std::pair<std::string, std::string>>;
     const CmcdData& data);
 [[nodiscard]] absl::StatusOr<std::string> SerializeCmcdQuery(
     const CmcdData& data);
+[[nodiscard]] absl::Status AddCmcdQuery(std::string& url,
+                                        const std::string& cmcd);
+[[nodiscard]] absl::StatusOr<std::string> RemoveInjectedCmcdQuery(
+    std::string url, const std::string& cmcd);
 
 }
 

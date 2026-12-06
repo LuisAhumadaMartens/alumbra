@@ -88,5 +88,33 @@ TEST(TextStyleTest, ExplicitDefaultStillOverridesPlatformAndAuthor) {
   EXPECT_TRUE(resolved.overridden);
 }
 
+TEST(TextStyleTest, CaptionPresentationRespectsExplicitUserPreference) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kMacos);
+  auto resolved = ResolveStyleField<bool>(true, false, store.TakeSnapshot(),
+                                          settings::kTextEnabled);
+  EXPECT_FALSE(resolved.value);
+  EXPECT_TRUE(resolved.overridden);
+
+  ASSERT_TRUE(
+      store.Set(settings::Layer::kUser, settings::kTextEnabled, true).ok());
+  resolved = ResolveStyleField<bool>(true, false, store.TakeSnapshot(),
+                                     settings::kTextEnabled);
+  EXPECT_TRUE(resolved.value);
+  EXPECT_TRUE(resolved.overridden);
+
+  store.Reset(settings::Layer::kUser, settings::kTextEnabled);
+  resolved = ResolveStyleField<bool>(true, false, store.TakeSnapshot(),
+                                     settings::kTextEnabled);
+  EXPECT_FALSE(resolved.value);
+  EXPECT_TRUE(resolved.overridden);
+
+  ASSERT_TRUE(
+      store.Set(settings::Layer::kUser, settings::kTextEnabled, false).ok());
+  resolved = ResolveStyleField<bool>(true, true, store.TakeSnapshot(),
+                                     settings::kTextEnabled);
+  EXPECT_FALSE(resolved.value);
+  EXPECT_TRUE(resolved.overridden);
+}
+
 }
 }

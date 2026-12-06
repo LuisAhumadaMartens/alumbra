@@ -12,11 +12,21 @@ GENERATED = (
     'antumbra/generated/apple/LuxIcons.xcassets/',
     'web/generated/icons/',
 )
+SVG_NUMBER = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+SVG_SEPARATOR = r'(?:\s*,\s*|\s+|(?=[+\-.]))'
 PATTERNS = (
     re.compile(r'<path\b[^>]*\bd\s*=\s*["\']', re.IGNORECASE | re.DOTALL),
     re.compile(r'\b(?:android:)?pathData\s*=\s*["\']', re.IGNORECASE),
-    re.compile(r'["\'`]\s*[Mm]\s*-?\d+(?:\.\d+)?[\s,]+-?\d+(?:\.\d+)?\s*[LlHhVvCcQqSsTtAaZz]', re.IGNORECASE),
-    re.compile(r'\b(?:moveTo|lineTo|quadTo|cubicTo|bezierCurveTo|quadraticCurveTo)\s*\(\s*-?\d', re.IGNORECASE),
+    re.compile(
+        r'["\'`]\s*[Mm]\s*' + SVG_NUMBER + SVG_SEPARATOR + SVG_NUMBER
+        + r'(?:\s*[MmLlHhVvCcQqSsTtAa](?=[\s,+\-.\d])|\s*[Zz](?=\s*(?:["\'`]|[MmLlHhVvCcQqSsTtAa]))|'
+        + SVG_SEPARATOR + SVG_NUMBER + SVG_SEPARATOR + SVG_NUMBER + r')'
+    ),
+    re.compile(r'\b(?:moveTo|lineTo|quadTo|cubicTo|bezierCurveTo|quadraticCurveTo)\s*\(\s*' + SVG_NUMBER, re.IGNORECASE),
+    re.compile(
+        r'\b(?:move|addLine|addQuadCurve|addCurve)\s*\(\s*to\s*:\s*'
+        r'(?:CGPoint|\.init)\s*\(\s*x\s*:\s*' + SVG_NUMBER + r'\s*,\s*y\s*:\s*' + SVG_NUMBER
+    ),
     re.compile(r'\bPolygon\s*\(\s*\{\s*\{\s*-?\d'),
 )
 

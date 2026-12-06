@@ -24,6 +24,8 @@ The state is published through atomic fields and a sequence counter so readers
 do not take a mutex. Mutations belong to the player's control sequence. A seek
 uses `Reset` and is the only operation that permits media time to move
 backwards.
+The reference player retains its running or paused clock state across seeks and
+flushes; a running clock resumes at the existing playback rate.
 
 ## Cadence and frame selection
 

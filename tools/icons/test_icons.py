@@ -186,6 +186,44 @@ class LiteralLintTest(unittest.TestCase):
             self.assertTrue(check_literals.violations(value, 'ui'), value)
         self.assertFalse(check_literals.violations('icon.play "Movie 123"', 'ui'))
 
+    def test_detects_compact_svg_path_strings(self):
+        for value in ('"m.5-.5h2v3z"', '"M.5.5H2"', '"M+1e1,2. L3 4"', '"M0 0 2 2Z"', '"M 12 34 Z M 5 6"'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in ('"Movie 123"', '"M 12 34 items"', '"M 0 0"'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_compact_paths_in_renderer_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('const path = "m.5-.5h2v3z";')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:1: literal icon path'])
+
+    def test_detects_canvas_and_swift_path_literals(self):
+        for value in ('context.moveTo(.5, .5)', 'context.lineTo(+1, 2)',
+                      'path.move(to: CGPoint(x: -0.5, y: 1))',
+                      'path.move(to: .init(x: 1, y: 2))',
+                      'path.addLine(to: CGPoint(x: 2, y: 3))',
+                      'path.addQuadCurve(to: CGPoint(x: 2, y: 3), control: point)',
+                      'path.addCurve(to: CGPoint(x: 2, y: 3), control1: a, control2: b)'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in ('context.moveTo(x, y)', 'path.move(to: position)',
+                      'path.move(to: CGPoint(x: x, y: y))'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_swift_renderer_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text('path.move(to: CGPoint(x: 1, y: 2))')
+            self.assertEqual(check_literals.check(root), ['antumbra/apple/Controls.swift:1: literal icon path'])
+
     def test_repository(self):
         self.assertEqual(check_literals.check(ROOT), [])
 

@@ -56,6 +56,15 @@ std::int64_t MicrosecondsFromSeconds(double seconds) {
   return static_cast<std::int64_t>(microseconds);
 }
 
+std::optional<std::int64_t> ScaledDecimal(double value, double scale) {
+  const double scaled = value * scale;
+  if (!std::isfinite(scaled) || scaled < 0 ||
+      scaled >= std::ldexp(1.0, std::numeric_limits<std::int64_t>::digits)) {
+    return std::nullopt;
+  }
+  return static_cast<std::int64_t>(scaled);
+}
+
 using AttributeMap = std::map<std::string, std::string, std::less<>>;
 
 KeySystem KeySystemForKeyFormat(std::string_view key_format) {
@@ -1062,22 +1071,24 @@ class HlsParser {
     const auto resume_offset = Get(*parsed, "X-RESUME-OFFSET");
     if (resume_offset) {
       const auto seconds = Decimal(*resume_offset, false);
-      if (!seconds) {
+      const auto microseconds =
+          seconds ? ScaledDecimal(*seconds, 1'000'000) : std::nullopt;
+      if (!microseconds) {
         return Failure(line_number_, "EXT-X-DATERANGE",
                        "invalid X-RESUME-OFFSET");
       }
-      ad.resume_offset = penumbra::TimeDelta::FromMicroseconds(
-          static_cast<std::int64_t>(*seconds * 1'000'000));
+      ad.resume_offset = penumbra::TimeDelta::FromMicroseconds(*microseconds);
     }
     const auto playout_limit = Get(*parsed, "X-PLAYOUT-LIMIT");
     if (playout_limit) {
       const auto seconds = Decimal(*playout_limit, false);
-      if (!seconds) {
+      const auto microseconds =
+          seconds ? ScaledDecimal(*seconds, 1'000'000) : std::nullopt;
+      if (!microseconds) {
         return Failure(line_number_, "EXT-X-DATERANGE",
                        "invalid X-PLAYOUT-LIMIT");
       }
-      ad.playout_limit = penumbra::TimeDelta::FromMicroseconds(
-          static_cast<std::int64_t>(*seconds * 1'000'000));
+      ad.playout_limit = penumbra::TimeDelta::FromMicroseconds(*microseconds);
     }
     ad_breaks_.push_back(std::move(ad));
     return absl::OkStatus();
@@ -1777,7 +1788,8 @@ class HlsParser {
     const auto frame_rate = Get(variant.attributes, "FRAME-RATE");
     if (frame_rate) {
       const auto parsed_rate = Decimal(*frame_rate, false);
-      if (!parsed_rate || *parsed_rate <= 0) {
+      if (!parsed_rate || *parsed_rate <= 0 ||
+          !ScaledDecimal(*parsed_rate, 1000)) {
         return Failure(line_number_, "EXT-X-STREAM-INF", "invalid FRAME-RATE");
       }
     }
@@ -1861,8 +1873,10 @@ class HlsParser {
     if (rate) {
       const auto value = Decimal(*rate, false);
       if (value && *value > 0) {
-        format.frame_rate = penumbra::Rational::Create(
-            static_cast<std::int64_t>(*value * 1000), 1000);
+        const auto numerator = ScaledDecimal(*value, 1000);
+        if (numerator) {
+          format.frame_rate = penumbra::Rational::Create(*numerator, 1000);
+        }
       }
     }
     const auto range = Get(attributes, "VIDEO-RANGE");

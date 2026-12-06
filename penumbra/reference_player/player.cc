@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -193,12 +194,15 @@ class PlayerCore final : public Player,
                          public std::enable_shared_from_this<PlayerCore> {
  public:
   PlayerCore(PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks,
-             Port& port, std::shared_ptr<ControlTaskRunner> control)
+             Port& port, std::shared_ptr<ControlTaskRunner> control,
+             std::function<int64_t()> monotonic_micros)
       : config_(std::move(config)),
         callbacks_(std::move(callbacks)),
         port_(port),
         control_(std::move(control)),
-        ticket_(config_.initial_ticket) {}
+        ticket_(config_.initial_ticket),
+        monotonic_micros_(monotonic_micros ? std::move(monotonic_micros)
+                                           : MonotonicMicros) {}
 
   absl::Status Initialise();
   absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
@@ -265,6 +269,7 @@ class PlayerCore final : public Player,
   std::shared_ptr<ControlTaskRunner> control_;
   std::vector<Track> tracks_;
   SeekTicket ticket_;
+  std::function<int64_t()> monotonic_micros_;
   double rate_ = 1.0;
   double volume_ = 1.0;
   bool stopped_ = false;
@@ -696,7 +701,11 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
     }
   }
   if (reset_clock) {
-    clock_.Reset(position, MonotonicMicros());
+    const int64_t now_us = monotonic_micros_();
+    clock_.Reset(position, now_us);
+    if (playback_active_) {
+      clock_.SetPaused(false, now_us);
+    }
   }
 }
 
@@ -722,12 +731,8 @@ absl::Status PlayerCore::Flush(SeekTicket ticket) {
   if (ticket == 0 || ticket <= ticket_) {
     return absl::InvalidArgumentError("invalid flush ticket");
   }
-  const MediaTime position = clock_.Now(MonotonicMicros());
+  const MediaTime position = clock_.Now(monotonic_micros_());
   ResetGeneration(ticket, true, position);
-  if (playback_active_) {
-    clock_.SetRate(rate_, MonotonicMicros());
-    clock_.SetPaused(rate_ == 0, MonotonicMicros());
-  }
   return absl::OkStatus();
 }
 
@@ -748,8 +753,8 @@ absl::Status PlayerCore::SetPlaybackRate(double rate) {
       return status;
     }
   }
-  clock_.SetRate(rate, MonotonicMicros());
-  clock_.SetPaused(rate == 0, MonotonicMicros());
+  clock_.SetRate(rate, monotonic_micros_());
+  clock_.SetPaused(rate == 0, monotonic_micros_());
   playback_active_ = rate > 0;
   if (was_active != playback_active_) {
     static_cast<void>(
@@ -832,7 +837,7 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
     return status;
   }
   PlaybackSnapshot result = snapshot_;
-  result.media_time = clock_.Now(MonotonicMicros());
+  result.media_time = clock_.Now(monotonic_micros_());
   for (const auto& track : tracks_) {
     if (track.frames != nullptr) {
       result.frames.dropped += track.frames->DroppedFrames();
@@ -906,7 +911,8 @@ absl::Status PlayerCore::Stop() {
 
 absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks, Port& port,
-    std::shared_ptr<ControlTaskRunner> control) {
+    std::shared_ptr<ControlTaskRunner> control,
+    std::function<int64_t()> monotonic_micros) {
   if (config.api_version != kApiVersion || config.initial_ticket == 0 ||
       config.streams.empty() || callbacks == nullptr || control == nullptr) {
     return absl::InvalidArgumentError("invalid player configuration");
@@ -922,7 +928,8 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     }
   }
   auto player = std::make_shared<PlayerCore>(
-      std::move(config), std::move(callbacks), port, std::move(control));
+      std::move(config), std::move(callbacks), port, std::move(control),
+      std::move(monotonic_micros));
   auto status = player->Initialise();
   if (!status.ok()) {
     static_cast<void>(player->Stop());
