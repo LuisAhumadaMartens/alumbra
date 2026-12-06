@@ -323,8 +323,25 @@ absl::StatusOr<std::unique_ptr<ByteStream>> FakeByteStreamProvider::Open(
   delivery->Enqueue([callbacks, info = script.info]() mutable {
     return callbacks->OnOpen(std::move(info));
   });
+  uint64_t skip = request.offset;
+  uint64_t remaining = request.length.value_or(UINT64_MAX);
   for (const auto& chunk : script.chunks) {
-    delivery->Enqueue([callbacks, chunk = chunk]() mutable {
+    const size_t size = chunk.data.size();
+    if (skip >= size) {
+      skip -= size;
+      continue;
+    }
+    const auto start = static_cast<size_t>(skip);
+    skip = 0;
+    const size_t count =
+        static_cast<size_t>(std::min<uint64_t>(remaining, size - start));
+    if (count == 0) {
+      break;
+    }
+    remaining -= count;
+    ByteStreamChunk selected{.data = *chunk.data.Slice(start, count),
+                             .arrival_time = chunk.arrival_time};
+    delivery->Enqueue([callbacks, chunk = std::move(selected)]() mutable {
       return callbacks->OnData(std::move(chunk));
     });
   }
