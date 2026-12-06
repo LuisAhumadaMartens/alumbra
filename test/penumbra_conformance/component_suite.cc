@@ -311,4 +311,44 @@ TEST_P(ComponentConformance, DecoderFlushRequiresAnIncreasingTicket) {
   });
 }
 
+TEST_P(ComponentConformance, DecoderFlushInvalidatesOutstandingGrant) {
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  auto receiver = std::make_shared<RecordingDecoderReceiver>();
+  const auto sample = MakeSample(kVideoTrack, 0);
+  absl::StatusOr<std::unique_ptr<Decoder>> result =
+      absl::UnimplementedError("video decoder creation was not attempted");
+  Run([&] {
+    result =
+        CreateVideoDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
+  });
+  ASSERT_TRUE(result.ok()) << result.status();
+  auto decoder = std::move(*result);
+  absl::Status initial_request;
+  absl::Status flush;
+  absl::Status write_without_grant;
+  absl::Status fresh_request;
+  absl::Status fresh_write;
+  Run([&] {
+    initial_request = Harness().RequestDecoderData(*decoder, 1);
+    if (initial_request.ok()) {
+      flush = decoder->Flush(2);
+      if (flush.ok()) {
+        write_without_grant = decoder->WriteSamples(2, {&sample, 1});
+        fresh_request = Harness().RequestDecoderData(*decoder, 1);
+        if (fresh_request.ok()) {
+          fresh_write = decoder->WriteSamples(2, {&sample, 1});
+        }
+      }
+    }
+    EXPECT_TRUE(decoder->Stop().ok());
+    decoder.reset();
+  });
+  ASSERT_TRUE(initial_request.ok()) << initial_request;
+  ASSERT_TRUE(flush.ok()) << flush;
+  EXPECT_EQ(write_without_grant.code(), absl::StatusCode::kFailedPrecondition);
+  ASSERT_TRUE(fresh_request.ok()) << fresh_request;
+  EXPECT_TRUE(fresh_write.ok()) << fresh_write;
+}
+
 }
