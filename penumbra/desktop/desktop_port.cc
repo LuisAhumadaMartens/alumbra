@@ -23,6 +23,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "penumbra/desktop/audio/audio_sink.h"
 #include "penumbra/desktop/audio_converter.h"
@@ -389,7 +390,13 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
   absl::Status OnResponse(HttpResponseHead head) override {
     const CallbackScope scope;
     if (head.status < 200 || head.status >= 300) {
-      return absl::UnavailableError("HTTP byte stream request failed");
+      terminal_ = true;
+      if (head.status == 404 || head.status == 410) {
+        return callbacks_->OnError(absl::NotFoundError(
+            absl::StrCat("HTTP byte stream returned ", head.status)));
+      }
+      return callbacks_->OnError(absl::UnavailableError(
+          absl::StrCat("HTTP byte stream returned ", head.status)));
     }
     ByteStreamInfo info;
     info.seekable = head.status == 206;
@@ -412,6 +419,9 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
 
   absl::Status OnChunk(HttpChunk chunk) override {
     const CallbackScope scope;
+    if (terminal_) {
+      return absl::OkStatus();
+    }
     return callbacks_->OnData(
         {.data = std::move(chunk.data), .arrival_time = chunk.arrival_time});
   }
@@ -419,11 +429,19 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
   absl::Status OnComplete(HttpMetrics metrics) override {
     const CallbackScope scope;
     static_cast<void>(metrics);
+    if (terminal_) {
+      return absl::OkStatus();
+    }
+    terminal_ = true;
     return callbacks_->OnEnd();
   }
 
   absl::Status OnError(absl::Status error) override {
     const CallbackScope scope;
+    if (terminal_) {
+      return absl::OkStatus();
+    }
+    terminal_ = true;
     return callbacks_->OnError(std::move(error));
   }
 
@@ -448,6 +466,7 @@ class HttpByteStreamCallbacks final : public HttpTransportCallbacks {
   }
 
   std::shared_ptr<ByteStreamCallbacks> callbacks_;
+  bool terminal_ = false;
 };
 
 class HttpByteStream final : public ByteStream {
