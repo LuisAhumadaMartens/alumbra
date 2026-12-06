@@ -544,6 +544,31 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("xargs -0 vale", commands)
 
 
+class AppleWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _, cls.workflow = load("apple.yml")
+
+    def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
+        paths = self.workflow["on"]["pull_request"]["paths"]
+        for path in ("CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
+                     "umbra/player/include/umbra/player/player.h",
+                     "umbra/player/include/umbra/player/events.h"):
+            self.assertIn(path, paths)
+
+    def test_main_pushes_can_save_cache_without_pull_request_writes(self):
+        self.assertEqual(self.workflow["on"]["push"]["branches"], ["main"])
+        self.assertEqual(self.workflow["on"]["push"]["paths"],
+                         self.workflow["on"]["pull_request"]["paths"])
+        steps = self.workflow["jobs"]["apple-xcframework"]["steps"]
+        save = next(step for step in steps
+                    if step.get("uses", "").startswith("actions/cache/save@"))
+        self.assertEqual(
+            save["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main' "
+            "&& steps.cache.outputs.cache-hit != 'true'")
+
+
 class PagesWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
