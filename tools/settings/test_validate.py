@@ -189,6 +189,18 @@ class ValidatorTest(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(validate.ValidationError):
                 self.validate_records([dict(self.records[1], **changes)])
 
+    def test_rgb_hex_format_requires_string_and_valid_default(self):
+        record = dict(self.records[4], format="rgb_hex", default="#aB12ef")
+        self.validate_records([record])
+        for value in ("#123", "#12345678", "123456", "#12345g", ""):
+            with self.subTest(value=value), self.assertRaises(validate.ValidationError):
+                self.validate_records([dict(record, default=value)])
+        for changes in ({"format": "unknown"}, {"format": []}):
+            with self.subTest(changes=changes), self.assertRaises(validate.ValidationError):
+                self.validate_records([dict(record, **changes)])
+        with self.assertRaises(validate.ValidationError):
+            self.validate_records([dict(self.records[0], format="rgb_hex")])
+
     def test_text_schema_has_expected_defaults_and_explicit_state(self):
         _, settings, _ = validate.validate_documents(
             validate.read_directory(validate.ROOT / "settings/schema"))
