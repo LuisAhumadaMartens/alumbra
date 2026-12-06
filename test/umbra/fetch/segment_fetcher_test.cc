@@ -1327,16 +1327,20 @@ TEST(SegmentFetcherTest, DashIndexExistingCmcdIsUntouchedOutsideQueryMode) {
   }
 }
 
-TEST(SegmentFetcherTest, HlsIndexCmcdPreservesLogicalUrlAcrossRedirects) {
+TEST(SegmentFetcherTest, HlsIndexCmcdUsesCleanRedirectedBase) {
   for (const bool dynamic : {false, true}) {
     for (const int mode : {0, 1, 2}) {
       SCOPED_TRACE(absl::StrCat("dynamic=", dynamic, ", mode=", mode));
       Fixture fixture;
       auto script = BodyScript();
-      script.final_url = absl::StrCat(
-          "https://redirect.test/media.m3u8?CMCD="
-          "ot%3Dm%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3D",
-          dynamic ? "l" : "v");
+      const std::string redirected =
+          "https://redirect.test/new/media.m3u8?token=redirect#f";
+      script.final_url =
+          mode == 2 ? absl::StrCat(redirected.substr(0, redirected.find('#')),
+                                   "&CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%"
+                                   "22%2Cst%3D",
+                                   dynamic ? "l" : "v", "#f")
+                    : redirected;
       ASSERT_TRUE(fixture.transport->SetScript(script).ok());
       fixture.resolver->index =
           MakeIndex(IndexOptions().Base("media").Count(1).NoInit());
@@ -1385,15 +1389,16 @@ TEST(SegmentFetcherTest, HlsIndexCmcdPreservesLogicalUrlAcrossRedirects) {
       fixture.Settle();
       EXPECT_TRUE(fixture.sink->errors.empty());
       EXPECT_EQ(fixture.sink->Count(Event::Kind::kIndex), 1U);
-      EXPECT_THAT(fixture.resolver->urls, ElementsAre(url));
+      EXPECT_THAT(fixture.resolver->urls, ElementsAre(redirected));
       requests = fixture.transport->Requests();
       ASSERT_THAT(requests, SizeIs(2));
       EXPECT_EQ(requests[1].url,
-                mode == 2 ? absl::StrCat("https://cdn.test/media/seg0.m4s?CMCD="
-                                         "br%3D2000%2Cd%3D4000%2Csf%3Dh%2Csid%"
-                                         "3D%22session%22%2Cst%3D",
-                                         dynamic ? "l" : "v")
-                          : "https://cdn.test/media/seg0.m4s");
+                mode == 2 ? absl::StrCat(
+                                "https://redirect.test/new/media/seg0.m4s?CMCD="
+                                "br%3D2000%2Cd%3D4000%2Csf%3Dh%2Csid%"
+                                "3D%22session%22%2Cst%3D",
+                                dynamic ? "l" : "v")
+                          : "https://redirect.test/new/media/seg0.m4s");
       if (mode == 1) {
         ASSERT_THAT(requests[1].headers, SizeIs(2));
         EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000");
@@ -1405,6 +1410,80 @@ TEST(SegmentFetcherTest, HlsIndexCmcdPreservesLogicalUrlAcrossRedirects) {
       }
     }
   }
+}
+
+TEST(SegmentFetcherTest, HlsRedirectRejectsAmbiguousInjectedCmcd) {
+  for (const std::string& final_url :
+       {"https://redirect.test/p.m3u8?CMCD=changed",
+        "https://redirect.test/p.m3u8?CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%"
+        "22%2Cst%3Dv&CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3Dv"}) {
+    Fixture fixture;
+    auto script = BodyScript();
+    script.final_url = final_url;
+    ASSERT_TRUE(fixture.transport->SetScript(script).ok());
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo,
+                   MakeDeferredTrack("v1", "https://cdn.test/media.m3u8"));
+    fixture.Settle();
+    ASSERT_THAT(fixture.sink->errors, SizeIs(1));
+    EXPECT_EQ(fixture.sink->errors.front().code(),
+              absl::StatusCode::kInvalidArgument);
+    EXPECT_TRUE(fixture.resolver->urls.empty());
+    EXPECT_THAT(fixture.transport->Requests(), SizeIs(1));
+  }
+}
+
+TEST(SegmentFetcherTest, HlsRedirectRejectsHttpsDowngrade) {
+  Fixture fixture;
+  auto script = BodyScript();
+  script.final_url = "http://redirect.test/media.m3u8";
+  ASSERT_TRUE(fixture.transport->SetScript(script).ok());
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/media.m3u8"));
+  fixture.Settle();
+  ASSERT_THAT(fixture.sink->errors, SizeIs(1));
+  EXPECT_EQ(fixture.sink->errors.front().code(),
+            absl::StatusCode::kPermissionDenied);
+  EXPECT_TRUE(fixture.resolver->urls.empty());
+  EXPECT_THAT(fixture.transport->Requests(), SizeIs(1));
+}
+
+TEST(SegmentFetcherTest, HlsRedirectBaseSurvivesSeekAndUnchangedTrackUpdate) {
+  Fixture fixture;
+  auto script = BodyScript();
+  script.final_url = "https://redirect.test/new/media.m3u8";
+  ASSERT_TRUE(fixture.transport->SetScript(script).ok());
+  fixture.resolver->index = MakeIndex(IndexOptions().Base("relative").Count(1));
+  fixture.Create();
+  auto track = MakeDeferredTrack("v1", "media.m3u8");
+  fixture.Run([&] {
+    StreamSelection selection;
+    selection.track = track;
+    selection.base_url = "https://cdn.test/master.m3u8";
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+  });
+  fixture.Settle();
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo, track, false,
+                                  "https://cdn.test/master.m3u8")
+                    .ok());
+    static_cast<void>(fixture.fetcher->Seek(Seconds(0)));
+  });
+  const auto requests = fixture.transport->Requests();
+  ASSERT_THAT(requests, SizeIs(4));
+  EXPECT_EQ(requests[1].url, "https://redirect.test/new/relative/init.mp4");
+  EXPECT_EQ(requests[2].url, "https://redirect.test/new/relative/seg0.m4s");
+  EXPECT_EQ(requests[3].url, "https://redirect.test/new/relative/seg0.m4s");
+  EXPECT_THAT(fixture.resolver->urls,
+              ElementsAre("https://redirect.test/new/media.m3u8"));
 }
 
 TEST(SegmentFetcherTest, HlsIndexQueryHandlesSeparatorsAndRejectsExistingCmcd) {
