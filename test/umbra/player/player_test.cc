@@ -511,6 +511,23 @@ TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
   EXPECT_FALSE(resolved_cmcd_[2].enabled);
 }
 
+TEST_F(PlayerTest, MpdLimitIsCapturedAtLoad) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    ASSERT_FALSE(
+        player_->settings().Set("dash.mpd.max_bytes", std::int64_t{65536}));
+    player_->set_src("https://example.test/manifest.mpd");
+    ASSERT_FALSE(
+        player_->settings().Set("dash.mpd.max_bytes", std::int64_t{131072}));
+  });
+  ASSERT_EQ(resolved_mpd_limits_.size(), 1U);
+  EXPECT_EQ(resolved_mpd_limits_[0], 65536U);
+  Do([this] { player_->Load(); });
+  ASSERT_EQ(resolved_mpd_limits_.size(), 2U);
+  EXPECT_EQ(resolved_mpd_limits_[1], 131072U);
+}
+
 TEST_F(PlayerTest, LoadWithoutSrcSelectsNoResource) {
   Create();
   Do([this] { player_->Load(); });
