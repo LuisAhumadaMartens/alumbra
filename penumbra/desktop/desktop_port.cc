@@ -537,13 +537,17 @@ class DesktopPort final : public Port,
  public:
   static absl::StatusOr<std::unique_ptr<DesktopPort>> Create(
       DesktopPortOptions options) {
+    auto log_sink = std::make_shared<StderrLogSink>();
     auto transport = CurlHttpTransport::Create(
-        {.ca_bundle_path = std::move(options.ca_bundle_path)});
+        {.ca_bundle_path = std::move(options.ca_bundle_path),
+         .log = [log_sink](LogLevel level, std::string_view message) {
+           static_cast<void>(log_sink->Log(level, message));
+         }});
     if (!transport.ok()) {
       return transport.status();
     }
-    return std::unique_ptr<DesktopPort>(
-        new DesktopPort(std::move(options), std::move(*transport)));
+    return std::unique_ptr<DesktopPort>(new DesktopPort(
+        std::move(options), std::move(*transport), std::move(log_sink)));
   }
 
   ~DesktopPort() override { static_cast<void>(transport_->Stop()); }
@@ -903,10 +907,11 @@ class DesktopPort final : public Port,
   };
 
   DesktopPort(DesktopPortOptions options,
-              std::shared_ptr<CurlHttpTransport> transport)
+              std::shared_ptr<CurlHttpTransport> transport,
+              std::shared_ptr<StderrLogSink> log_sink)
       : options_(std::move(options)),
         transport_(std::move(transport)),
-        log_sink_(std::make_shared<StderrLogSink>()),
+        log_sink_(std::move(log_sink)),
         file_provider_(std::make_shared<FileByteStreamProvider>()),
         http_provider_(
             std::make_shared<HttpByteStreamProvider>(transport_, options_)),
