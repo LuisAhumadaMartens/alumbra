@@ -39,6 +39,8 @@ against DASH conformance streams remain open.
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
 origin. Text before, between and after inline elements retains its document order and inherited run styling.
+Inline bold, italic and underline styles inherit through content ancestors; `normal`, `noUnderline` and `none`
+can reset the corresponding inherited style. Referential and chained style definitions are not yet resolved.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
 IMSC style tree or decode embedded PNG images.
 Inherited `xml:space` controls paragraph whitespace: `default` collapses XML whitespace across inline spans and
