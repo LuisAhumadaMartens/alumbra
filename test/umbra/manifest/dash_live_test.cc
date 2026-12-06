@@ -695,6 +695,71 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
   (*refresher)->Stop();
 }
 
+TEST(DashMpdRefresherTest, PreservesRelativeBaseUrlIdentityAcrossRedirect) {
+  constexpr std::string_view origin_url = "https://origin.test/path/live.mpd";
+  constexpr std::string_view final_url = "https://edge.test/new/live.mpd";
+  std::string initial_xml = SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1);
+  initial_xml.insert(initial_xml.find('>') + 1, "<BaseURL>assets/</BaseURL>");
+  auto initial = ParseDashMpd(initial_xml, origin_url);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const SegmentIndex* initial_index =
+      initial->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(initial_index, nullptr);
+  EXPECT_EQ(initial_index->At(0).uri, "assets/0.m4s");
+  base::TestTaskEnvironment environment;
+  auto transport = std::make_shared<FakeHttpTransport>();
+  std::optional<DashMpdRefreshUpdate> update;
+  std::optional<absl::Status> error;
+  std::string xml = SlidingTimelineMpd("$Time$.m4s", 2, 2, 2, 1);
+  xml.insert(xml.find('>') + 1, "<BaseURL>assets/</BaseURL>");
+  auto refresher = DashMpdRefresher::Create(
+      {.presentation =
+           std::make_shared<const Presentation>(std::move(*initial)),
+       .manifest_url = std::string(origin_url),
+       .transport = transport,
+       .runner =
+           environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .cmcd = std::nullopt,
+       .on_update = [&](absl::StatusOr<DashMpdRefreshUpdate> result) {
+         if (result.ok()) {
+           update = std::move(*result);
+         } else {
+           error = result.status();
+         }
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  (*refresher)->Start();
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 1U);
+  EXPECT_EQ(transport->Requests()[0]->request.url, origin_url);
+
+  penumbra::HttpResponseHead head;
+  head.status = 200;
+  head.final_url = std::string(final_url);
+  ASSERT_TRUE(
+      transport->Requests()[0]->callbacks->OnResponse(std::move(head)).ok());
+  transport->Chunk(0, std::vector<std::uint8_t>(xml.begin(), xml.end()));
+  transport->Complete(0, 200, xml.size());
+  environment.RunUntilIdle();
+
+  ASSERT_TRUE(update.has_value())
+      << (error.has_value() ? error->ToString() : "no update");
+  EXPECT_EQ(update->manifest_url, final_url);
+  const Track& track =
+      *update->presentation->periods[0]->switching_sets[0]->tracks[0];
+  const auto* extension = std::get_if<DashTrackExtension>(&track.extension);
+  ASSERT_NE(extension, nullptr);
+  ASSERT_EQ(extension->base_urls.size(), 1U);
+  EXPECT_EQ(extension->base_urls[0], "assets/");
+  ASSERT_NE(track.segments.Index(), nullptr);
+  EXPECT_EQ(track.segments.Index()->At(0).uri, "assets/2.m4s");
+  EXPECT_EQ(track.segments.Index()->FirstSequenceNumber(), 2);
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 2U);
+  EXPECT_EQ(transport->Requests()[1]->request.url, final_url);
+  (*refresher)->Stop();
+}
+
 TEST(DashMpdRefresherTest, RejectsExistingCmcdAndInvalidSession) {
   for (int scenario = 0; scenario < 3; ++scenario) {
     const bool duplicate = scenario == 2;
