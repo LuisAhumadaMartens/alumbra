@@ -602,7 +602,7 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
 }
 
 TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
-  for (const auto [known_position, bind_ticket] :
+  for (const auto& [known_position, bind_ticket] :
        {std::pair{false, true}, std::pair{true, false},
         std::pair{true, true}}) {
     SCOPED_TRACE(known_position);
