@@ -1839,33 +1839,9 @@ class HlsParser {
     if (!extension.ok()) {
       return extension.status();
     }
-    if (extension->supplemental_codecs.has_value()) {
-      const auto supplemental =
-          codec::ParseSupplementalCodecList(*extension->supplemental_codecs);
-      if (!supplemental.ok()) {
-        return Failure(line_number_, "EXT-X-STREAM-INF",
-                       "invalid SUPPLEMENTAL-CODECS");
-      }
-      auto& format = std::get<VideoTrackFormat>(track.format);
-      for (const codec::SupplementalCodec& description : *supplemental) {
-        if (const auto* dolby =
-                std::get_if<codec::DolbyVisionCodec>(&description.codec)) {
-          const auto base_id = codec::CodecIdOf(description.codec);
-          if (std::ranges::none_of(track.codecs, [base_id](const auto& base) {
-                return !std::holds_alternative<codec::DolbyVisionCodec>(base) &&
-                       codec::CodecIdOf(base) == base_id;
-              })) {
-            return Failure(line_number_, "EXT-X-STREAM-INF",
-                           "missing supplemental Dolby Vision base codec");
-          }
-          if (!format.dolby_vision.has_value()) {
-            format.dolby_vision =
-                penumbra::DolbyVisionConfig{.profile = dolby->profile,
-                                            .level = dolby->level,
-                                            .base_layer_compatibility_id = 0};
-          }
-        }
-      }
+    if (absl::Status status = ApplySupplementalCodecs(track, *extension);
+        !status.ok()) {
+      return status;
     }
     track.extension = std::move(*extension);
     SetAllowedAudio(track);
@@ -1874,6 +1850,42 @@ class HlsParser {
     location.uri = variant.uri;
     track.segments = SegmentIndexProvider::Deferred(std::move(location));
     return track;
+  }
+
+  absl::Status ApplySupplementalCodecs(
+      Track& track, const HlsTrackExtension& extension) const {
+    if (!extension.supplemental_codecs.has_value()) {
+      return absl::OkStatus();
+    }
+    const auto supplemental =
+        codec::ParseSupplementalCodecList(*extension.supplemental_codecs);
+    if (!supplemental.ok()) {
+      return Failure(line_number_, "EXT-X-STREAM-INF",
+                     "invalid SUPPLEMENTAL-CODECS");
+    }
+    auto& format = std::get<VideoTrackFormat>(track.format);
+    for (const auto& description : *supplemental) {
+      const auto* dolby =
+          std::get_if<codec::DolbyVisionCodec>(&description.codec);
+      if (dolby == nullptr) {
+        continue;
+      }
+      const auto base_id = codec::CodecIdOf(description.codec);
+      if (std::ranges::none_of(track.codecs, [base_id](const auto& base) {
+            return !std::holds_alternative<codec::DolbyVisionCodec>(base) &&
+                   codec::CodecIdOf(base) == base_id;
+          })) {
+        return Failure(line_number_, "EXT-X-STREAM-INF",
+                       "missing supplemental Dolby Vision base codec");
+      }
+      if (!format.dolby_vision.has_value()) {
+        format.dolby_vision =
+            penumbra::DolbyVisionConfig{.profile = dolby->profile,
+                                        .level = dolby->level,
+                                        .base_layer_compatibility_id = 0};
+      }
+    }
+    return absl::OkStatus();
   }
 
   absl::Status SetResolution(const AttributeMap& attributes,
