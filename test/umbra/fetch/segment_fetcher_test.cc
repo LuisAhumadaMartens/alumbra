@@ -23,6 +23,7 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
+#include "umbra/fetch/fetch_failure.h"
 #include "umbra/fetch/fetch_types.h"
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/presentation.h"
@@ -1186,21 +1187,187 @@ TEST(SegmentFetcherTest, DashIndexExistingCmcdIsUntouchedOutsideQueryMode) {
   }
 }
 
-TEST(SegmentFetcherTest, HlsDeferredIndexDoesNotCarryCmcd) {
-  for (const CmcdFormat format : {CmcdFormat::kHls, CmcdFormat::kDash}) {
-    for (const bool query : {false, true}) {
+TEST(SegmentFetcherTest, HlsIndexCmcdPreservesLogicalUrlAcrossRedirects) {
+  for (const bool dynamic : {false, true}) {
+    for (const int mode : {0, 1, 2}) {
+      SCOPED_TRACE(absl::StrCat("dynamic=", dynamic, ", mode=", mode));
       Fixture fixture;
+      auto script = BodyScript();
+      script.final_url = absl::StrCat(
+          "https://redirect.test/media.m3u8?CMCD="
+          "ot%3Dm%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3D",
+          dynamic ? "l" : "v");
+      ASSERT_TRUE(fixture.transport->SetScript(script).ok());
+      fixture.resolver->index =
+          MakeIndex(IndexOptions().Base("media").Count(1).NoInit());
       FetchConfig config;
-      config.cmcd =
-          CmcdConfig{.query = query, .session_id = "session", .format = format};
+      if (mode != 0) {
+        config.cmcd = CmcdConfig{.query = mode == 2,
+                                 .session_id = "session",
+                                 .format = CmcdFormat::kHls};
+      }
       fixture.Create(config);
       const std::string url = "https://cdn.test/media.m3u8?token=x#f";
-      fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
-      const auto requests = fixture.transport->Requests();
+      fixture.Run([&] {
+        StreamSelection selection;
+        selection.track = MakeDeferredTrack("v1", "media.m3u8?token=x#f");
+        selection.base_url = "https://cdn.test/master.m3u8";
+        selection.dynamic = dynamic;
+        EXPECT_TRUE(fixture.fetcher
+                        ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                      SwitchMode::kAfterInFlight)
+                        .ok());
+      });
+      auto requests = fixture.transport->Requests();
       ASSERT_THAT(requests, SizeIs(1));
-      EXPECT_EQ(requests.front().url, url);
-      EXPECT_TRUE(requests.front().headers.empty());
+      const auto& request = requests.front();
+      EXPECT_EQ(request.request_class, penumbra::RequestClass::kManifest);
+      EXPECT_FALSE(request.range.has_value());
+      if (mode == 0) {
+        EXPECT_EQ(request.url, url);
+        EXPECT_TRUE(request.headers.empty());
+      } else if (mode == 1) {
+        EXPECT_EQ(request.url, url);
+        ASSERT_THAT(request.headers, SizeIs(2));
+        EXPECT_EQ(request.headers[0].name, "CMCD-Object");
+        EXPECT_EQ(request.headers[0].value, "ot=m");
+        EXPECT_EQ(request.headers[1].name, "CMCD-Session");
+        EXPECT_EQ(
+            request.headers[1].value,
+            absl::StrCat("sf=h,sid=\"session\",st=", dynamic ? "l" : "v"));
+      } else {
+        EXPECT_TRUE(request.headers.empty());
+        EXPECT_EQ(request.url,
+                  absl::StrCat("https://cdn.test/media.m3u8?token=x&CMCD="
+                               "ot%3Dm%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3D",
+                               dynamic ? "l" : "v", "#f"));
+      }
+      fixture.Settle();
+      EXPECT_TRUE(fixture.sink->errors.empty());
+      EXPECT_EQ(fixture.sink->Count(Event::Kind::kIndex), 1U);
+      EXPECT_THAT(fixture.resolver->urls, ElementsAre(url));
+      requests = fixture.transport->Requests();
+      ASSERT_THAT(requests, SizeIs(2));
+      EXPECT_EQ(
+          requests[1].url,
+          mode == 2
+              ? absl::StrCat("https://cdn.test/media/seg0.m4s?CMCD="
+                             "br%3D2000%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3D",
+                             dynamic ? "l" : "v")
+              : "https://cdn.test/media/seg0.m4s");
+      if (mode == 1) {
+        ASSERT_THAT(requests[1].headers, SizeIs(2));
+        EXPECT_EQ(requests[1].headers[0].value, "br=2000");
+        EXPECT_EQ(
+            requests[1].headers[1].value,
+            absl::StrCat("sf=h,sid=\"session\",st=", dynamic ? "l" : "v"));
+      } else {
+        EXPECT_TRUE(requests[1].headers.empty());
+      }
     }
+  }
+}
+
+TEST(SegmentFetcherTest, HlsIndexQueryHandlesSeparatorsAndRejectsExistingCmcd) {
+  for (const auto& [suffix, expected] :
+       {std::pair{"?", "?CMCD="}, std::pair{"?x=1&", "?x=1&CMCD="},
+        std::pair{"#f", "?CMCD="}}) {
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    fixture.Create(config);
+    fixture.Select(
+        StreamKind::kVideo,
+        MakeDeferredTrack("v1",
+                          absl::StrCat("https://cdn.test/media.m3u8", suffix)));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_THAT(requests, SizeIs(1));
+    EXPECT_NE(requests.front().url.find(expected), std::string::npos);
+  }
+  for (const std::string parameter : {"CMCD", "%43MCD"}) {
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo,
+                   MakeDeferredTrack("v1", "https://cdn.test/media.m3u8?" +
+                                               parameter + "=old#f"));
+    EXPECT_TRUE(fixture.transport->Requests().empty());
+    ASSERT_THAT(fixture.sink->errors, SizeIs(1));
+    EXPECT_EQ(fixture.sink->errors.front().code(),
+              absl::StatusCode::kInvalidArgument);
+    EXPECT_TRUE(fixture.resolver->urls.empty());
+  }
+}
+
+TEST(SegmentFetcherTest, HlsIndexExistingCmcdIsUntouchedOutsideQueryMode) {
+  const std::string url = "https://cdn.test/media.m3u8?CMCD=old#f";
+  for (const bool enabled : {false, true}) {
+    Fixture fixture;
+    FetchConfig config;
+    if (enabled) {
+      config.cmcd = CmcdConfig{
+          .query = false, .session_id = "session", .format = CmcdFormat::kHls};
+    }
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_THAT(requests, SizeIs(1));
+    EXPECT_EQ(requests.front().url, url);
+    EXPECT_EQ(requests.front().headers.size(), enabled ? 2U : 0U);
+    EXPECT_TRUE(fixture.sink->errors.empty());
+  }
+}
+
+TEST(SegmentFetcherTest, HlsIndexFailureRetainsLogicalUrl) {
+  Fixture fixture;
+  auto script = BodyScript(500, 404);
+  script.final_url = "https://redirect.test/media.m3u8?CMCD=redirected";
+  ASSERT_TRUE(fixture.transport->SetScript(script).ok());
+  FetchConfig config;
+  config.cmcd = CmcdConfig{
+      .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+  fixture.Create(config);
+  const std::string url = "https://cdn.test/media.m3u8?token=x#f";
+  fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
+  fixture.Settle();
+  ASSERT_THAT(fixture.sink->errors, SizeIs(1));
+  EXPECT_EQ(fixture.sink->errors.front().code(), absl::StatusCode::kNotFound);
+  const auto failure = GetFetchFailure(fixture.sink->errors.front());
+  ASSERT_TRUE(failure.has_value());
+  EXPECT_EQ(failure->url, url);
+  EXPECT_EQ(failure->request_class, penumbra::RequestClass::kManifest);
+  EXPECT_EQ(failure->http_status, 404);
+  EXPECT_TRUE(fixture.resolver->urls.empty());
+}
+
+TEST(SegmentFetcherTest, MismatchedIndexFormatDoesNotCarryCmcd) {
+  for (const bool query : {false, true}) {
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = query, .session_id = "session", .format = CmcdFormat::kDash};
+    fixture.Create(config);
+    const std::string url = "https://cdn.test/media.m3u8?token=x#f";
+    fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_THAT(requests, SizeIs(1));
+    EXPECT_EQ(requests.front().url, url);
+    EXPECT_TRUE(requests.front().headers.empty());
+
+    Fixture dash_fixture;
+    config.cmcd = CmcdConfig{
+        .query = query, .session_id = "session", .format = CmcdFormat::kHls};
+    dash_fixture.Create(config);
+    const std::string dash_url = "https://cdn.test/video.mp4?token=x#f";
+    dash_fixture.Select(StreamKind::kVideo,
+                        MakeDashDeferredTrack(dash_url, false));
+    const auto dash_requests = dash_fixture.transport->Requests();
+    ASSERT_THAT(dash_requests, SizeIs(1));
+    EXPECT_EQ(dash_requests.front().url, dash_url);
+    EXPECT_TRUE(dash_requests.front().headers.empty());
   }
 }
 
