@@ -31,6 +31,7 @@ TEST(CmcdTest, SerializesV1FieldsInBothModes) {
   CmcdData data;
   data.object_type = CmcdObjectType::kVideo;
   data.bitrate_kbps = 3200;
+  data.duration_ms = 4004;
   data.buffer_length_ms = 11349;
   data.startup = true;
   data.session_id = "session";
@@ -41,14 +42,15 @@ TEST(CmcdTest, SerializesV1FieldsInBothModes) {
   ASSERT_TRUE(headers.ok()) << headers.status();
   EXPECT_EQ(
       *headers,
-      (CmcdHeaders{{"CMCD-Object", "br=3200,ot=v"},
+      (CmcdHeaders{{"CMCD-Object", "br=3200,d=4004,ot=v"},
                    {"CMCD-Request", "bl=11300,su"},
                    {"CMCD-Session", "cid=\"content\",sf=d,sid=\"session\""}}));
   const auto query = SerializeCmcdQuery(data);
   ASSERT_TRUE(query.ok()) << query.status();
-  EXPECT_EQ(*query,
-            "CMCD=bl%3D11300%2Cbr%3D3200%2Ccid%3D%22content%22%2Cot%3Dv%2C"
-            "sf%3Dd%2Csid%3D%22session%22%2Csu");
+  EXPECT_EQ(
+      *query,
+      "CMCD=bl%3D11300%2Cbr%3D3200%2Ccid%3D%22content%22%2Cd%3D4004%2Cot%3Dv%2C"
+      "sf%3Dd%2Csid%3D%22session%22%2Csu");
 }
 
 TEST(CmcdTest, OmissionAndRounding) {
@@ -147,6 +149,13 @@ TEST(CmcdTest, RejectsInvalidIdsAndNumbers) {
   data.bitrate_kbps = 1000000000000000;
   EXPECT_FALSE(SerializeCmcdQuery(data).ok());
   data.bitrate_kbps.reset();
+  data.duration_ms = -1;
+  EXPECT_FALSE(SerializeCmcdHeaders(data).ok());
+  data.duration_ms = 999999999999999;
+  EXPECT_TRUE(SerializeCmcdHeaders(data).ok());
+  data.duration_ms = 1000000000000000;
+  EXPECT_FALSE(SerializeCmcdQuery(data).ok());
+  data.duration_ms.reset();
   data.buffer_length_ms = -1;
   EXPECT_FALSE(SerializeCmcdQuery(data).ok());
   data.buffer_length_ms = 999999999999949;
