@@ -442,6 +442,7 @@ TEST(DashMpdRefresherTest, RefreshesAtMinimumUpdatePeriodAndEndsOnStaticMpd) {
        .transport = transport,
        .runner =
            environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .cmcd = std::nullopt,
        .on_update = [&update, &refresh_error](
                         absl::StatusOr<DashMpdRefreshUpdate> result) {
          if (result.ok()) {
@@ -545,6 +546,7 @@ TEST(DashTimeTemplateRefreshTest, RefresherPublishesSlidingWindow) {
        .transport = transport,
        .runner =
            environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .cmcd = std::nullopt,
        .on_update = [&update,
                      &error](absl::StatusOr<DashMpdRefreshUpdate> result) {
          if (result.ok()) {
