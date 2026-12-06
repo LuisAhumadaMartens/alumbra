@@ -604,7 +604,7 @@ TEST(DashMpdParserTest, InfersPeriodDurationsFromTheNextExplicitStart) {
   EXPECT_EQ(parsed->periods[2]->duration.InMicroseconds(), 2'000'000);
 }
 
-TEST(DashMpdParserTest, LeavesAnEarlyAvailableFinalPeriodOpenEnded) {
+TEST(DashMpdParserTest, LeavesFinalPeriodWithImplicitStartOpenEnded) {
   constexpr std::string_view xml =
       "<MPD type='dynamic'><Period id='first' duration='PT4S'>"
       "<AdaptationSet id='a0' mimeType='video/mp4'><Representation id='r0' "
@@ -619,6 +619,60 @@ TEST(DashMpdParserTest, LeavesAnEarlyAvailableFinalPeriodOpenEnded) {
   ASSERT_EQ(parsed->periods.size(), 2U);
   EXPECT_EQ(parsed->periods[1]->start.InMicroseconds(), 4'000'000);
   EXPECT_TRUE(parsed->periods[1]->duration.is_unknown());
+}
+
+TEST(DashMpdParserTest, OmitsUntimedEarlyPeriodsUntilTheirStartIsKnown) {
+  constexpr std::string_view early =
+      "<MPD type='dynamic' availabilityStartTime='2024-01-01T00:00:00Z' "
+      "publishTime='2024-01-01T00:00:04Z'>"
+      "<Period id='first' start='PT0S'><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period>"
+      "<Period id='early'/><Period id='later'/></MPD>";
+  const auto parsed = ParseDashMpd(early);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->periods.size(), 1U);
+  EXPECT_TRUE(parsed->periods[0]->duration.is_unknown());
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->size(), 4U);
+  EXPECT_EQ(
+      parsed->FindPeriod(penumbra::MediaTime::FromMicroseconds(3'000'000)),
+      parsed->periods[0].get());
+
+  constexpr std::string_view timed =
+      "<MPD type='dynamic' availabilityStartTime='2024-01-01T00:00:00Z' "
+      "publishTime='2024-01-01T00:00:04Z'>"
+      "<Period id='first' start='PT0S'><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period>"
+      "<Period id='early' start='PT4S'><AdaptationSet id='b' "
+      "mimeType='video/mp4'><Representation id='s' bandwidth='100'>"
+      "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+  const auto updated = ParseDashMpd(timed);
+  ASSERT_TRUE(updated.ok()) << updated.status();
+  ASSERT_EQ(updated->periods.size(), 2U);
+  EXPECT_EQ(updated->periods[0]->duration.InMicroseconds(), 4'000'000);
+  EXPECT_EQ(
+      updated->FindPeriod(penumbra::MediaTime::FromMicroseconds(4'000'000)),
+      updated->periods[1].get());
+}
+
+TEST(DashMpdParserTest, RejectsUndeterminedPeriodStartsOutsideEarlyTail) {
+  constexpr std::string_view static_mpd =
+      "<MPD type='static' mediaPresentationDuration='PT10S'>"
+      "<Period id='first' start='PT0S'/><Period id='missing'/></MPD>";
+  EXPECT_EQ(ParseDashMpd(static_mpd).status().code(),
+            absl::StatusCode::kInvalidArgument);
+
+  constexpr std::string_view dynamic_mpd =
+      "<MPD type='dynamic'><Period id='first' start='PT0S'/>"
+      "<Period id='early'/><Period id='timed' start='PT10S'/></MPD>";
+  EXPECT_EQ(ParseDashMpd(dynamic_mpd).status().code(),
+            absl::StatusCode::kInvalidArgument);
 }
 
 TEST(DashMpdParserTest, ParsesDateTimeFractionsAndOffsetsExactly) {
