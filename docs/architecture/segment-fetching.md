@@ -100,8 +100,8 @@ when the player wires the engine; the fetcher takes a plain struct and reads no 
 
 When `network.cmcd.enabled` is set, the adaptive source assigns a random
 session identifier per load and sends CMCD on HLS encryption-key, initialisation and media segment
-requests and live DASH MPD refresh requests. `network.cmcd.mode` selects
-headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
+requests, DASH SegmentBase deferred index requests and live DASH MPD refresh
+requests. `network.cmcd.mode` selects headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
 session identifier as its segments. The segment request
 includes the streaming format, session identifier and, for media, the declared
 bitrate when known. Segment requests also identify the presentation as live
@@ -116,8 +116,13 @@ Initialisation requests use the initialisation object type. HLS encryption-key
 requests use `ot=k`, omit segment bitrate, and share the segment session identifier
 and current live/VOD classification. The key cache and shared-request identity
 retain the original URL; query injection affects only the outgoing request.
-Index requests do not carry CMCD. Existing URL query arguments and fragments are
-preserved.
+DASH SegmentBase index requests use `ot=o` for the binary index, not `ot=m`
+for a text manifest, and omit bitrate. They share the session identifier and
+live/VOD classification, while remaining `kManifest` requests. The resolver
+receives the original resolved request URL, not the CMCD-annotated URL or the
+response's final URL; byte ranges and cache identities are unchanged. HLS
+playlist index requests do not carry CMCD. Existing URL query arguments and
+fragments are preserved, and query mode rejects an existing CMCD parameter.
 
 Initial source-router manifest requests do not carry CMCD: the byte-stream
 request contract cannot carry per-request headers, and the source type is not
@@ -125,9 +130,9 @@ known until the response is sniffed. A query-only extension would not support
 header mode; fetching again after sniffing would add another download rather
 than annotate the initial request. Replacing this path with HTTP must preserve
 custom byte-stream providers and progressive reads. Other manifest requests,
-including HLS playlists, are not connected. Query mode rejects an existing CMCD
-parameter and removes the injected value from the final URL before resolving
-segments or scheduling another refresh, including after redirects; other
+including HLS playlists, are not connected. For refreshes, query mode removes
+the injected value from the final URL before resolving segments or scheduling
+another refresh, including after redirects; other
 server parameters are preserved. Buffer and startup state, integrator-supplied
 content IDs and CMSD response hints are not yet connected. Redirected CMCD
 values that cannot be identified as the injected value, or multiple identical
