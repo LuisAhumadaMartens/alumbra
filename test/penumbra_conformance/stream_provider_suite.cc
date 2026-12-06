@@ -142,6 +142,28 @@ class ByteRecorder final : public ByteStreamCallbacks {
   ByteRecord record_;
 };
 
+bool WaitForByteTerminal(ByteRecorder& recorder, PortHarness& harness,
+                         bool stepped) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (true) {
+    const ByteRecord record = recorder.Snapshot();
+    if (!record.events.empty() && (record.events.back() == ByteEvent::kEnd ||
+                                   record.events.back() == ByteEvent::kError)) {
+      return true;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    if (harness.StepByteStream(1) != 0) {
+      continue;
+    }
+    if (stepped || !recorder.WaitForChange(record.events.size(), deadline)) {
+      return false;
+    }
+  }
+}
+
 }
 
 TEST_P(StreamProviderConformance, CatalogueRegistersWithTheSchemeRegistry) {
@@ -176,27 +198,8 @@ TEST_P(StreamProviderConformance, ByteStreamDeliversFixtureInOrder) {
   });
   ASSERT_TRUE(stream.ok()) << stream.status();
   ASSERT_NE(*stream, nullptr);
-  bool ended = false;
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(60);
-  while (true) {
-    const ByteRecord record = recorder->Snapshot();
-    if (!record.events.empty() && (record.events.back() == ByteEvent::kEnd ||
-                                   record.events.back() == ByteEvent::kError)) {
-      ended = true;
-      break;
-    }
-    if (std::chrono::steady_clock::now() >= deadline) {
-      break;
-    }
-    if (Harness().StepByteStream(1) != 0) {
-      continue;
-    }
-    if (Has(Capability::kByteStreamStep) ||
-        !recorder->WaitForChange(record.events.size(), deadline)) {
-      break;
-    }
-  }
+  const bool ended = WaitForByteTerminal(*recorder, Harness(),
+                                         Has(Capability::kByteStreamStep));
   Run([&] { stream->reset(); });
   ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
   const ByteRecord record = recorder->Snapshot();
@@ -215,6 +218,50 @@ TEST_P(StreamProviderConformance, ByteStreamDeliversFixtureInOrder) {
   for (size_t i = 1; i < record.arrivals.size(); ++i) {
     EXPECT_LE(record.arrivals[i - 1], record.arrivals[i]);
   }
+}
+
+TEST_P(StreamProviderConformance, ByteStreamReportsMissingFixtureOnce) {
+  LUX_PORT_REQUIRE(Capability::kByteStreamErrorFixture);
+  absl::StatusOr<std::string> url;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    url = Harness().LoadByteStreamErrorFixture();
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(url.ok()) << url.status();
+  ASSERT_TRUE(registration.ok()) << registration;
+  const size_t colon = url->find(':');
+  ASSERT_NE(colon, std::string::npos);
+  const auto* entry = registry.Find(url->substr(0, colon));
+  ASSERT_NE(entry, nullptr);
+  ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kByteStream);
+  ASSERT_NE(entry->byte_stream, nullptr);
+
+  auto recorder = std::make_shared<ByteRecorder>();
+  absl::StatusOr<std::unique_ptr<ByteStream>> stream;
+  Run([&] {
+    ByteStreamRequest request;
+    request.url = *url;
+    stream = entry->byte_stream->Open(std::move(request), recorder);
+  });
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_NE(*stream, nullptr);
+  const bool ended = WaitForByteTerminal(*recorder, Harness(),
+                                         Has(Capability::kByteStreamStep));
+  Harness().StepByteStream(10);
+  Run([&] { stream->reset(); });
+  ASSERT_TRUE(ended) << "byte stream did not reach a terminal callback";
+  const ByteRecord record = recorder->Snapshot();
+  ASSERT_FALSE(record.events.empty());
+  EXPECT_EQ(record.events.back(), ByteEvent::kError);
+  EXPECT_LE(record.events.size(), 2U);
+  if (record.events.size() == 2) {
+    EXPECT_EQ(record.events.front(), ByteEvent::kOpen);
+  }
+  ASSERT_TRUE(record.error.has_value());
+  EXPECT_EQ(record.error->code(), absl::StatusCode::kNotFound);
+  EXPECT_TRUE(record.bytes.empty());
 }
 
 }
