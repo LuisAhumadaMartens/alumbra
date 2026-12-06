@@ -241,7 +241,7 @@ class CurlTransportTest : public ::testing::Test {
       out << server_->CertificatePem();
     }
     auto transport =
-        CurlHttpTransport::Create({.ca_bundle_path = path.string()});
+        CurlHttpTransport::Create({.ca_bundle_path = path.string(), .log = {}});
     EXPECT_TRUE(transport.ok());
     return *std::move(transport);
   }
