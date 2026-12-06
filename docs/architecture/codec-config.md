@@ -101,8 +101,8 @@ The optional groups of VP9 and AV1 are all-or-none, as their bindings require.
 HLS `SUPPLEMENTAL-CODECS` entries retain their slash-separated compatibility brands. When Dolby Vision
 decoding is unsupported, the rendition filter queries the declared base codec only for profile 8 with HEVC
 or profile 10 with AV1, and only when a single `db1p` brand agrees with `VIDEO-RANGE=PQ` or a single `db4h`
-brand agrees with `VIDEO-RANGE=HLG`. Missing, unknown, multiple or conflicting brands and other profiles do
-not trigger fallback. This conservative policy can exclude valid streams with incomplete or additional
+brand agrees with `VIDEO-RANGE=HLG`. Other profiles and missing or ambiguous brands do not trigger fallback.
+This conservative policy can exclude valid streams with incomplete or additional
 signalling; it trusts the manifest and does not verify the media bitstream.
 
 The [HLS draft](https://datatracker.ietf.org/doc/html/draft-pantos-hls-rfc8216bis-21#section-4.4.6.2)
