@@ -139,8 +139,10 @@ including HLS playlist refreshes, are not connected. For DASH refreshes, query
 mode removes the injected value from the final URL before resolving segments or scheduling
 another refresh, including after redirects; other
 server parameters are preserved. Buffer and startup state, integrator-supplied
-content IDs and CMSD response hints are not yet connected. Redirected CMCD
-values that cannot be identified as the injected value, or multiple identical
+content IDs and CMSD response hints are not yet connected. When supplied, buffer
+length is serialised only for audio, video or muxed audio/video objects, as
+recommended by CMCD v1. Redirected CMCD values that cannot be identified as
+the injected value, or multiple identical
 values, fail the refresh rather than being silently removed. CMCD errors are
 reported and stop the refresher; ordinary refresh failures retain their retry
 behaviour. The web player uses query mode as its port default, while an explicit
