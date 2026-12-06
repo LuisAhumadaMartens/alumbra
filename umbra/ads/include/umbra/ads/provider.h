@@ -126,6 +126,7 @@ class BuiltInAdProvider final : public ProviderLifecycle {
   std::string active_break_id_;
   std::size_t active_pod_position_ = 0;
   std::size_t active_pod_size_ = 0;
+  std::uint64_t ad_generation_ = 0;
   std::uint8_t last_quartile_ = 0;
   bool skippable_ = false;
   bool active_break_ = false;
