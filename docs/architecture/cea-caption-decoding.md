@@ -16,6 +16,13 @@ Because snapshots contain plain text, this approximation cannot preserve their t
 styling semantics. Unsupported C0/C1 commands and extended C2/C3 commands skip their specified parameters
 within the service block; effects of C2/C3 commands are not decoded.
 
+For 708 snapshots, `row` and `column` retain the raw vertical and horizontal window anchors.
+`relative_positioning` distinguishes relative coordinates (0–99) from absolute coordinates
+(vertical 0–74, horizontal 0–209); `anchor_point` retains the DefineWindow anchor-point nibble
+(0–8 for the top/middle/bottom by left/center/right positions). Window dimensions are cell counts.
+The source router currently copies the raw anchors into text cues without applying their coordinate
+system or anchor point, so correct 708 window placement is not yet implemented.
+
 The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
 and other cell styling are not preserved.
 
