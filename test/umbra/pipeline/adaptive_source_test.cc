@@ -627,6 +627,85 @@ TEST(AdaptiveSourceTest, DashWithoutBaseUrlResolvesAgainstManifest) {
   }
 }
 
+TEST(AdaptiveSourceTest, FetchesAndDemuxesDashSegmentListInitialisation) {
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  const std::array<uint8_t, 4> moof = {'m', 'o', 'o', 'f'};
+  const auto box = std::ranges::search(fixture, moof).begin();
+  ASSERT_NE(box, fixture.end());
+  ASSERT_GE(std::distance(fixture.begin(), box), 4);
+  const auto media_begin = box - 4;
+
+  for (const bool has_base_url : {false, true}) {
+    SCOPED_TRACE(has_base_url);
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT4S'>" +
+        std::string(has_base_url ? "<BaseURL>../assets/</BaseURL>" : "") +
+        "<Period id='p' duration='PT4S'><AdaptationSet id='v' "
+        "mimeType='video/mp4'><Representation id='r' bandwidth='1000'>"
+        "<SegmentList duration='4'><Initialization sourceURL='init.mp4'/>"
+        "<SegmentURL media='segment.m4s'/></SegmentList>"
+        "</Representation></AdaptationSet></Period></MPD>";
+    constexpr auto kManifestUrl = "https://cdn.example/path/manifest.mpd";
+    auto parsed = manifest::ParseDashMpd(xml, kManifestUrl);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.manifest_url = kManifestUrl;
+    auto transport = std::make_shared<RefreshTransport>();
+    penumbra::test::HttpScript init_script;
+    penumbra::HttpChunk init_chunk;
+    init_chunk.data = penumbra::SharedBytes::Adopt(
+        std::vector<uint8_t>(fixture.begin(), media_begin));
+    init_script.chunks.push_back(std::move(init_chunk));
+    ASSERT_TRUE(transport->init->SetScript(std::move(init_script)).ok());
+    penumbra::test::HttpScript media_script;
+    penumbra::HttpChunk media_chunk;
+    media_chunk.data = penumbra::SharedBytes::Adopt(
+        std::vector<uint8_t>(media_begin, fixture.end()));
+    media_script.chunks.push_back(std::move(media_chunk));
+    ASSERT_TRUE(transport->media->SetScript(std::move(media_script)).ok());
+    config.transport = transport;
+    const auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+
+    const auto init_requests = transport->init->Requests();
+    const auto media_requests = transport->media->Requests();
+    ASSERT_EQ(init_requests.size(), 1U);
+    ASSERT_EQ(media_requests.size(), 1U);
+    const std::string base = has_base_url ? "https://cdn.example/assets/"
+                                          : "https://cdn.example/path/";
+    EXPECT_EQ(init_requests.front().url, base + "init.mp4");
+    EXPECT_EQ(init_requests.front().request_class,
+              penumbra::RequestClass::kInit);
+    EXPECT_EQ(media_requests.front().url, base + "segment.m4s");
+    EXPECT_EQ(media_requests.front().request_class,
+              penumbra::RequestClass::kMedia);
+    for (int i = 0; i < 3; ++i) {
+      transport->init->Pump();
+      transport->media->Pump();
+      environment.RunUntilIdle();
+    }
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_TRUE(sink->opened);
+    ASSERT_EQ(sink->description.streams.size(), 1U);
+    EXPECT_EQ(sink->description.streams.front().info.type(),
+              penumbra::StreamType::kVideo);
+    runner->PostTask([&] {
+      source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+    });
+    environment.RunUntilIdle();
+    EXPECT_FALSE(sink->samples.empty());
+    EXPECT_FALSE(sink->error.has_value());
+  }
+}
+
 TEST(AdaptiveSourceTest, RelativeDashBaseUrlResolvesFetchedSegments) {
   constexpr auto kMpd =
       "<MPD type='static' mediaPresentationDuration='PT4S'>"

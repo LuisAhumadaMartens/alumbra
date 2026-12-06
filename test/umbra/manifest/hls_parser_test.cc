@@ -830,6 +830,72 @@ TEST(HlsParserTest, RefreshFillsMissingProgramDateTimesFromLaterAnchor) {
             absl::FromUnixMillis(1'704'067'200'625));
 }
 
+TEST(HlsParserTest, RefreshRejectsSegmentsMovedAcrossDiscontinuityPeriods) {
+  const auto initial = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto previous = RefreshPresentation(nullptr, *initial);
+  ASSERT_TRUE(previous.ok()) << previous.status();
+
+  const auto moved_earlier = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DISCONTINUITY-SEQUENCE:1\n"
+      "#EXTINF:4,first\na.ts\n#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(moved_earlier.ok()) << moved_earlier.status();
+  const auto earlier = RefreshPresentation(*previous, *moved_earlier);
+  ASSERT_FALSE(earlier.ok());
+  EXPECT_NE(earlier.status().message().find("discontinuity of segment 0"),
+            std::string_view::npos);
+
+  const auto tagged_earlier = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:4,first\na.ts\n#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(tagged_earlier.ok()) << tagged_earlier.status();
+  const auto tagged = RefreshPresentation(*previous, *tagged_earlier);
+  ASSERT_FALSE(tagged.ok());
+  EXPECT_NE(tagged.status().message().find("discontinuity of segment 0"),
+            std::string_view::npos);
+
+  const auto moved_later = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(moved_later.ok()) << moved_later.status();
+  const auto later = RefreshPresentation(*previous, *moved_later);
+  ASSERT_FALSE(later.ok());
+  EXPECT_NE(later.status().message().find("discontinuity of segment 1"),
+            std::string_view::npos);
+}
+
+TEST(HlsParserTest, RefreshAcceptsUnchangedAndNewDiscontinuityPeriods) {
+  const auto initial = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  const auto previous = RefreshPresentation(nullptr, *initial);
+  ASSERT_TRUE(previous.ok()) << previous.status();
+  const auto update = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n#EXTINF:4,second\nb.ts\n"
+      "#EXT-X-DISCONTINUITY\n#EXTINF:4,third\nc.ts\n");
+  ASSERT_TRUE(update.ok()) << update.status();
+  const auto refreshed = RefreshPresentation(*previous, *update);
+  ASSERT_TRUE(refreshed.ok()) << refreshed.status();
+  EXPECT_EQ((*refreshed)->periods.size(), 3U);
+
+  const auto disjoint = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:2\n#EXT-X-DISCONTINUITY-SEQUENCE:2\n"
+      "#EXTINF:4,third\nc.ts\n");
+  ASSERT_TRUE(disjoint.ok()) << disjoint.status();
+  const auto replaced = RefreshPresentation(*previous, *disjoint);
+  EXPECT_TRUE(replaced.ok()) << replaced.status();
+}
+
 TEST(HlsParserTest, RefreshUpdatesGapFlagsOnOverlappingSegments) {
   const auto initial = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
